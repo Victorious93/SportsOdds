@@ -103,6 +103,17 @@ CREATE TABLE IF NOT EXISTS dispatch_log (
     detail TEXT NOT NULL,  -- redacted
     fetch_id INTEGER REFERENCES fetches(fetch_id)
 );
+CREATE TABLE IF NOT EXISTS participations (
+    player_id TEXT NOT NULL REFERENCES players(player_id),
+    game_id TEXT NOT NULL REFERENCES games(game_id),
+    team_id TEXT NOT NULL REFERENCES teams(team_id),  -- the player's team in that game
+    fetch_id INTEGER NOT NULL REFERENCES fetches(fetch_id),
+    PRIMARY KEY (player_id, game_id, fetch_id)
+);
+CREATE TRIGGER IF NOT EXISTS participations_immutable_u BEFORE UPDATE ON participations
+BEGIN SELECT RAISE(ABORT, 'participations are append-only'); END;
+CREATE TRIGGER IF NOT EXISTS participations_immutable_d BEFORE DELETE ON participations
+BEGIN SELECT RAISE(ABORT, 'participations are append-only'); END;
 CREATE TABLE IF NOT EXISTS line_snapshots (
     player_id TEXT NOT NULL REFERENCES players(player_id),
     game_id TEXT NOT NULL REFERENCES games(game_id),
@@ -382,6 +393,51 @@ class Store:
         """
         row = self._latest("observations", "value", player_id, game_id, metric, as_of)
         return None if row is None else (None if row[0] is None else Decimal(row[0]), row[2])
+
+    def record_participations(self, provider_id: str, source_ref: str, retrieved_at: datetime,
+                              rows: list[tuple[str, str, str]]) -> int:
+        """Record which team each player was on for a game: (player, game, team) rows.
+
+        The team must be that game's home or away team, and the player, game
+        and team must share a sport. All rows are recorded atomically.
+        """
+        if not source_ref:
+            raise ValueError("source_ref required for provenance")
+        with self._tx():
+            cur = self.db.execute(
+                "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
+                (provider_id, source_ref, _ts(retrieved_at)))
+            fetch_id = cur.lastrowid
+            for player_id, game_id, team_id in rows:
+                ok = self.db.execute(
+                    "SELECT 1 FROM players p JOIN games g ON g.sport = p.sport "
+                    "WHERE p.player_id = ? AND g.game_id = ? AND ? IN (g.home_team_id, g.away_team_id)",
+                    (player_id, game_id, team_id)).fetchone()
+                if not ok:
+                    raise ValueError(f"invalid participation {player_id}/{game_id}/{team_id}")
+                self.db.execute("INSERT INTO participations VALUES (?, ?, ?, ?)",
+                                (player_id, game_id, team_id, fetch_id))
+            return fetch_id
+
+    def game_context(self, player_id: str, game_ids: list[str],
+                     as_of: datetime) -> dict[str, tuple[str, str, bool]]:
+        """Per game, as known at ``as_of``: (team_id, opponent_team_id, is_home).
+
+        Games with no participation known by ``as_of`` are omitted, not guessed.
+        """
+        cutoff = _ts(as_of)
+        out = {}
+        for game_id in dict.fromkeys(game_ids):
+            row = self.db.execute(
+                "SELECT pa.team_id, g.home_team_id, g.away_team_id FROM participations pa "
+                "JOIN fetches f ON f.fetch_id = pa.fetch_id JOIN games g ON g.game_id = pa.game_id "
+                "WHERE pa.player_id = ? AND pa.game_id = ? AND f.retrieved_at <= ? "
+                "ORDER BY f.retrieved_at DESC, pa.fetch_id DESC LIMIT 1",
+                (player_id, game_id, cutoff)).fetchone()
+            if row:
+                team, home, away = row
+                out[game_id] = (team, away if team == home else home, team == home)
+        return out
 
     def game(self, game_id: str) -> tuple[Sport, str, datetime] | None:
         """(sport, season, scheduled_at) or None."""

@@ -12,6 +12,14 @@ All functions take the same input as `history.summarize`: one player, metric and
 
 The 15-game rule itself (`precision.history_rule`) is unchanged; these are supporting evidence for the research notebook, not extra qualification gates.
 
+## Participation and matchup splits — issue #23
+
+- `Store.record_participations()` records which team a player was on for each game, append-only with provenance. The team must be that game's home or away team, in the same sport; a bad row rejects the whole batch.
+- `Store.game_context()` returns, per game, (team, opponent, is_home) as known at a cutoff. Games with nothing recorded by then are left out, never guessed.
+- `research.matchup_splits()` splits the most recent 15 games by venue (home/away/unknown) and by opponent team: games, observed, missing, hits vs the line, median margin, and a `small_sample` flag below 5 observed values. Descriptive only; the 15-game rule is unchanged.
+
+Coordination: no BALLDONTLIE entity upserts were added and `balldontlie.py` is untouched. Feeding a provider's per-game team into `record_participations()` is a follow-up for the adapter owner.
+
 ## Not included
 
-Opponent/home-away splits (need a per-game player-team mapping in the store), anomaly detection, drift and calibration, UI. Next candidates in this lane: per-game team/opponent mapping and matchup splits; first provider parser once its docs and terms can be reviewed (BALLDONTLIE chosen for NBA; docs host not reachable from the current environment).
+Pitcher start vs relief roles, anomaly detection, drift and calibration, UI.
