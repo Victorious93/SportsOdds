@@ -3,7 +3,7 @@
 Output is historical frequency against a line. It is not a calibrated
 probability and must not be presented as one.
 
-MLB supplemental-window interpretation (documented assumption): every
+Lookback (owner decision): NBA/NFL up to 15 games, MLB up to 35. Every MLB
 supplemental window the player's eligible history can fill must be complete
 and meet its threshold; windows longer than the supplied eligible history are
 reported as not evaluated. The best-looking window is never selected alone.

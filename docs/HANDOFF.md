@@ -15,7 +15,8 @@ Use GitHub issues/PRs as the live task ownership log. Recheck branch diffs and C
 - Merged before this task: PR #2 (store, precision rules) and PR #3 (catalog, coordination docs).
 - This task wires catalog preflight into `Store.reserve()` with a bounded transport: new `sportsodds/transport.py`, `sportsodds/ingest.py`, tests; `store.py` gains `budget()` and an append-only `dispatch_log`.
 - Tested offline only with fake transports; no live request made, no credentials used, no provider host reachable from this environment.
-- Still open for owner decision: MLB supplemental-window combination rule, same-game/same-player comparison refusal, freshness defaults (30 min line / 2 h checks).
+- Owner decision (2026-12-05): MLB lookback up to 35 games; NBA/NFL stay at 15. Matches existing `history.WINDOWS` and `precision.py`.
+- Still open for owner decision: same-game/same-player comparison refusal, freshness defaults (30 min line / 2 h checks).
 - Next candidates: first provider parser once its docs/terms are reviewed and the owner picks a provider; PostgreSQL port; bootstrap import (archive not in repo).
 
 ## Update — Claude Code, issue #7 (branch ccr-784a4912-61c5t1)
