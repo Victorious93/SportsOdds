@@ -1,0 +1,11 @@
+# Engineering handoff
+
+Snapshot at this PR's start (2026-12-05; recheck GitHub for current state).
+
+- Main: PR #1 merged at 6db017e039d5eae2f4f85d07de5068986fe62f83; post-merge Research core CI succeeded.
+- Parallel branch ccr-784a4912-61c5t1: observed changes to sportsodds/store.py, sportsodds/precision.py, sportsodds/history.py, related tests, README and product blueprint. Leave those paths to that branch until reviewed/merged. Branch attribution to Claude is inferred from the user's parallel work, not independently confirmed.
+- ChatGPT branch chatgpt/quota-and-coordination: provider catalog, validation of requested operation and policy preflight, tests, shared coordination docs. Does not create a second persistent quota store or touch the parallel branch's files.
+- Next after merging: wire catalog and preflight into the reviewed store's atomic quota reservation and a bounded transport; implement provider-specific parsers only after authoritative documentation review. Never interpret a preflight as authorization to dispatch or as a live API test.
+- Android shell, model gateway, actual authenticated API integration, fleet connectors and APK remain unverified/not delivered by this branch. No paid accounts or subscriptions created.
+
+Use GitHub issues/PRs as the live task ownership log. Recheck branch diffs and CI before every new task. Avoid editing this handoff simultaneously; append/update it when ownership is clear.
