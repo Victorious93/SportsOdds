@@ -10,7 +10,9 @@ from types import MappingProxyType
 
 from . import balldontlie, transport
 from .history import Sport
-from .ingest import ingest, Result, Outcome
+from .balldontlie import Resource
+from .ingest import ingest, _dispatch, Result, Outcome
+from .reference import import_page
 from .providers import Kind
 from .session_policy import AccessTier, ConnectionType, Result as Access, authorize
 
@@ -18,6 +20,26 @@ def operation_id(sport: Sport) -> str:
     if not isinstance(sport, Sport):
         raise ValueError("invalid sport")
     return f"bdl.{sport.value.lower()}.stats"
+
+def reference_operation_id(sport: Sport, resource: Resource) -> str:
+    if not isinstance(sport, Sport) or not isinstance(resource, Resource) or resource not in (Resource.TEAMS, Resource.PLAYERS, Resource.GAMES):
+        raise ValueError("unsupported reference operation")
+    return f"bdl.{sport.value.lower()}.{resource.value}"
+
+@dataclass(frozen=True)
+class ReferenceTask:
+    sport: Sport
+    resource: Resource
+    season: int | None = None
+
+@dataclass(frozen=True)
+class ReferenceRun:
+    fetch_ids: tuple[int, ...]
+    rows: int
+    cursor_chain_complete: bool
+    next_cursor: int | None
+    stop_reason: str
+    last_result: Result | None
 
 @dataclass(frozen=True)
 class Entitlement:
@@ -43,7 +65,9 @@ class OperationDispatcher:
     def __init__(self, store, credentials, pacer, entitlements: list[Entitlement],
                  *, clock=lambda: datetime.now(timezone.utc), get=transport.get):
         by_key = {}
-        supported = {operation_id(s) for s in Sport}
+        supported = {operation_id(s) for s in Sport} | {
+            reference_operation_id(s, r) for s in Sport for r in
+            (Resource.TEAMS, Resource.PLAYERS, Resource.GAMES)}
         for e in entitlements:
             k = (e.tenant_id,e.profile_id,e.quota_subject,e.operation)
             if (k in by_key or not all(k) or e.operation not in supported
@@ -96,4 +120,65 @@ class OperationDispatcher:
 
         return ingest(self.store,session_id,profile_id,op,Kind.SPORTS,e.period,e.units,
                       req,parse,credentials=self.credentials,pacer=self.pacer,
-                      clock=self.clock,get=self.get)
+                      clock=self.clock,get=self.get,expected_profile=profile)
+
+    def references(self, tenant_id: str, session_id: str, profile_id: str,
+                   task: ReferenceTask, *, max_pages: int = 1) -> ReferenceRun:
+        """Bounded synchronous cursor walk. Partial pages remain attributable.
+
+        Each page rechecks session and entitlement; no retry or fallback.
+        Reaching a terminal cursor is not proof of complete season coverage.
+        max_pages is set by the trusted service, not an external client.
+        """
+        if type(max_pages) is not int or not 1 <= max_pages <= 20:
+            raise ValueError("max_pages must be 1..20")
+        op = reference_operation_id(task.sport, task.resource)
+        cursor = None
+        seen = {None}
+        fetch_ids = []
+        rows = 0
+        last = None
+        for _ in range(max_pages):
+            session = self.store.load_session(session_id)
+            profile = self.store.load_profile(profile_id)
+            if (session is None or profile is None or not tenant_id
+                    or session.tenant_id != tenant_id or profile.tenant_id != tenant_id
+                    or profile.provider_id != "balldontlie"
+                    or profile.connection_type is not ConnectionType.API
+                    or profile.tier is not AccessTier.FREE):
+                last = Result(Outcome.ACCESS_DENIED, Access.DENIED)
+                break
+            access = authorize(session, profile, op)
+            e = self._entitlements.get((tenant_id, profile_id, profile.quota_subject, op))
+            now = self.clock()
+            if (access is not Access.PREFLIGHT_OK or now.utcoffset() is None
+                    or e is None or e.verified is not True or e.no_incremental_charge is not True
+                    or now >= e.expires_at):
+                last = Result(Outcome.ACCESS_DENIED,
+                              access if access is not Access.PREFLIGHT_OK else Access.DENIED)
+                break
+            req = balldontlie.reference_request(task.sport, task.resource,
+                                               season=task.season,cursor=cursor)
+            page = None
+            def persist(body, retrieved_at, source_ref, provider_id):
+                nonlocal page
+                if provider_id != "balldontlie":
+                    raise ValueError("provider mismatch")
+                page = import_page(self.store,task.sport,task.resource,body,retrieved_at,
+                                   season=task.season,cursor=cursor)
+                return page.fetch_id,page.count
+            last = _dispatch(self.store,session_id,profile_id,op,Kind.SPORTS,e.period,e.units,
+                             req,persist,credentials=self.credentials,pacer=self.pacer,
+                             expected_profile=profile,clock=self.clock,get=self.get)
+            if last.outcome is not Outcome.RECORDED:
+                break
+            fetch_ids.append(page.fetch_id)
+            rows += page.count
+            cursor = page.next_cursor
+            if cursor is None:
+                return ReferenceRun(tuple(fetch_ids),rows,True,None,"terminal_cursor",last)
+            if cursor in seen:
+                return ReferenceRun(tuple(fetch_ids),rows,False,cursor,"cursor_loop",last)
+            seen.add(cursor)
+        reason = last.outcome.value if last and last.outcome is not Outcome.RECORDED else "page_limit"
+        return ReferenceRun(tuple(fetch_ids),rows,False,cursor,reason,last)
