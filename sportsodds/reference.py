@@ -81,7 +81,7 @@ def _insert_unchanged(db, table, key, values):
 
 def import_page(store: Store, sport: Sport, resource: Resource, body: bytes,
                 retrieved_at: datetime, *, season: int | None=None,
-                cursor: int | None=None) -> ReferencePage:
+                cursor: int | None=None, on_commit=None) -> ReferencePage:
     """Import one page received by a trusted, authorized upstream fetcher.
 
     Source URL is derived from the typed request. A page is not a complete
@@ -136,4 +136,7 @@ def import_page(store: Store, sport: Sport, resource: Resource, body: bytes,
             _insert_unchanged(db,table,key,entity)
             db.execute("INSERT INTO bdl_reference_records VALUES (?,?,?,?)",
                        (fid,resource.value,entity[0],status))
-    return ReferencePage(fid,len(records),next_cursor)
+        result = ReferencePage(fid,len(records),next_cursor)
+        if on_commit is not None:
+            on_commit(result)
+    return result
