@@ -9,3 +9,11 @@ Snapshot at this PR's start (2026-12-05; recheck GitHub for current state).
 - Android shell, model gateway, actual authenticated API integration, fleet connectors and APK remain unverified/not delivered by this branch. No paid accounts or subscriptions created.
 
 Use GitHub issues/PRs as the live task ownership log. Recheck branch diffs and CI before every new task. Avoid editing this handoff simultaneously; append/update it when ownership is clear.
+
+## Update — Claude Code, issue #4 (branch ccr-784a4912-61c5t1)
+
+- Merged before this task: PR #2 (store, precision rules) and PR #3 (catalog, coordination docs).
+- This task wires catalog preflight into `Store.reserve()` with a bounded transport: new `sportsodds/transport.py`, `sportsodds/ingest.py`, tests; `store.py` gains `budget()` and an append-only `dispatch_log`.
+- Tested offline only with fake transports; no live request made, no credentials used, no provider host reachable from this environment.
+- Still open for owner decision: MLB supplemental-window combination rule, same-game/same-player comparison refusal, freshness defaults (30 min line / 2 h checks).
+- Next candidates: first provider parser once its docs/terms are reviewed and the owner picks a provider; PostgreSQL port; bootstrap import (archive not in repo).
