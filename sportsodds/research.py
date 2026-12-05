@@ -110,3 +110,59 @@ def season_aggregate(sport: Sport, observations: list[Observation],
         mean=statistics.mean(values) if has else None,
         median=statistics.median(values) if has else None,
         minimum=min(values) if has else None, maximum=max(values) if has else None)
+
+
+SMALL_SAMPLE = 5
+
+
+@dataclass(frozen=True)
+class SplitGroup:
+    key: str            # "home", "away", "unknown", or an opponent team ID
+    games: int
+    observed: int
+    missing: int
+    hits: int           # ties and missing values are never hits
+    median_margin: Decimal | None
+    small_sample: bool  # fewer than SMALL_SAMPLE observed values
+
+
+@dataclass(frozen=True)
+class MatchupSplits:
+    venue: tuple[SplitGroup, ...]     # home / away / unknown
+    opponent: tuple[SplitGroup, ...]  # per opponent team, plus "unknown"
+    unknown_context: int              # window games with no recorded participation
+
+
+def _group(key: str, rows: list[Observation], line: Decimal, direction: Direction) -> SplitGroup:
+    values = [r.value for r in rows if r.value is not None]
+    hits = sum((v > line) if direction is Direction.OVER else (v < line) for v in values)
+    return SplitGroup(key, len(rows), len(values), len(rows) - len(values), hits,
+                      statistics.median([v - line for v in values]) if values else None,
+                      len(values) < SMALL_SAMPLE)
+
+
+def matchup_splits(sport: Sport, observations: list[Observation], line: Decimal,
+                   direction: Direction, as_of: datetime,
+                   context: dict[str, tuple[str, str, bool]]) -> MatchupSplits:
+    """Split the most recent 15 games by venue and by opponent.
+
+    ``context`` maps game_id -> (team_id, opponent_team_id, is_home), e.g.
+    from Store.game_context() at the same cutoff. Games without context are
+    reported as "unknown", never assigned. Splits are descriptive and usually
+    tiny; they are not a qualification rule.
+    """
+    if not isinstance(direction, Direction):
+        raise ValueError("direction must be a Direction")
+    rows = _window(sport, observations, line, as_of)
+    venue: dict[str, list[Observation]] = {}
+    opp: dict[str, list[Observation]] = {}
+    for r in rows:
+        ctx = context.get(r.game_id)
+        venue.setdefault("unknown" if ctx is None else ("home" if ctx[2] else "away"), []).append(r)
+        opp.setdefault("unknown" if ctx is None else ctx[1], []).append(r)
+    order = {"home": 0, "away": 1, "unknown": 2}
+    return MatchupSplits(
+        tuple(_group(k, venue[k], line, direction) for k in sorted(venue, key=order.get)),
+        tuple(_group(k, opp[k], line, direction)
+              for k in sorted(opp, key=lambda k: (k == "unknown", k))),
+        len(venue.get("unknown", [])))
