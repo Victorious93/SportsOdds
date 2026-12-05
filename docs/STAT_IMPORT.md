@@ -1,0 +1,9 @@
+# BALLDONTLIE stats context ingestion — issue #35
+
+Sources reviewed: official NBA https://docs.balldontlie.io/ (Game Player Stats), NFL https://nfl.balldontlie.io/ (Stats), MLB https://mlb.balldontlie.io/ (Stats). Each per-game stats example contains a game-side team object. Never use the player's current roster to infer historical game-side team. MLB documents separate pitching fields and a per-game games_started field.
+
+The authorized stats dispatcher now imports observations, game-side team participation, and known MLB pitching roles atomically under one fetch ID. It checks the requested player, exact game set, season, known game and sport, scheduled time before retrieval, and that the reported team belongs to the game. Missing team or unknown pitching role produces no new context row. For pitching roles require games_started=0 or 1 and positive pitch_count, batters_faced or pitching_outs. In particular, zero starts alone does not prove a relief appearance. Reject malformed counts and nonmatching team IDs; all writes roll back together. The existing authorization, entitlement, credentials, pacing and quota gates are unchanged.
+
+Limitations: all tests use synthetic fixtures; no live provider access. Game-side assignment is not proof of playing time, and a missing role cannot retract an older known role with the current schema. Independently establish completed eligible games and current-season coverage before requesting stats. No DNP inference, paid activation, full historical discovery or probabilistic claims. Import uses Store's existing SQLite transaction and table schemas without editing Claude's active store/availability/alerts files; a future public store method should consolidate atomic writes.
+
+Next: trusted eligible game discovery with explicit coverage, durable cursor checkpoints, authenticated service API, and injury/availability feed normalization once documented and authorized.
