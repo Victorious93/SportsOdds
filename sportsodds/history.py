@@ -30,6 +30,7 @@ class WindowSummary:
     median_value: Decimal | None
     median_margin: Decimal | None
     complete: bool
+    available: int  # eligible game rows supplied, including missing values
 
 def summarize(sport: Sport, observations: list[Observation], line: Decimal,
               as_of: datetime) -> dict[int, WindowSummary]:
@@ -64,5 +65,6 @@ def summarize(sport: Sport, observations: list[Observation], line: Decimal,
             median_value=median(values) if values else None,
             median_margin=median([v-line for v in values]) if values else None,
             complete=len(values)==n,
+            available=len(rows),
         )
     return results
