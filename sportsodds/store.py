@@ -103,6 +103,19 @@ CREATE TABLE IF NOT EXISTS dispatch_log (
     detail TEXT NOT NULL,  -- redacted
     fetch_id INTEGER REFERENCES fetches(fetch_id)
 );
+CREATE TABLE IF NOT EXISTS availability_reports (
+    player_id TEXT NOT NULL REFERENCES players(player_id),
+    game_id TEXT NOT NULL REFERENCES games(game_id),
+    status TEXT NOT NULL CHECK (status IN
+        ('available', 'questionable', 'doubtful', 'out', 'unknown')),
+    reason TEXT CHECK (reason IS NULL OR length(reason) <= 200),  -- untrusted provider text
+    fetch_id INTEGER NOT NULL REFERENCES fetches(fetch_id),
+    PRIMARY KEY (player_id, game_id, fetch_id)
+);
+CREATE TRIGGER IF NOT EXISTS availability_immutable_u BEFORE UPDATE ON availability_reports
+BEGIN SELECT RAISE(ABORT, 'availability_reports are append-only'); END;
+CREATE TRIGGER IF NOT EXISTS availability_immutable_d BEFORE DELETE ON availability_reports
+BEGIN SELECT RAISE(ABORT, 'availability_reports are append-only'); END;
 CREATE TABLE IF NOT EXISTS watches (
     watch_id INTEGER PRIMARY KEY,
     tenant_id TEXT NOT NULL CHECK (tenant_id <> ''),
@@ -527,6 +540,44 @@ class Store:
             "ORDER BY f.retrieved_at DESC, pr.fetch_id DESC LIMIT 1",
             (player_id, game_id, _ts(as_of))).fetchone()
         return row[0] if row else None
+
+    AVAILABILITY_STATUSES = ("available", "questionable", "doubtful", "out", "unknown")
+
+    def record_availability(self, provider_id: str, source_ref: str, retrieved_at: datetime,
+                            rows: list[tuple[str, str, str, str | None]]) -> int:
+        """Record (player, game, status, reason) availability reports atomically.
+
+        ``reason`` is optional untrusted provider text (at most 200 characters,
+        single line); it is stored for display, never interpreted.
+        """
+        if not source_ref:
+            raise ValueError("source_ref required for provenance")
+        with self._tx():
+            cur = self.db.execute(
+                "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
+                (provider_id, source_ref, _ts(retrieved_at)))
+            fetch_id = cur.lastrowid
+            for player_id, game_id, status, reason in rows:
+                ok = self.db.execute("SELECT 1 FROM players p JOIN games g ON g.sport = p.sport "
+                                     "WHERE p.player_id = ? AND g.game_id = ?",
+                                     (player_id, game_id)).fetchone()
+                if (not ok or status not in self.AVAILABILITY_STATUSES or (reason is not None and (
+                        not isinstance(reason, str) or len(reason) > 200 or "\n" in reason))):
+                    raise ValueError(f"invalid availability report {player_id}/{game_id}")
+                self.db.execute("INSERT INTO availability_reports VALUES (?, ?, ?, ?, ?)",
+                                (player_id, game_id, status, reason, fetch_id))
+            return fetch_id
+
+    def latest_availability(self, player_id: str, game_id: str, as_of: datetime
+                            ) -> tuple[str, str | None, datetime, int] | None:
+        """Latest report known at ``as_of``: (status, reason, retrieved_at, fetch_id)."""
+        row = self.db.execute(
+            "SELECT a.status, a.reason, f.retrieved_at, a.fetch_id FROM availability_reports a "
+            "JOIN fetches f ON f.fetch_id = a.fetch_id "
+            "WHERE a.player_id = ? AND a.game_id = ? AND f.retrieved_at <= ? "
+            "ORDER BY f.retrieved_at DESC, a.fetch_id DESC LIMIT 1",
+            (player_id, game_id, _ts(as_of))).fetchone()
+        return None if row is None else (row[0], row[1], datetime.fromisoformat(row[2]), row[3])
 
     # Watchlists ------------------------------------------------------------
     def add_watch(self, tenant_id: str, player_id: str, game_id: str, metric: str,

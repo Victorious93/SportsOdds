@@ -38,6 +38,9 @@ class Candidate:
     windows: dict[int, WindowSummary]
     line_observed_at: datetime
     checks_verified_at: dict[str, datetime]
+    # Latest stored availability status, if known (see availability.py).
+    # "out" and "doubtful" fail qualification; None leaves earlier behaviour.
+    availability_status: str | None = None
 
 
 @dataclass(frozen=True)
@@ -88,6 +91,8 @@ def qualify(candidate: Candidate, as_of: datetime,
         at = candidate.checks_verified_at.get(check)
         if at is None or as_of - at < timedelta(0) or as_of - at > max_check_age:
             reasons.append(f"{check} check missing or stale")
+    if candidate.availability_status in ("out", "doubtful"):
+        reasons.append(f"player reported {candidate.availability_status}")
 
     rule = history_rule(candidate.windows, candidate.direction)
     reasons.extend(rule.reasons)

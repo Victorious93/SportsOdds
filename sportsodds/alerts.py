@@ -18,7 +18,8 @@ from .store import Store
 @dataclass(frozen=True)
 class Change:
     kind: str     # line_first_seen | line_moved | rule_changed | result_recorded |
-                  # result_corrected | role_recorded | role_changed | team_recorded | team_changed
+                  # result_corrected | role_recorded | role_changed | team_recorded |
+                  # team_changed | availability_recorded | availability_changed
     before: str | None
     after: str | None
 
@@ -30,6 +31,7 @@ class _State:
     result: tuple | None  # (value or None,) once a result is recorded
     role: str | None
     team: str | None
+    availability: str | None
 
 
 def _s(v) -> str | None:
@@ -47,9 +49,11 @@ def _state(store: Store, w: dict, at: datetime) -> _State:
         passed = history_rule(summarize(sport, history, line, pre), Direction(w["direction"])).passed
     outcome = store.latest_value(w["player_id"], w["game_id"], w["metric"], at)
     ctx = store.game_context(w["player_id"], [w["game_id"]], at).get(w["game_id"])
+    avail = store.latest_availability(w["player_id"], w["game_id"], at)
     return _State(line, passed, None if outcome is None else (outcome[0],),
                   store.pitching_role(w["player_id"], w["game_id"], at),
-                  None if ctx is None else ctx[0])
+                  None if ctx is None else ctx[0],
+                  None if avail is None else avail[0])
 
 
 def material_changes(store: Store, watch_id: int, tenant_id: str, since: datetime,
@@ -81,7 +85,8 @@ def material_changes(store: Store, watch_id: int, tenant_id: str, since: datetim
         out.append(Change("result_recorded", None, _s(b.result[0])))
     elif a.result is not None and b.result is not None and a.result != b.result:
         out.append(Change("result_corrected", _s(a.result[0]), _s(b.result[0])))
-    for kind, x, y in (("role", a.role, b.role), ("team", a.team, b.team)):
+    for kind, x, y in (("role", a.role, b.role), ("team", a.team, b.team),
+                       ("availability", a.availability, b.availability)):
         if x is None and y is not None:
             out.append(Change(f"{kind}_recorded", None, y))
         elif x is not None and y is not None and x != y:

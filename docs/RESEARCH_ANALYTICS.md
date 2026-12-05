@@ -28,6 +28,14 @@ Coordination: no BALLDONTLIE entity upserts were added and `balldontlie.py` is u
 
 Coordination: `balldontlie.py` and other ChatGPT paths untouched. Mapping a provider's `games_started` into roles is a follow-up for the adapter owner.
 
+## Injury and availability — issue #34
+
+- `Store.record_availability()` stores (player, game, status, reason) reports append-only with provenance. Status is one of `available`, `questionable`, `doubtful`, `out`, `unknown`; `reason` is optional untrusted text (single line, ≤ 200 characters) kept for display only.
+- `availability.availability_check()` returns the latest report known at a time. Its `check_times()` supplies the `injury` and `availability` timestamps for `Candidate.checks_verified_at`; `matchup` and `news` still need their own verification.
+- `Candidate.availability_status` (optional, default `None` so existing callers are unchanged): `out` or `doubtful` fails qualification with reason "player reported …". `questionable`, `available` and `unknown` do not fail on their own.
+- Backtests apply the same rule using the report known at the cutoff and record `context_checks = "partial:injury,availability"` when one existed, otherwise `"not_replayed"`; run summaries report `"mixed"` when records differ.
+- Alerts: `availability_recorded` / `availability_changed`.
+
 ## Not included
 
 Anomaly detection, drift and calibration, UI.

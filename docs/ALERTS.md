@@ -18,9 +18,10 @@ Claude Code handoff for `sportsodds/alerts.py` and the watchlist methods in `spo
 | result_recorded / result_corrected | the game's result appeared / changed |
 | role_recorded / role_changed | MLB start/relief role appeared / changed |
 | team_recorded / team_changed | the player's team for the game appeared / changed |
+| availability_recorded / availability_changed | an injury/availability status appeared / changed (issue #34) |
 
 Pre-game state uses min(time, game start), so in-game lines and the watched game never feed the 15-game rule. A watch not active at `until` returns no changes. Output is values only, never probabilities.
 
 ## Not included
 
-Delivering alerts (push, email, Firebase), scheduling periodic checks (could use the worker queue), injury/news changes (no such data stored yet), UI.
+Delivering alerts (push, email, Firebase), scheduling periodic checks (could use the worker queue), news changes (no news data stored yet), UI.
