@@ -103,6 +103,17 @@ CREATE TABLE IF NOT EXISTS dispatch_log (
     detail TEXT NOT NULL,  -- redacted
     fetch_id INTEGER REFERENCES fetches(fetch_id)
 );
+CREATE TABLE IF NOT EXISTS pitching_roles (
+    player_id TEXT NOT NULL REFERENCES players(player_id),
+    game_id TEXT NOT NULL REFERENCES games(game_id),
+    role TEXT NOT NULL CHECK (role IN ('start', 'relief')),
+    fetch_id INTEGER NOT NULL REFERENCES fetches(fetch_id),
+    PRIMARY KEY (player_id, game_id, fetch_id)
+);
+CREATE TRIGGER IF NOT EXISTS pitching_roles_immutable_u BEFORE UPDATE ON pitching_roles
+BEGIN SELECT RAISE(ABORT, 'pitching_roles are append-only'); END;
+CREATE TRIGGER IF NOT EXISTS pitching_roles_immutable_d BEFORE DELETE ON pitching_roles
+BEGIN SELECT RAISE(ABORT, 'pitching_roles are append-only'); END;
 CREATE TABLE IF NOT EXISTS participations (
     player_id TEXT NOT NULL REFERENCES players(player_id),
     game_id TEXT NOT NULL REFERENCES games(game_id),
@@ -438,6 +449,55 @@ class Store:
                 team, home, away = row
                 out[game_id] = (team, away if team == home else home, team == home)
         return out
+
+    def record_pitching_roles(self, provider_id: str, source_ref: str, retrieved_at: datetime,
+                              rows: list[tuple[str, str, str]]) -> int:
+        """Record MLB pitching appearances as (player, game, 'start' | 'relief').
+
+        MLB players and games only; the whole batch is rejected on any bad row.
+        """
+        if not source_ref:
+            raise ValueError("source_ref required for provenance")
+        with self._tx():
+            cur = self.db.execute(
+                "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
+                (provider_id, source_ref, _ts(retrieved_at)))
+            fetch_id = cur.lastrowid
+            for player_id, game_id, role in rows:
+                ok = self.db.execute(
+                    "SELECT 1 FROM players p JOIN games g ON g.sport = p.sport "
+                    "WHERE p.player_id = ? AND g.game_id = ? AND g.sport = 'MLB'",
+                    (player_id, game_id)).fetchone()
+                if not ok or role not in ("start", "relief"):
+                    raise ValueError(f"invalid pitching role {player_id}/{game_id}/{role}")
+                self.db.execute("INSERT INTO pitching_roles VALUES (?, ?, ?, ?)",
+                                (player_id, game_id, role, fetch_id))
+            return fetch_id
+
+    def observations_by_role(self, player_id: str, metric: str, season: str, as_of: datetime,
+                             role: str) -> tuple[list[tuple[Observation, int]], list[str]]:
+        """Observations from games where the pitching role known at ``as_of`` is ``role``.
+
+        Also returns the game IDs (newest first) whose role is unknown at the
+        cutoff. Those games are neither included nor silently dropped: callers
+        must treat a non-empty list as an incomplete sample (for example by not
+        running the 15-game rule) until the role is recorded.
+        """
+        if role not in ("start", "relief"):
+            raise ValueError("role must be 'start' or 'relief'")
+        cutoff = _ts(as_of)
+        roles = {}
+        for gid, r in self.db.execute(
+                "SELECT pr.game_id, pr.role FROM pitching_roles pr "
+                "JOIN fetches f ON f.fetch_id = pr.fetch_id "
+                "WHERE pr.player_id = ? AND f.retrieved_at <= ? "
+                "ORDER BY f.retrieved_at, pr.fetch_id", (player_id, cutoff)):
+            roles[gid] = r  # later fetches overwrite earlier ones
+        rows = self.observations(player_id, metric, season, as_of)
+        matched = [(o, fid) for o, fid in rows if roles.get(o.game_id) == role]
+        unknown = [o.game_id for o, _ in sorted(rows, key=lambda x: (x[0].played_at, x[0].game_id),
+                                                 reverse=True) if o.game_id not in roles]
+        return matched, unknown
 
     def game(self, game_id: str) -> tuple[Sport, str, datetime] | None:
         """(sport, season, scheduled_at) or None."""

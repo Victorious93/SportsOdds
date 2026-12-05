@@ -20,6 +20,14 @@ The 15-game rule itself (`precision.history_rule`) is unchanged; these are suppo
 
 Coordination: no BALLDONTLIE entity upserts were added and `balldontlie.py` is untouched. Feeding a provider's per-game team into `record_participations()` is a follow-up for the adapter owner.
 
+## MLB pitcher starts vs relief — issue #28
+
+- `Store.record_pitching_roles()` records each MLB pitching appearance as `start` or `relief`, append-only with provenance; non-MLB players/games and unknown roles reject the whole batch.
+- `Store.observations_by_role()` returns observations only from games whose role, as known at the cutoff, matches, plus the newest-first list of games with no role known yet. Callers must treat a non-empty unknown list as an incomplete sample rather than mixing starts and relief or silently shrinking the window. A later fetch corrects an earlier role.
+- The 15-game rule is unchanged; run it on the starts-only (or relief-only) list.
+
+Coordination: `balldontlie.py` and other ChatGPT paths untouched. Mapping a provider's `games_started` into roles is a follow-up for the adapter owner.
+
 ## Not included
 
-Pitcher start vs relief roles, anomaly detection, drift and calibration, UI.
+Anomaly detection, drift and calibration, UI.
