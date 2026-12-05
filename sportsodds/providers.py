@@ -30,6 +30,8 @@ def _p(name, *kinds, local=False):
     return Provider(name, frozenset(kinds), local)
 
 CATALOG = MappingProxyType({
+    # Candidate only; application integration requires explicit licensing review.
+    "statmuse": _p("StatMuse", Kind.SPORTS, Kind.NEWS),
     "balldontlie": _p("BALLDONTLIE", Kind.SPORTS),
     "the_odds_api": _p("The Odds API", Kind.PROJECTIONS),
     "opticodds": _p("OpticOdds", Kind.PROJECTIONS),
