@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 from .history import Observation, Sport
+from .policy import ProviderBudget
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS providers (
@@ -58,6 +59,21 @@ CREATE TABLE IF NOT EXISTS observations (
     fetch_id INTEGER NOT NULL REFERENCES fetches(fetch_id),
     PRIMARY KEY (player_id, game_id, metric, fetch_id)
 );
+CREATE TABLE IF NOT EXISTS dispatch_log (
+    request_id TEXT PRIMARY KEY,
+    provider_id TEXT NOT NULL,
+    period TEXT NOT NULL,
+    units INTEGER NOT NULL,
+    url TEXT NOT NULL,  -- credential-free by transport validation
+    logged_at TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    detail TEXT NOT NULL,  -- redacted
+    fetch_id INTEGER REFERENCES fetches(fetch_id)
+);
+CREATE TRIGGER IF NOT EXISTS dispatch_log_immutable_u BEFORE UPDATE ON dispatch_log
+BEGIN SELECT RAISE(ABORT, 'dispatch_log is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS dispatch_log_immutable_d BEFORE DELETE ON dispatch_log
+BEGIN SELECT RAISE(ABORT, 'dispatch_log is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS observations_immutable_u BEFORE UPDATE ON observations
 BEGIN SELECT RAISE(ABORT, 'observations are append-only'); END;
 CREATE TRIGGER IF NOT EXISTS observations_immutable_d BEFORE DELETE ON observations
@@ -126,6 +142,20 @@ class Store:
                 "AND quota_usage.used + ? <= p.monthly_limit)",
                 (units, provider_id, period, units))
             return cur.rowcount == 1
+
+    def budget(self, provider_id: str, period: str) -> ProviderBudget:
+        """Snapshot for advisory preflight; reserve() remains the authority."""
+        row = self.db.execute("SELECT enabled, free_access_verified, monthly_limit FROM providers "
+                              "WHERE provider_id = ?", (provider_id,)).fetchone()
+        if row is None:
+            return ProviderBudget()
+        return ProviderBudget(bool(row[0]), bool(row[1]), row[2], self.used(provider_id, period))
+
+    def log_dispatch(self, request_id: str, provider_id: str, period: str, units: int, url: str,
+                     logged_at: datetime, outcome: str, detail: str, fetch_id: int | None = None) -> None:
+        self.db.execute("INSERT INTO dispatch_log VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (request_id, provider_id, period, units, url, _ts(logged_at),
+                         outcome, detail, fetch_id))
 
     def used(self, provider_id: str, period: str) -> int:
         row = self.db.execute("SELECT used FROM quota_usage WHERE provider_id = ? AND period = ?",
