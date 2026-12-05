@@ -1,7 +1,7 @@
 """One provider dispatch for a stored session and profile.
 
 Order: session/profile gate (session_policy.authorize) -> provider preflight
--> request validation -> atomic reservation on the profile's billing scope
+-> request validation -> rolling-minute pacing -> atomic reservation on the profile's billing scope
 -> bounded GET -> parse -> record.
 
 Every step fails closed. Reserved units stay consumed whatever happens after
@@ -23,6 +23,7 @@ from enum import Enum
 from . import transport
 from .credentials import CredentialError, EnvironmentCredentials
 from .providers import Decision, Kind, preflight
+from .pacing import RequestPacer
 from .session_policy import ConnectionType, Result as Access, authorize, quota_key
 from .store import Store
 
@@ -33,6 +34,7 @@ Parser = Callable[[bytes], list[Row]]
 class Outcome(str, Enum):
     ACCESS_DENIED = "access_denied"
     PREFLIGHT_DENIED = "preflight_denied"
+    PACING_DENIED = "pacing_denied"
     RESERVATION_DENIED = "reservation_denied"
     CREDENTIAL_ERROR = "credential_error"
     TRANSPORT_ERROR = "transport_error"
@@ -58,6 +60,7 @@ def _utcnow() -> datetime:
 def ingest(store: Store, session_id: str, profile_id: str, operation: str, kind: Kind,
            period: str, units: int, request: transport.Request, parse: Parser, *,
            credentials: EnvironmentCredentials,
+           pacer: RequestPacer,
            get: Callable[[transport.Request], transport.Response] = transport.get,
            clock: Callable[[], datetime] = _utcnow) -> Result:
     session = store.load_session(session_id)
@@ -90,6 +93,8 @@ def ingest(store: Store, session_id: str, profile_id: str, operation: str, kind:
                            request.url, clock(), outcome.value, detail, fetch_id)
         return Result(outcome, access, decision, rid, fetch_id, detail)
 
+    if not pacer.reserve(provider_id, subject):
+        return log(Outcome.PACING_DENIED, "request pacing reservation refused")
     if not store.reserve(provider_id, subject, period, units):
         return log(Outcome.RESERVATION_DENIED, "quota reservation refused")
     try:
