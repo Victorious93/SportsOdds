@@ -103,6 +103,26 @@ CREATE TABLE IF NOT EXISTS dispatch_log (
     detail TEXT NOT NULL,  -- redacted
     fetch_id INTEGER REFERENCES fetches(fetch_id)
 );
+CREATE TABLE IF NOT EXISTS watches (
+    watch_id INTEGER PRIMARY KEY,
+    tenant_id TEXT NOT NULL CHECK (tenant_id <> ''),
+    player_id TEXT NOT NULL REFERENCES players(player_id),
+    game_id TEXT NOT NULL REFERENCES games(game_id),
+    metric TEXT NOT NULL CHECK (metric <> ''),
+    direction TEXT NOT NULL CHECK (direction IN ('over', 'under')),
+    created_at TEXT NOT NULL,
+    removed_at TEXT CHECK (removed_at IS NULL OR removed_at >= created_at)
+);
+-- Watches are never deleted; the only allowed change is setting removed_at once.
+CREATE TRIGGER IF NOT EXISTS watches_no_delete BEFORE DELETE ON watches
+BEGIN SELECT RAISE(ABORT, 'watches are never deleted'); END;
+CREATE TRIGGER IF NOT EXISTS watches_remove_once BEFORE UPDATE ON watches
+WHEN OLD.removed_at IS NOT NULL OR NEW.removed_at IS NULL
+  OR NEW.watch_id IS NOT OLD.watch_id OR NEW.tenant_id IS NOT OLD.tenant_id
+  OR NEW.player_id IS NOT OLD.player_id OR NEW.game_id IS NOT OLD.game_id
+  OR NEW.metric IS NOT OLD.metric OR NEW.direction IS NOT OLD.direction
+  OR NEW.created_at IS NOT OLD.created_at
+BEGIN SELECT RAISE(ABORT, 'a watch can only be removed, once'); END;
 CREATE TABLE IF NOT EXISTS pitching_roles (
     player_id TEXT NOT NULL REFERENCES players(player_id),
     game_id TEXT NOT NULL REFERENCES games(game_id),
@@ -498,6 +518,56 @@ class Store:
         unknown = [o.game_id for o, _ in sorted(rows, key=lambda x: (x[0].played_at, x[0].game_id),
                                                  reverse=True) if o.game_id not in roles]
         return matched, unknown
+
+    def pitching_role(self, player_id: str, game_id: str, as_of: datetime) -> str | None:
+        """Latest recorded pitching role for one game known at ``as_of``."""
+        row = self.db.execute(
+            "SELECT pr.role FROM pitching_roles pr JOIN fetches f ON f.fetch_id = pr.fetch_id "
+            "WHERE pr.player_id = ? AND pr.game_id = ? AND f.retrieved_at <= ? "
+            "ORDER BY f.retrieved_at DESC, pr.fetch_id DESC LIMIT 1",
+            (player_id, game_id, _ts(as_of))).fetchone()
+        return row[0] if row else None
+
+    # Watchlists ------------------------------------------------------------
+    def add_watch(self, tenant_id: str, player_id: str, game_id: str, metric: str,
+                  direction: str, created_at: datetime) -> int:
+        with self._tx():
+            ok = self.db.execute("SELECT 1 FROM players p JOIN games g ON g.sport = p.sport "
+                                 "WHERE p.player_id = ? AND g.game_id = ?",
+                                 (player_id, game_id)).fetchone()
+            if not ok:
+                raise ValueError("unknown or cross-sport player/game")
+            cur = self.db.execute(
+                "INSERT INTO watches (tenant_id, player_id, game_id, metric, direction, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (tenant_id, player_id, game_id, metric, direction, _ts(created_at)))
+            return cur.lastrowid
+
+    def remove_watch(self, watch_id: int, tenant_id: str, removed_at: datetime) -> None:
+        """Remove a watch belonging to ``tenant_id``; removal is permanent."""
+        cur = self.db.execute(
+            "UPDATE watches SET removed_at = ? WHERE watch_id = ? AND tenant_id = ? "
+            "AND removed_at IS NULL", (_ts(removed_at), watch_id, tenant_id))
+        if cur.rowcount != 1:
+            raise ValueError("no active watch with that ID for this tenant")
+
+    def watch(self, watch_id: int, tenant_id: str) -> dict | None:
+        cur = self.db.execute("SELECT * FROM watches WHERE watch_id = ? AND tenant_id = ?",
+                              (watch_id, tenant_id))
+        row = cur.fetchone()
+        if row is None:
+            return None
+        rec = dict(zip([d[0] for d in cur.description], row))
+        rec["created_at"] = datetime.fromisoformat(rec["created_at"])
+        if rec["removed_at"] is not None:
+            rec["removed_at"] = datetime.fromisoformat(rec["removed_at"])
+        return rec
+
+    def active_watches(self, tenant_id: str, as_of: datetime) -> list[int]:
+        t = _ts(as_of)
+        return [r[0] for r in self.db.execute(
+            "SELECT watch_id FROM watches WHERE tenant_id = ? AND created_at <= ? "
+            "AND (removed_at IS NULL OR removed_at > ?) ORDER BY watch_id", (tenant_id, t, t))]
 
     def game(self, game_id: str) -> tuple[Sport, str, datetime] | None:
         """(sport, season, scheduled_at) or None."""
