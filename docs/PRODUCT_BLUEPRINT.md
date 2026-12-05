@@ -1,0 +1,35 @@
+# Product direction — SportsOddsAIPlus
+
+## Original design principles
+
+Evidence-first, not a copy of a sportsbook or competitor's research dashboard. Original brand artwork and screen compositions; no borrowed proprietary designs, source code, icons or marketing copy. Trademark clearance deferred until release, not waived. Use descriptive feature labels and licensed data/imagery.
+
+The primary experience is a conversation with a research notebook. Instead of odds tiles, the home screen shows today's schedule, data coverage, source timestamps and material changes. Each answer opens an evidence timeline: what changed, why it matters, underlying game logs and what remains unknown. A comparison view presents assumptions, historical margins, dependencies and counterevidence. Saved research is versioned, with a visible audit trail. No wagering, deposits, affiliate checkout or automated wager placement.
+
+## Approved feature backlog
+
+- Quick research, deep research, strict verification, multi-model review, scenario simulation, live intelligence and historical audit modes.
+- Player profiles, all available correctly mapped NBA/NFL/MLB statistical categories, opportunity/workload, role shifts, teammate impacts, opponent similarity, fatigue, coaching, lineup changes, injury and news evidence.
+- Historical margin and variance, anomaly and false trend detection, DNP/void/tie handling, chronological backtests, selection bias checks, calibration, sensitivity and drift monitoring.
+- User-configurable research comparison sizes 2 and 3, default 2; historical 13/15 minimum and preferred 14/15; MLB-only extended research to 35 games; no weakening filters or inventing evidence. Keep historical frequencies distinct from future likelihood; preserve existing verification requirements. Research mode only.
+- Schedule and broadcast discovery, player explorer, matchup notebook, injury/news center, line snapshots, screenshot import with confirmation, saved research, alerts, offline cache and accuracy audit.
+- AI provider profiles, optional Droidcommand-AI, VictorBots and VictorLinux, independent operation, explicit scoped pairing. Include DeepSeek as a candidate compatible endpoint; verify provider-specific documentation before implementation.
+- Authorized sources only; free-first credits, shared cache, atomic quota reservations, no automatic billing or paid upgrades; coverage and freshness warnings.
+- Accessibility: scalable text, screen-reader descriptions, high contrast, non-color-only states, responsive layout. Original dark cyan/magenta brand is proposed, not implemented.
+
+## Delivery sequence
+
+1. Current PR: Python descriptive history primitives, pure free-first authorization policy, unit tests, CI, product specification.
+2. Persistent normalized sport/player/game/market/observation schemas and provider ingestion with source provenance. Import existing API bootstrap after inspecting it. Atomic quota reservation, rate limits and secure credentials.
+3. Verified contextual data, workload and opponent analysis; source timestamps, identity reconciliation, missingness and freshness. Sport-specific features, benchmark tests.
+4. Read-only AI research tool gateway, provider adapters, evidence notebook API and optional fleet integration with contract tests.
+5. Android shell, original home/research screens, accessibility and device testing. Later web client.
+6. Historical audits, notification monitoring, security and licensing review, release gate.
+
+## Working status
+
+The core currently accepts caller-supplied observations of one metric/player/season. It cannot establish upstream sample completeness, injuries, news, availability, line freshness or correlation by itself. No live providers, ranking, forecasts, Android UI, backend HTTP service, fleet integration or APK exist in this change. Do not claim verified data or working integrations.
+
+## Contribution gate
+
+All changes require a feature branch and pull request. Run CI on each PR. Merge only when every required check on the latest head is successful; missing/skipped/cancelled/pending checks are not green. Do not bypass checks. Verify main after merge. Branch protection should be enabled by repository owner when supported.
