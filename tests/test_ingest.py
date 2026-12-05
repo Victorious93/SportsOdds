@@ -7,6 +7,7 @@ from decimal import Decimal
 from sportsodds.history import Sport
 from sportsodds.ingest import Outcome, ingest
 from sportsodds.providers import Decision, Kind
+from sportsodds.session_policy import AccessTier, ConnectionType, Profile, Result as Access, Session
 from sportsodds.store import Store
 from sportsodds.transport import Request, Response, TransportError
 
@@ -25,12 +26,20 @@ class IngestTests(unittest.TestCase):
     def setUp(self):
         s = self.s = Store()
         self.addCleanup(s.close)
-        s.configure_provider("balldontlie", True, True, 3)
+        s.configure_quota("balldontlie", "acct", True, True, 3)
+        s.save_profile(self.profile())
+        s.save_session(Session("s1", "t1", frozenset({"prof"}), True))
         s.add_team("T1", Sport.NBA, "One")
         s.add_team("T2", Sport.NBA, "Two")
         s.add_player("P1", Sport.NBA, "Player One")
         s.add_game("g0", Sport.NBA, "2026-27", NOW - timedelta(days=1), "T1", "T2")
         self.calls = []
+
+    def profile(self, **kw):
+        args = dict(provider_id="balldontlie", connection_type=ConnectionType.API,
+                    tier=AccessTier.FREE, credential_ref="vault://t1/bdl", quota_subject="acct",
+                    enabled=True, terms_verified=True, operations=frozenset({"player_stats"})) | kw
+        return Profile("prof", "t1", **args)
 
     def fake_get(self, body=b"[]", status=200, exc=None):
         def get(req):
@@ -40,37 +49,84 @@ class IngestTests(unittest.TestCase):
             return Response(req.request_id, req.url, status, body)
         return get
 
-    def run_ingest(self, get, units=1, verified=True, kind=Kind.SPORTS, req=None, provider="balldontlie"):
-        return ingest(self.s, provider, kind, "2026-12", units, req or Request(URL, HOSTS), parse,
-                      operation_terms_verified=verified, get=get, clock=lambda: NOW)
+    def run_ingest(self, get, units=1, kind=Kind.SPORTS, req=None, session="s1", prof="prof",
+                   op="player_stats"):
+        return ingest(self.s, session, prof, op, kind, "2026-12", units, req or Request(URL, HOSTS),
+                      parse, get=get, clock=lambda: NOW)
+
+    def used(self):
+        return self.s.used("balldontlie", "acct", "2026-12")
 
     def log(self):
         return self.s.db.execute("SELECT outcome, detail, units, fetch_id FROM dispatch_log").fetchall()
 
+    def assert_nothing_dispatched(self):
+        self.assertEqual((self.calls, self.log(), self.used()), ([], [], 0))
+
     def test_recorded_with_provenance(self):
         body = json.dumps([{"player": "P1", "game": "g0", "metric": "pts", "value": "21"}]).encode()
         r = self.run_ingest(self.fake_get(body))
-        self.assertEqual((r.outcome, r.decision), (Outcome.RECORDED, Decision.PREFLIGHT_OK))
+        self.assertEqual((r.outcome, r.access, r.decision),
+                         (Outcome.RECORDED, Access.PREFLIGHT_OK, Decision.PREFLIGHT_OK))
         (o, fid), = self.s.observations("P1", "pts", "2026-27", NOW + timedelta(seconds=1))
         self.assertEqual((o.value, fid), (Decimal("21"), r.fetch_id))
         ref = self.s.db.execute("SELECT source_ref FROM fetches").fetchone()[0]
         self.assertEqual(ref, f"{URL}#{r.request_id}")
         self.assertEqual(self.log(), [("recorded", "1 rows", 1, r.fetch_id)])
-        self.assertEqual(self.s.used("balldontlie", "2026-12"), 1)
+        self.assertEqual(self.used(), 1)
+        row = self.s.db.execute("SELECT session_id, profile_id, provider_id, quota_subject "
+                                "FROM dispatch_log").fetchone()
+        self.assertEqual(row, ("s1", "prof", "balldontlie", "acct"))
 
     def test_preflight_denials_dispatch_nothing(self):
-        cases = [dict(verified=False), dict(units=0), dict(kind=Kind.AI), dict(provider="fake"), dict(units=4)]
-        for kw in cases:
+        for kw in (dict(units=0), dict(kind=Kind.AI), dict(units=4)):
             r = self.run_ingest(self.fake_get(), **kw)
             self.assertEqual(r.outcome, Outcome.PREFLIGHT_DENIED, kw)
-        self.assertEqual(self.calls, [])
-        self.assertEqual(self.log(), [])
-        self.assertEqual(self.s.used("balldontlie", "2026-12"), 0)
+        self.s.configure_quota("balldontlie", "acct", True, False, 3)
+        r = self.run_ingest(self.fake_get())
+        self.assertEqual(r.decision, Decision.BUDGET_DENIED)
+        self.assert_nothing_dispatched()
+
+    def test_access_gate_dispatches_nothing(self):
+        cases = [(dict(session="missing"), Access.DENIED), (dict(prof="missing"), Access.DENIED),
+                 (dict(op="other_op"), Access.OPERATION_DENIED)]
+        for kw, expected in cases:
+            r = self.run_ingest(self.fake_get(), **kw)
+            self.assertEqual((r.outcome, r.access), (Outcome.ACCESS_DENIED, expected), kw)
+        for kw, expected in ((dict(terms_verified=False), Access.TERMS_UNVERIFIED),
+                             (dict(tier=AccessTier.PAID), Access.SPENDING_DISABLED),
+                             (dict(enabled=False), Access.DENIED),
+                             (dict(provider_id="fake"), Access.DENIED),
+                             (dict(connection_type=ConnectionType.MCP), Access.DENIED)):
+            self.s.save_profile(self.profile(**kw))
+            r = self.run_ingest(self.fake_get())
+            self.assertEqual((r.outcome, r.access), (Outcome.ACCESS_DENIED, expected), kw)
+        self.assert_nothing_dispatched()
+
+    def test_revocation_blocks_next_dispatch(self):
+        self.assertEqual(self.run_ingest(self.fake_get()).outcome, Outcome.RECORDED)
+        self.s.save_session(Session("s1", "t1", frozenset(), True))  # grant removed
+        self.assertEqual(self.run_ingest(self.fake_get()).outcome, Outcome.ACCESS_DENIED)
+        self.s.save_session(Session("s1", "t1", frozenset({"prof"}), False))  # session disabled
+        self.assertEqual(self.run_ingest(self.fake_get()).outcome, Outcome.ACCESS_DENIED)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_shared_billing_scope_across_sessions(self):
+        # Two tenants' profiles on the same account share one quota; no failover.
+        self.s.save_profile(Profile("prof2", "t2", "balldontlie", ConnectionType.API, AccessTier.FREE,
+                                    "vault://t2/bdl", "acct", True, True, frozenset({"player_stats"})))
+        self.s.save_session(Session("s2", "t2", frozenset({"prof2"}), True))
+        self.assertEqual(self.run_ingest(self.fake_get(), units=2).outcome, Outcome.RECORDED)
+        r = self.run_ingest(self.fake_get(), units=2, session="s2", prof="prof2")
+        self.assertEqual((r.outcome, r.decision), (Outcome.PREFLIGHT_DENIED, Decision.BUDGET_DENIED))
+        r = self.run_ingest(self.fake_get(), session="s2", prof="prof")  # not granted to s2
+        self.assertEqual(r.outcome, Outcome.ACCESS_DENIED)
+        self.assertEqual(self.used(), 2)
 
     def test_invalid_request_refused_before_reservation(self):
         r = self.run_ingest(self.fake_get(), req=Request("https://evil.test/x", HOSTS))
         self.assertEqual(r.outcome, Outcome.TRANSPORT_ERROR)
-        self.assertEqual((self.calls, self.s.used("balldontlie", "2026-12")), ([], 0))
+        self.assertEqual((self.calls, self.used()), ([], 0))
 
     def test_failures_consume_quota_and_log(self):
         r1 = self.run_ingest(self.fake_get(exc=TransportError("transport failure: TimeoutError")))
@@ -78,7 +134,7 @@ class IngestTests(unittest.TestCase):
         r3 = self.run_ingest(self.fake_get(b"not json"))
         self.assertEqual([r.outcome for r in (r1, r2, r3)],
                          [Outcome.TRANSPORT_ERROR, Outcome.HTTP_STATUS, Outcome.PARSE_ERROR])
-        self.assertEqual(self.s.used("balldontlie", "2026-12"), 3)
+        self.assertEqual(self.used(), 3)
         self.assertEqual([row[0] for row in self.log()], ["transport_error", "http_status", "parse_error"])
         # Quota exhausted: preflight now refuses without dispatch.
         r4 = self.run_ingest(self.fake_get())
@@ -95,7 +151,7 @@ class IngestTests(unittest.TestCase):
     def test_reservation_race_is_logged(self):
         # Preflight snapshot passes, but another worker takes the quota first.
         original = self.s.reserve
-        self.s.reserve = lambda *a: original("balldontlie", "2026-12", 3) and False
+        self.s.reserve = lambda *a: original("balldontlie", "acct", "2026-12", 3) and False
         r = self.run_ingest(self.fake_get())
         self.assertEqual(r.outcome, Outcome.RESERVATION_DENIED)
         self.assertEqual(self.calls, [])
