@@ -1,6 +1,10 @@
-# SportsOdds
+# SportsOddsAIPlus
 
 AI sports intelligence and player-statistics research, by Victorious. Independent Android-first application with a future web client. NBA, NFL and MLB. No wager placement, deposits, withdrawals or sportsbook account automation.
+
+## Branding
+
+Working project name: SportsOddsAIPlus. Proposed display name: SportsOdds AI Plus. Developer: Victorious. Trademark clearance remains pending; do not treat this working name as cleared for public release. Existing SportsOdds commercial usage requires review.
 
 ## Product requirements
 
@@ -23,8 +27,8 @@ BALLDONTLIE, The Odds API, OpticOdds, SportsDataIO, Sportradar, PreciseAPI, Roto
 
 Support named AI provider profiles for OpenAI, Anthropic, Google Gemini, configurable OpenAI-compatible gateways, Ollama, llama.cpp and VictorLinux-hosted inference. Additional providers such as xAI, Mistral and OpenRouter may be implemented through documented adapters. Discover models where supported; manual model ID otherwise. Capability detection, streaming, cancellation, bounded tool calls, explicit usage limits, diagnostics and opt-in fallback. Cloud off by default; free-first fail closed when quota/cost cannot be verified. Never pass provider keys between apps. Keep server-side secrets encrypted and Android pairing credentials in Keystore.
 
-- [droidcommand-AI](https://github.com/Victorious93/droidcommand-AI): optional research/status and briefing connector. SportsOdds remains an independent EXTERNAL_NODE; no mandatory companion dependency, root, shell or unrestricted device execution. Follow the existing [companion protocol](https://github.com/Victorious93/droidcommand-AI/blob/main/COMPANION_PROTOCOL.md) external-node rules; implement versioned paired Messenger transport only after agreement on actual contract and both-side tests.
-- [VictorBots](https://github.com/Victorious93/VictorBots): optional specialized sports research bots and read-only evidence retrieval through an allow-listed PC runner/MCP bridge. VictorBots owns its bot profiles and conversations; SportsOdds owns statistical evidence and calculation. No implicit sharing of memories or API secrets. No claim that SportsOdds-specific integration already exists.
+- [droidcommand-AI](https://github.com/Victorious93/droidcommand-AI): optional research/status and briefing connector. SportsOddsAIPlus remains an independent EXTERNAL_NODE; no mandatory companion dependency, root, shell or unrestricted device execution. Follow the existing [companion protocol](https://github.com/Victorious93/droidcommand-AI/blob/main/COMPANION_PROTOCOL.md) external-node rules; implement versioned paired Messenger transport only after agreement on actual contract and both-side tests.
+- [VictorBots](https://github.com/Victorious93/VictorBots): optional specialized sports research bots and read-only evidence retrieval through an allow-listed PC runner/MCP bridge. VictorBots owns its bot profiles and conversations; SportsOddsAIPlus owns statistical evidence and calculation. No implicit sharing of memories or API secrets. No claim that SportsOddsAIPlus-specific integration already exists.
 - [VictorLinux](https://github.com/Victorious93/VictorLinux): optional local inference and backend hosting; not a prerequisite.
 
 All fleet integrations default off, require explicit pairing, scoped permissions and revocation. Verify caller package and signing certificate for local IPC, authenticated TLS for remote transport; use timeouts, request IDs, bounded payloads, redacted audit logs and capability negotiation. Treat external data and bot text as untrusted. No wagering operations exposed.
