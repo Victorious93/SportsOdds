@@ -1,0 +1,9 @@
+# Worker queue — issue #14
+
+ChatGPT handoff: independent SQLite scheduling primitive in sportsodds/jobs.py; no changes to Claude's statistics, backtest, or provider store files. The queue holds opaque task/session/profile/operation references, never raw API keys or request payloads. Supports tenant-scoped idempotent submission (conflicting payload rejected), atomic claims, random expiring lease tokens stored as hashes, bounded attempts, cancellation and result references. Default one attempt: deliberately avoid automatic repeated provider charges. Optional retries require a trusted operator to establish idempotent work and available quota; leases do not guarantee exactly-once remote side effects.
+
+## Integration contract and limitations
+
+This is an internal library, not a remote API or authentication mechanism. Trusted callers must authenticate tenant and worker identities, validate the referenced task, and authorize session/profile/operation at enqueue and again immediately before execution. The existing ingest credential and quota checks remain mandatory. Never grant workers API secrets. Queue uses a separate SQLite database for development; do not share it over a network filesystem. Future production service uses a central PostgreSQL scheduler, task/result store, scoped short-lived tokens, per-tenant limits, leases with renewal and cancellation propagation, and redacted audit. Lease expiry is reconciled on the next claim for that tenant. Cancellation fences completion, not already-started external side effects. No actual worker, fleet connector, cloud deployment, provider dispatch or live credentials delivered here. No automatic account rotation. Tests are local/offline.
+
+Next: authenticated service API and trusted task registry, then worker execution and fleet pairing. Recheck main and open PRs before integrating. This file serves as the handoff for issue #14 to avoid concurrent edits to docs/HANDOFF.md.
