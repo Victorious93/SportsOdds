@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from sportsodds.history import Sport
+from sportsodds.credentials import Binding, EnvironmentCredentials
 from sportsodds.ingest import Outcome, ingest
 from sportsodds.providers import Decision, Kind
 from sportsodds.session_policy import AccessTier, ConnectionType, Profile, Result as Access, Session
@@ -34,6 +35,12 @@ class IngestTests(unittest.TestCase):
         s.add_player("P1", Sport.NBA, "Player One")
         s.add_game("g0", Sport.NBA, "2026-27", NOW - timedelta(days=1), "T1", "T2")
         self.calls = []
+        self.credentials = EnvironmentCredentials([
+            Binding("t1", "prof", "balldontlie", "vault://t1/bdl", "player_stats",
+                    "api.example.test", "/v1/stats", "Authorization", "SPORTSODDS_SECRET_TEST"),
+            Binding("t2", "prof2", "balldontlie", "vault://t2/bdl", "player_stats",
+                    "api.example.test", "/v1/stats", "Authorization", "SPORTSODDS_SECRET_TEST2"),
+        ], {"SPORTSODDS_SECRET_TEST": "fixture-secret", "SPORTSODDS_SECRET_TEST2": "fixture-secret-2"})
 
     def profile(self, **kw):
         args = dict(provider_id="balldontlie", connection_type=ConnectionType.API,
@@ -52,7 +59,7 @@ class IngestTests(unittest.TestCase):
     def run_ingest(self, get, units=1, kind=Kind.SPORTS, req=None, session="s1", prof="prof",
                    op="player_stats"):
         return ingest(self.s, session, prof, op, kind, "2026-12", units, req or Request(URL, HOSTS),
-                      parse, get=get, clock=lambda: NOW)
+                      parse, credentials=self.credentials, get=get, clock=lambda: NOW)
 
     def used(self):
         return self.s.used("balldontlie", "acct", "2026-12")
@@ -125,8 +132,23 @@ class IngestTests(unittest.TestCase):
 
     def test_invalid_request_refused_before_reservation(self):
         r = self.run_ingest(self.fake_get(), req=Request("https://evil.test/x", HOSTS))
-        self.assertEqual(r.outcome, Outcome.TRANSPORT_ERROR)
+        self.assertEqual(r.outcome, Outcome.CREDENTIAL_ERROR)
         self.assertEqual((self.calls, self.used()), ([], 0))
+
+    def test_credentials_resolved_and_not_logged(self):
+        r = self.run_ingest(self.fake_get())
+        self.assertEqual(r.outcome, Outcome.RECORDED)
+        self.assertEqual(self.calls[0].credential, "fixture-secret")
+        self.assertNotIn("fixture-secret", repr(self.log()))
+        self.assertNotIn("fixture-secret", repr(r))
+
+    def test_missing_binding_and_caller_secret_blocked(self):
+        r = self.run_ingest(self.fake_get(), req=Request(URL, HOSTS, "Authorization", "override"))
+        self.assertEqual(r.outcome, Outcome.CREDENTIAL_ERROR)
+        self.credentials = EnvironmentCredentials([], {})
+        r = self.run_ingest(self.fake_get())
+        self.assertEqual(r.outcome, Outcome.CREDENTIAL_ERROR)
+        self.assert_nothing_dispatched()
 
     def test_failures_consume_quota_and_log(self):
         r1 = self.run_ingest(self.fake_get(exc=TransportError("transport failure: TimeoutError")))
