@@ -33,6 +33,10 @@ Support named AI provider profiles for OpenAI, Anthropic, Google Gemini, configu
 
 All fleet integrations default off, require explicit pairing, scoped permissions and revocation. Verify caller package and signing certificate for local IPC, authenticated TLS for remote transport; use timeouts, request IDs, bounded payloads, redacted audit logs and capability negotiation. Treat external data and bot text as untrusted. No wagering operations exposed.
 
+## Original design and contribution workflow
+
+See [product blueprint](docs/PRODUCT_BLUEPRINT.md) for the original evidence-first research notebook, expanded features, scope and roadmap. Every change must use a feature branch and PR; merge only when all required CI checks succeed on the latest head.
+
 ## Implementation status and sequence
 
-This README is the initial requirements document, not a working application. Existing API bootstrap archive is separate. Next: import bootstrap; provider policy and quota tests; normalized sports database; statistical research engines; AI gateway; independent Android UI; fleet integration contracts and tests; live credential verification; security and data licensing review; build APK. No subscriptions or accounts created.
+Initial descriptive research core and pure free-first budget policy are in development. Run `python -m unittest discover -s tests -v` with Python 3.12. No working application yet. Existing API bootstrap archive is separate. Next: import bootstrap; provider policy and quota tests; normalized sports database; statistical research engines; AI gateway; independent Android UI; fleet integration contracts and tests; live credential verification; security and data licensing review; build APK. No subscriptions or accounts created.
