@@ -28,7 +28,10 @@ The primary experience is a conversation with a research notebook. Instead of od
 
 ## Working status
 
-The core currently accepts caller-supplied observations of one metric/player/season. It cannot establish upstream sample completeness, injuries, news, availability, line freshness or correlation by itself. No live providers, ranking, forecasts, Android UI, backend HTTP service, fleet integration or APK exist in this change. Do not claim verified data or working integrations.
+The core currently accepts caller-supplied observations of one metric/player/season. Step 2/3 groundwork adds:
+
+- `sportsodds/store.py`: SQLite store (stdlib; PostgreSQL port pending) for providers, quota usage, teams, players, games and observations. Every observation belongs to an append-only fetch record (provider, source reference, UTC retrieval time); corrections are new fetches. Reads return the latest value known at a cutoff, exclude games on/after the cutoff and carry the fetch ID. `reserve()` atomically reserves quota units and fails closed unless the provider is enabled, free access is verified and a limit is set; reserved units are never refunded.
+- `sportsodds/precision.py`: deterministic qualification. Requires a complete 15-game window with at least 13 hits (tier `preferred` at 14+), a line no older than 30 minutes and injury/availability/matchup/news checks no older than 2 hours (defaults, caller-adjustable). Ties and missing values are never hits. MLB adds 20/25/30/35-game windows (18/22/26/31): every window the eligible history fills must be complete and pass; longer windows are reported as not evaluated. This is an interpretation of the requirement, pending owner confirmation. Comparisons are 2 (default) or 3 already-qualified items from distinct games and players with an attested correlation review; otherwise none is returned. It cannot establish upstream sample completeness, injuries, news, availability, line freshness or correlation by itself. No live providers, ranking, forecasts, Android UI, backend HTTP service, fleet integration or APK exist in this change. Do not claim verified data or working integrations.
 
 ## Contribution gate
 
