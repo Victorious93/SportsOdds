@@ -7,8 +7,11 @@ as live qualification, then grades against the result recorded by
 ``evaluated_at``.
 
 Limits, stated in every record and summary:
-- Injury, availability, matchup and news checks cannot be replayed from
-  stored data; records carry ``context_checks = "not_replayed"``.
+- Matchup and news checks cannot be replayed from stored data. Injury and
+  availability are replayed only when a report was retrieved by the cutoff:
+  records carry ``context_checks = "partial:injury,availability"`` then
+  (and an ``out``/``doubtful`` report fails the rule), otherwise
+  ``"not_replayed"``.
 - Results are historical counts. They are not calibrated probabilities and
   must not be presented as a likelihood of future outcomes.
 - Every evaluated candidate is recorded, passed or not, so selection bias
@@ -24,6 +27,7 @@ from .precision import Direction, history_rule
 from .store import Store
 
 CONTEXT_NOT_REPLAYED = "not_replayed"
+CONTEXT_PARTIAL = "partial:injury,availability"
 
 
 @dataclass(frozen=True)
@@ -77,6 +81,9 @@ def evaluate(store: Store, run_id: str, player_id: str, game_id: str, metric: st
         rule = history_rule(summarize(sport, history, line, cutoff), direction)
         hits, tier = rule.hits, rule.tier
         reasons.extend(rule.reasons)
+    avail = store.latest_availability(player_id, game_id, cutoff)
+    if avail is not None and avail[0] in ("out", "doubtful"):
+        reasons.append(f"player reported {avail[0]}")
     passed = not reasons
 
     actual = result_fetch = None
@@ -97,7 +104,7 @@ def evaluate(store: Store, run_id: str, player_id: str, game_id: str, metric: st
         "passed": int(passed), "tier": None if tier is None else tier.value, "hits": hits,
         "reasons": "\n".join(reasons), "result": result,
         "actual": None if actual is None else str(actual), "result_fetch_id": result_fetch,
-        "context_checks": CONTEXT_NOT_REPLAYED,
+        "context_checks": CONTEXT_NOT_REPLAYED if avail is None else CONTEXT_PARTIAL,
     })
     return Evaluation(evaluation_id, passed, result, tuple(reasons))
 
@@ -109,13 +116,15 @@ class RunSummary:
     passed: int
     results_passed: dict[str, int]  # result -> count, passed candidates only
     results_all: dict[str, int]     # result -> count, every candidate
-    context_checks: str = CONTEXT_NOT_REPLAYED
+    context_checks: str = CONTEXT_NOT_REPLAYED  # or CONTEXT_PARTIAL, or "mixed"
     note: str = "Historical counts only; not a calibrated probability."
 
 
 def summarize_run(store: Store, run_id: str) -> RunSummary:
     rows = store.evaluations(run_id)
     passed = [r for r in rows if r["passed"]]
+    kinds = {r["context_checks"] for r in rows}
+    context = kinds.pop() if len(kinds) == 1 else ("mixed" if kinds else CONTEXT_NOT_REPLAYED)
     return RunSummary(run_id, len(rows), len(passed),
                       dict(Counter(r["result"] for r in passed)),
-                      dict(Counter(r["result"] for r in rows)))
+                      dict(Counter(r["result"] for r in rows)), context)
