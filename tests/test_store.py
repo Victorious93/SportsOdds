@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from sportsodds.history import Sport, summarize
+from sportsodds.session_policy import AccessTier, ConnectionType, Profile, Session
 from sportsodds.store import Store
 
 NOW = datetime(2026, 12, 1, tzinfo=timezone.utc)
@@ -18,40 +19,46 @@ class QuotaTests(unittest.TestCase):
         self.addCleanup(self.s.close)
 
     def test_fail_closed_defaults(self):
-        self.assertFalse(self.s.reserve("unknown", "2026-12"))
-        self.s.configure_provider("p", False, True, 10)
-        self.assertFalse(self.s.reserve("p", "2026-12"))
-        self.s.configure_provider("p", True, False, 10)
-        self.assertFalse(self.s.reserve("p", "2026-12"))
-        self.s.configure_provider("p", True, True, None)
-        self.assertFalse(self.s.reserve("p", "2026-12"))
-        self.assertEqual(self.s.used("p", "2026-12"), 0)
-
-    def test_limit_and_periods(self):
-        self.s.configure_provider("p", True, True, 3)
-        self.assertTrue(self.s.reserve("p", "2026-12", 2))
-        self.assertFalse(self.s.reserve("p", "2026-12", 2))
-        self.assertTrue(self.s.reserve("p", "2026-12", 1))
-        self.assertFalse(self.s.reserve("p", "2026-12", 1))
-        self.assertEqual(self.s.used("p", "2026-12"), 3)
-        self.assertTrue(self.s.reserve("p", "2027-01", 3))
-        for bad in (0, -1, True, 1.0):
-            self.assertFalse(self.s.reserve("p", "2027-02", bad))
+        self.assertFalse(self.s.reserve("unknown", "acct", "2026-12"))
+        for args in ((False, True, 10), (True, False, 10), (True, True, None)):
+            self.s.configure_quota("p", "acct", *args)
+            self.assertFalse(self.s.reserve("p", "acct", "2026-12"))
+        self.assertEqual(self.s.used("p", "acct", "2026-12"), 0)
         with self.assertRaises(ValueError):
-            self.s.configure_provider("p", True, True, -1)
+            self.s.configure_quota("p", "", True, True, 10)
+
+    def test_limit_periods_and_scopes(self):
+        self.s.configure_quota("p", "acct-a", True, True, 3)
+        self.s.configure_quota("p", "acct-b", True, True, 1)
+        self.assertTrue(self.s.reserve("p", "acct-a", "2026-12", 2))
+        self.assertFalse(self.s.reserve("p", "acct-a", "2026-12", 2))
+        self.assertTrue(self.s.reserve("p", "acct-a", "2026-12", 1))
+        self.assertFalse(self.s.reserve("p", "acct-a", "2026-12", 1))
+        self.assertEqual(self.s.used("p", "acct-a", "2026-12"), 3)
+        # Separate billing scopes are independent; exhaustion never spills over.
+        self.assertTrue(self.s.reserve("p", "acct-b", "2026-12", 1))
+        self.assertEqual(self.s.used("p", "acct-a", "2026-12"), 3)
+        self.assertTrue(self.s.reserve("p", "acct-a", "2027-01", 3))
+        for bad in (0, -1, True, 1.0):
+            self.assertFalse(self.s.reserve("p", "acct-a", "2027-02", bad))
+        with self.assertRaises(ValueError):
+            self.s.configure_quota("p", "acct-a", True, True, -1)
+        b = self.s.budget("p", "acct-a", "2026-12")
+        self.assertEqual((b.enabled, b.monthly_limit, b.used), (True, 3, 3))
+        self.assertFalse(self.s.budget("p", "missing", "2026-12").enabled)
 
     def test_concurrent_reservations_never_exceed_limit(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "q.sqlite")
             setup = Store(path)
-            setup.configure_provider("p", True, True, 25)
+            setup.configure_quota("p", "acct", True, True, 25)
             setup.close()
             granted = []
             lock = threading.Lock()
 
             def worker():
                 s = Store(path)
-                n = sum(s.reserve("p", "2026-12") for _ in range(10))
+                n = sum(s.reserve("p", "acct", "2026-12") for _ in range(10))
                 s.close()
                 with lock:
                     granted.append(n)
@@ -63,15 +70,62 @@ class QuotaTests(unittest.TestCase):
                 t.join()
             check = Store(path)
             self.assertEqual(sum(granted), 25)
-            self.assertEqual(check.used("p", "2026-12"), 25)
+            self.assertEqual(check.used("p", "acct", "2026-12"), 25)
             check.close()
+
+
+def profile(pid="prof", tenant="t1", **kw):
+    args = dict(provider_id="balldontlie", connection_type=ConnectionType.API, tier=AccessTier.FREE,
+                credential_ref="vault://t1/bdl", quota_subject="acct", enabled=True,
+                terms_verified=True, operations=frozenset({"player_stats"})) | kw
+    return Profile(pid, tenant, **args)
+
+
+class SessionProfileTests(unittest.TestCase):
+    def setUp(self):
+        self.s = Store()
+        self.addCleanup(self.s.close)
+
+    def test_round_trip_and_revocation(self):
+        p = profile(operations=frozenset({"a", "b"}))
+        self.s.save_profile(p)
+        self.assertEqual(self.s.load_profile("prof"), p)
+        self.s.save_session(Session("s1", "t1", frozenset({"prof"}), True))
+        self.assertEqual(self.s.load_session("s1"), Session("s1", "t1", frozenset({"prof"}), True))
+        self.s.save_session(Session("s1", "t1", frozenset(), True))
+        self.assertEqual(self.s.load_session("s1").profile_ids, frozenset())
+        self.s.save_profile(profile(enabled=False))
+        self.assertFalse(self.s.load_profile("prof").enabled)
+        self.assertIsNone(self.s.load_profile("nope"))
+        self.assertIsNone(self.s.load_session("nope"))
+
+    def test_tenant_isolation(self):
+        self.s.save_profile(profile())
+        self.s.save_profile(profile("other", tenant="t2"))
+        with self.assertRaises(ValueError):
+            self.s.save_session(Session("s1", "t1", frozenset({"other"}), True))
+        with self.assertRaises(ValueError):
+            self.s.save_session(Session("s1", "t1", frozenset({"missing"}), True))
+        self.assertIsNone(self.s.load_session("s1"))  # rejected atomically
+        with self.assertRaises(ValueError):
+            self.s.save_profile(profile(tenant="t2"))
+        self.s.save_session(Session("s1", "t1", frozenset({"prof"}), True))
+        with self.assertRaises(ValueError):
+            self.s.save_session(Session("s1", "t2", frozenset(), True))
+
+    def test_invalid_values_rejected(self):
+        for kw in (dict(operations=frozenset({"a\nb"})), dict(operations=frozenset({""})),
+                   dict(connection_type="shell"), dict(tier="free-ish")):
+            with self.assertRaises(ValueError):
+                self.s.save_profile(profile(**kw))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.s.save_profile(profile(pid=""))
 
 
 class IngestionTests(unittest.TestCase):
     def setUp(self):
         s = self.s = Store()
         self.addCleanup(s.close)
-        s.configure_provider("prov", False, False, None)
         s.add_team("T1", Sport.NBA, "One")
         s.add_team("T2", Sport.NBA, "Two")
         s.add_team("M1", Sport.MLB, "Nine")

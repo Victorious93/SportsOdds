@@ -15,5 +15,14 @@ Use GitHub issues/PRs as the live task ownership log. Recheck branch diffs and C
 - Merged before this task: PR #2 (store, precision rules) and PR #3 (catalog, coordination docs).
 - This task wires catalog preflight into `Store.reserve()` with a bounded transport: new `sportsodds/transport.py`, `sportsodds/ingest.py`, tests; `store.py` gains `budget()` and an append-only `dispatch_log`.
 - Tested offline only with fake transports; no live request made, no credentials used, no provider host reachable from this environment.
-- Still open for owner decision: MLB supplemental-window combination rule, same-game/same-player comparison refusal, freshness defaults (30 min line / 2 h checks).
+- Owner decision (2026-12-05, supersedes an earlier same-day 35-game answer): MLB uses the same 15-game lookback and Precision Engine rule as NBA and NFL. MLB 20/25/30/35 windows removed from `history.py`, `precision.py`, README, AGENTS.md and blueprint.
+- Still open for owner decision: same-game/same-player comparison refusal, freshness defaults (30 min line / 2 h checks).
 - Next candidates: first provider parser once its docs/terms are reviewed and the owner picks a provider; PostgreSQL port; bootstrap import (archive not in repo).
+
+## Update — Claude Code, issue #7 (branch ccr-784a4912-61c5t1)
+
+- Merged before this task: PR #5 (transport, ingest) and PR #6 (session/provider access policy, ChatGPT).
+- This task persists profiles/sessions/grants, re-keys quota by (provider, quota_subject, period) and makes `session_policy.authorize()` a mandatory gate in `ingest()`. Breaking API change inside the library: `Store.configure_provider()` is replaced by `configure_quota()`; `reserve/used/budget` take a quota subject; `ingest()` takes session, profile and operation. No persisted data existed to migrate.
+- `session_policy.py` and `providers.py` were used unchanged.
+- Codex is also building on this repo: claim work in an issue before editing and check open PRs/branches first.
+- Next candidates: credential vault resolving `credential_ref`; first provider parser (owner to choose provider; docs/terms review needed); PostgreSQL port; worker queue with leases and idempotency.

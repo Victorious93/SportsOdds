@@ -12,23 +12,53 @@ from decimal import Decimal
 
 from .history import Observation, Sport
 from .policy import ProviderBudget
+from .session_policy import AccessTier, ConnectionType, Profile, Session
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS providers (
-    provider_id TEXT PRIMARY KEY,
+-- One row per provider billing/account quota scope (canonical quota_subject
+-- assigned by trusted administrators), shared by every session and profile
+-- that uses that account. Never per session or per key.
+CREATE TABLE IF NOT EXISTS quota_scopes (
+    provider_id TEXT NOT NULL CHECK (provider_id <> ''),
+    quota_subject TEXT NOT NULL CHECK (quota_subject <> ''),
     enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
     free_access_verified INTEGER NOT NULL DEFAULT 0 CHECK (free_access_verified IN (0, 1)),
-    monthly_limit INTEGER CHECK (monthly_limit IS NULL OR monthly_limit >= 0)
+    monthly_limit INTEGER CHECK (monthly_limit IS NULL OR monthly_limit >= 0),
+    PRIMARY KEY (provider_id, quota_subject)
 );
 CREATE TABLE IF NOT EXISTS quota_usage (
-    provider_id TEXT NOT NULL REFERENCES providers(provider_id),
+    provider_id TEXT NOT NULL,
+    quota_subject TEXT NOT NULL,
     period TEXT NOT NULL,
     used INTEGER NOT NULL DEFAULT 0 CHECK (used >= 0),
-    PRIMARY KEY (provider_id, period)
+    PRIMARY KEY (provider_id, quota_subject, period),
+    FOREIGN KEY (provider_id, quota_subject) REFERENCES quota_scopes(provider_id, quota_subject)
+);
+CREATE TABLE IF NOT EXISTS profiles (
+    profile_id TEXT PRIMARY KEY CHECK (profile_id <> ''),
+    tenant_id TEXT NOT NULL CHECK (tenant_id <> ''),
+    provider_id TEXT NOT NULL,
+    connection_type TEXT NOT NULL CHECK (connection_type IN ('api', 'mcp', 'fleet')),
+    tier TEXT NOT NULL CHECK (tier IN ('free', 'paid', 'local')),
+    credential_ref TEXT NOT NULL,  -- opaque vault reference, never a secret
+    quota_subject TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+    terms_verified INTEGER NOT NULL DEFAULT 0 CHECK (terms_verified IN (0, 1)),
+    operations TEXT NOT NULL DEFAULT ''  -- newline-separated allow-list
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    session_id TEXT PRIMARY KEY CHECK (session_id <> ''),
+    tenant_id TEXT NOT NULL CHECK (tenant_id <> ''),
+    enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1))
+);
+CREATE TABLE IF NOT EXISTS session_profiles (
+    session_id TEXT NOT NULL REFERENCES sessions(session_id),
+    profile_id TEXT NOT NULL REFERENCES profiles(profile_id),
+    PRIMARY KEY (session_id, profile_id)
 );
 CREATE TABLE IF NOT EXISTS fetches (
     fetch_id INTEGER PRIMARY KEY,
-    provider_id TEXT NOT NULL REFERENCES providers(provider_id),
+    provider_id TEXT NOT NULL CHECK (provider_id <> ''),
     source_ref TEXT NOT NULL,
     retrieved_at TEXT NOT NULL
 );
@@ -61,7 +91,10 @@ CREATE TABLE IF NOT EXISTS observations (
 );
 CREATE TABLE IF NOT EXISTS dispatch_log (
     request_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    profile_id TEXT NOT NULL,
     provider_id TEXT NOT NULL,
+    quota_subject TEXT NOT NULL,
     period TEXT NOT NULL,
     units INTEGER NOT NULL,
     url TEXT NOT NULL,  -- credential-free by transport validation
@@ -112,55 +145,126 @@ class Store:
             raise
         self.db.execute("COMMIT")
 
-    # Provider budget -----------------------------------------------------
-    def configure_provider(self, provider_id: str, enabled: bool,
-                           free_access_verified: bool, monthly_limit: int | None) -> None:
+    # Quota scopes --------------------------------------------------------
+    def configure_quota(self, provider_id: str, quota_subject: str, enabled: bool,
+                        free_access_verified: bool, monthly_limit: int | None) -> None:
+        if not provider_id or not quota_subject:
+            raise ValueError("provider_id and canonical quota_subject required")
         if monthly_limit is not None and (type(monthly_limit) is not int or monthly_limit < 0):
             raise ValueError("monthly_limit must be a non-negative int or None")
         self.db.execute(
-            "INSERT INTO providers VALUES (?, ?, ?, ?) ON CONFLICT(provider_id) DO UPDATE SET "
+            "INSERT INTO quota_scopes VALUES (?, ?, ?, ?, ?) "
+            "ON CONFLICT(provider_id, quota_subject) DO UPDATE SET "
             "enabled=excluded.enabled, free_access_verified=excluded.free_access_verified, "
             "monthly_limit=excluded.monthly_limit",
-            (provider_id, int(enabled), int(free_access_verified), monthly_limit))
+            (provider_id, quota_subject, int(enabled), int(free_access_verified), monthly_limit))
 
-    def reserve(self, provider_id: str, period: str, units: int = 1) -> bool:
-        """Atomically reserve units before dispatch. Fails closed.
+    def reserve(self, provider_id: str, quota_subject: str, period: str, units: int = 1) -> bool:
+        """Atomically reserve units on one billing scope before dispatch. Fails closed.
 
         Reserved units count as used whether or not the request succeeds;
-        there is no refund, so a quota can never be over-spent.
+        there is no refund, so a quota can never be over-spent. A refusal
+        never falls back to another scope or account.
         """
         if type(units) is not int or units <= 0 or not period:
             return False
         with self._tx():
-            self.db.execute("INSERT OR IGNORE INTO quota_usage (provider_id, period, used) "
-                            "SELECT provider_id, ?, 0 FROM providers WHERE provider_id = ?",
-                            (period, provider_id))
+            self.db.execute(
+                "INSERT OR IGNORE INTO quota_usage (provider_id, quota_subject, period, used) "
+                "SELECT provider_id, quota_subject, ?, 0 FROM quota_scopes "
+                "WHERE provider_id = ? AND quota_subject = ?", (period, provider_id, quota_subject))
             cur = self.db.execute(
-                "UPDATE quota_usage SET used = used + ? WHERE provider_id = ? AND period = ? "
-                "AND EXISTS (SELECT 1 FROM providers p WHERE p.provider_id = quota_usage.provider_id "
-                "AND p.enabled = 1 AND p.free_access_verified = 1 AND p.monthly_limit IS NOT NULL "
-                "AND quota_usage.used + ? <= p.monthly_limit)",
-                (units, provider_id, period, units))
+                "UPDATE quota_usage SET used = used + ? "
+                "WHERE provider_id = ? AND quota_subject = ? AND period = ? "
+                "AND EXISTS (SELECT 1 FROM quota_scopes q WHERE q.provider_id = quota_usage.provider_id "
+                "AND q.quota_subject = quota_usage.quota_subject "
+                "AND q.enabled = 1 AND q.free_access_verified = 1 AND q.monthly_limit IS NOT NULL "
+                "AND quota_usage.used + ? <= q.monthly_limit)",
+                (units, provider_id, quota_subject, period, units))
             return cur.rowcount == 1
 
-    def budget(self, provider_id: str, period: str) -> ProviderBudget:
+    def budget(self, provider_id: str, quota_subject: str, period: str) -> ProviderBudget:
         """Snapshot for advisory preflight; reserve() remains the authority."""
-        row = self.db.execute("SELECT enabled, free_access_verified, monthly_limit FROM providers "
-                              "WHERE provider_id = ?", (provider_id,)).fetchone()
+        row = self.db.execute(
+            "SELECT enabled, free_access_verified, monthly_limit FROM quota_scopes "
+            "WHERE provider_id = ? AND quota_subject = ?", (provider_id, quota_subject)).fetchone()
         if row is None:
             return ProviderBudget()
-        return ProviderBudget(bool(row[0]), bool(row[1]), row[2], self.used(provider_id, period))
+        return ProviderBudget(bool(row[0]), bool(row[1]), row[2],
+                              self.used(provider_id, quota_subject, period))
 
-    def log_dispatch(self, request_id: str, provider_id: str, period: str, units: int, url: str,
-                     logged_at: datetime, outcome: str, detail: str, fetch_id: int | None = None) -> None:
-        self.db.execute("INSERT INTO dispatch_log VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        (request_id, provider_id, period, units, url, _ts(logged_at),
-                         outcome, detail, fetch_id))
-
-    def used(self, provider_id: str, period: str) -> int:
-        row = self.db.execute("SELECT used FROM quota_usage WHERE provider_id = ? AND period = ?",
-                              (provider_id, period)).fetchone()
+    def used(self, provider_id: str, quota_subject: str, period: str) -> int:
+        row = self.db.execute(
+            "SELECT used FROM quota_usage WHERE provider_id = ? AND quota_subject = ? AND period = ?",
+            (provider_id, quota_subject, period)).fetchone()
         return row[0] if row else 0
+
+    def log_dispatch(self, request_id: str, session_id: str, profile_id: str, provider_id: str,
+                     quota_subject: str, period: str, units: int, url: str, logged_at: datetime,
+                     outcome: str, detail: str, fetch_id: int | None = None) -> None:
+        self.db.execute("INSERT INTO dispatch_log VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (request_id, session_id, profile_id, provider_id, quota_subject, period,
+                         units, url, _ts(logged_at), outcome, detail, fetch_id))
+
+    # Sessions and profiles -------------------------------------------------
+    # Trusted server-side administration only. Changes apply to the next
+    # dispatch: disabling a session or profile, or removing a grant, revokes.
+    def save_profile(self, profile: Profile) -> None:
+        if any("\n" in op or not op for op in profile.operations):
+            raise ValueError("operations must be non-empty single-line names")
+        with self._tx():
+            row = self.db.execute("SELECT tenant_id FROM profiles WHERE profile_id = ?",
+                                  (profile.profile_id,)).fetchone()
+            if row and row[0] != profile.tenant_id:
+                raise ValueError("profile cannot move between tenants")
+            self.db.execute(
+                "INSERT INTO profiles VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(profile_id) DO UPDATE SET provider_id=excluded.provider_id, "
+                "connection_type=excluded.connection_type, tier=excluded.tier, "
+                "credential_ref=excluded.credential_ref, quota_subject=excluded.quota_subject, "
+                "enabled=excluded.enabled, terms_verified=excluded.terms_verified, "
+                "operations=excluded.operations",
+                (profile.profile_id, profile.tenant_id, profile.provider_id,
+                 ConnectionType(profile.connection_type).value, AccessTier(profile.tier).value,
+                 profile.credential_ref, profile.quota_subject, int(profile.enabled is True),
+                 int(profile.terms_verified is True), "\n".join(sorted(profile.operations))))
+
+    def load_profile(self, profile_id: str) -> Profile | None:
+        row = self.db.execute("SELECT * FROM profiles WHERE profile_id = ?", (profile_id,)).fetchone()
+        if row is None:
+            return None
+        pid, tenant, provider, ctype, tier, cref, subject, enabled, terms, ops = row
+        return Profile(pid, tenant, provider, ConnectionType(ctype), AccessTier(tier), cref, subject,
+                       bool(enabled), bool(terms), frozenset(o for o in ops.split("\n") if o))
+
+    def save_session(self, session: Session) -> None:
+        """Upsert a session and replace its grants with ``session.profile_ids``."""
+        with self._tx():
+            row = self.db.execute("SELECT tenant_id FROM sessions WHERE session_id = ?",
+                                  (session.session_id,)).fetchone()
+            if row and row[0] != session.tenant_id:
+                raise ValueError("session cannot move between tenants")
+            for pid in session.profile_ids:
+                prow = self.db.execute("SELECT tenant_id FROM profiles WHERE profile_id = ?",
+                                       (pid,)).fetchone()
+                if prow is None or prow[0] != session.tenant_id:
+                    raise ValueError(f"profile {pid} missing or belongs to another tenant")
+            self.db.execute(
+                "INSERT INTO sessions VALUES (?, ?, ?) ON CONFLICT(session_id) DO UPDATE SET "
+                "enabled=excluded.enabled",
+                (session.session_id, session.tenant_id, int(session.enabled is True)))
+            self.db.execute("DELETE FROM session_profiles WHERE session_id = ?", (session.session_id,))
+            self.db.executemany("INSERT INTO session_profiles VALUES (?, ?)",
+                                [(session.session_id, pid) for pid in session.profile_ids])
+
+    def load_session(self, session_id: str) -> Session | None:
+        row = self.db.execute("SELECT tenant_id, enabled FROM sessions WHERE session_id = ?",
+                              (session_id,)).fetchone()
+        if row is None:
+            return None
+        grants = frozenset(r[0] for r in self.db.execute(
+            "SELECT profile_id FROM session_profiles WHERE session_id = ?", (session_id,)))
+        return Session(session_id, row[0], grants, bool(row[1]))
 
     # Reference data ------------------------------------------------------
     def add_team(self, team_id: str, sport: Sport, name: str) -> None:

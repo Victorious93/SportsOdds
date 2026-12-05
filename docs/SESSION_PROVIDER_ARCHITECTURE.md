@@ -16,6 +16,8 @@ Quota ledger keyed by provider and actual billing/account quota scope, not sessi
 
 Adds pure session/profile policy and quota-key helper with six unit tests. No persisted profiles, identity verification, vault, MCP implementation, diagnostics, UI, worker deployment or network requests yet. Does not modify the current provider transport PR or its store. The gate is not wired to dispatch; do not expose sessions until enforcement and canonical quota identity are implemented. Local profiles use explicit scoped identity too. Paid execution is intentionally denied by this implementation; paid diagnostics must be designed to avoid charges.
 
+Update (issue #7, Claude Code): profiles, sessions, grants and quota scopes keyed by canonical quota subject are now persisted in `sportsodds/store.py`, and `sportsodds/ingest.py` enforces `authorize()` as a mandatory gate before preflight, reservation and dispatch. Still not implemented: authentication, vault, worker queue/leases, MCP and fleet adapters, diagnostics UI.
+
 ## Handoff / next
 
 Coordinate with the provider transport branch before adding the server-side profile persistence, quota-scope migration and mandatory dispatch gate. Add authenticated session lifecycle, worker queue and audit; then provider diagnostic UI and MCP/fleet adapters. Test isolation, simultaneous requests across workers, quota exhaustion, revoked grants and unauthorized tool calls before real deployment. Existing historical research and product constraints unchanged.

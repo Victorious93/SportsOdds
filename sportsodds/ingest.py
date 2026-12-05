@@ -1,8 +1,15 @@
-"""One provider dispatch: preflight -> atomic reservation -> bounded GET -> parse -> record.
+"""One provider dispatch for a stored session and profile.
+
+Order: session/profile gate (session_policy.authorize) -> provider preflight
+-> request validation -> atomic reservation on the profile's billing scope
+-> bounded GET -> parse -> record.
 
 Every step fails closed. Reserved units stay consumed whatever happens after
 reservation. Each attempt that reaches reservation leaves an append-only
-dispatch_log entry; preflight refusals dispatch nothing and log nothing.
+dispatch_log entry; gate and preflight refusals dispatch and log nothing.
+There is no fallback to another profile, account or quota scope.
+The request's credential is still supplied by the caller: no vault exists
+yet to resolve ``Profile.credential_ref``.
 The parser is provider-specific and supplied by the caller; none ships here
 until a provider's documentation and terms are reviewed. Parser input is
 untrusted and its rows are validated again by Store.record_fetch.
@@ -15,6 +22,7 @@ from enum import Enum
 
 from . import transport
 from .providers import Decision, Kind, preflight
+from .session_policy import ConnectionType, Result as Access, authorize, quota_key
 from .store import Store
 
 Row = tuple[str, str, str, Decimal | None]  # player_id, game_id, metric, value
@@ -22,6 +30,7 @@ Parser = Callable[[bytes], list[Row]]
 
 
 class Outcome(str, Enum):
+    ACCESS_DENIED = "access_denied"
     PREFLIGHT_DENIED = "preflight_denied"
     RESERVATION_DENIED = "reservation_denied"
     TRANSPORT_ERROR = "transport_error"
@@ -33,7 +42,8 @@ class Outcome(str, Enum):
 @dataclass(frozen=True)
 class Result:
     outcome: Outcome
-    decision: Decision
+    access: Access
+    decision: Decision | None = None
     request_id: str | None = None
     fetch_id: int | None = None
     detail: str = ""
@@ -43,27 +53,36 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def ingest(store: Store, provider_id: str, kind: Kind, period: str, units: int,
-           request: transport.Request, parse: Parser, *,
-           operation_terms_verified: bool = False,
+def ingest(store: Store, session_id: str, profile_id: str, operation: str, kind: Kind,
+           period: str, units: int, request: transport.Request, parse: Parser, *,
            get: Callable[[transport.Request], transport.Response] = transport.get,
            clock: Callable[[], datetime] = _utcnow) -> Result:
-    decision = preflight(provider_id, kind, store.budget(provider_id, period),
-                         operation_terms_verified=operation_terms_verified, units=units)
+    session = store.load_session(session_id)
+    profile = store.load_profile(profile_id)
+    if session is None or profile is None:
+        return Result(Outcome.ACCESS_DENIED, Access.DENIED)
+    access = authorize(session, profile, operation)
+    if access is not Access.PREFLIGHT_OK:
+        return Result(Outcome.ACCESS_DENIED, access)
+    if profile.connection_type is not ConnectionType.API:
+        return Result(Outcome.ACCESS_DENIED, Access.DENIED, detail="HTTP transport is API-only")
+    provider_id, subject = quota_key(profile)
+    decision = preflight(provider_id, kind, store.budget(provider_id, subject, period),
+                         operation_terms_verified=profile.terms_verified, units=units)
     if decision is not Decision.PREFLIGHT_OK:
-        return Result(Outcome.PREFLIGHT_DENIED, decision)
+        return Result(Outcome.PREFLIGHT_DENIED, access, decision)
     try:
         transport.validate(request)  # refuse before spending quota
     except transport.TransportError as exc:
-        return Result(Outcome.TRANSPORT_ERROR, decision, request.request_id, detail=str(exc))
+        return Result(Outcome.TRANSPORT_ERROR, access, decision, request.request_id, detail=str(exc))
     rid = request.request_id
 
     def log(outcome: Outcome, detail: str, fetch_id: int | None = None) -> Result:
-        store.log_dispatch(rid, provider_id, period, units, request.url, clock(),
-                           outcome.value, detail, fetch_id)
-        return Result(outcome, decision, rid, fetch_id, detail)
+        store.log_dispatch(rid, session_id, profile_id, provider_id, subject, period, units,
+                           request.url, clock(), outcome.value, detail, fetch_id)
+        return Result(outcome, access, decision, rid, fetch_id, detail)
 
-    if not store.reserve(provider_id, period, units):
+    if not store.reserve(provider_id, subject, period, units):
         return log(Outcome.RESERVATION_DENIED, "quota reservation refused")
     try:
         response = get(request)

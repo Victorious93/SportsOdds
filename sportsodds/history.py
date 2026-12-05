@@ -10,8 +10,8 @@ class Sport(str, Enum):
     NFL = "NFL"
     MLB = "MLB"
 
-WINDOWS = {Sport.NBA: (5, 10, 15), Sport.NFL: (5, 10, 15),
-           Sport.MLB: (5, 10, 15, 20, 25, 30, 35)}
+# Owner decision (2026-12-05): every sport looks back at most 15 games.
+WINDOWS = {Sport.NBA: (5, 10, 15), Sport.NFL: (5, 10, 15), Sport.MLB: (5, 10, 15)}
 
 @dataclass(frozen=True)
 class Observation:
