@@ -10,8 +10,8 @@ Working project name: SportsOddsAIPlus. Proposed display name: SportsOdds AI Plu
 
 - Chatbot-first daily briefing: schedules, broadcast networks, individual player and team statistics, injuries, lineup changes, rest, workload, weather and attributed news.
 - Provider-neutral ingestion of authorized statistics and projection feeds, including PrizePicks and Dabble where access permits.
-- Historical research: NBA/NFL up to 15 recent games; MLB up to 35 current-season games. Full-season aggregates separate. Distinguish team matchups from individual opponents and pitcher starts from relief appearances.
-- Precision Engine: 2- or 3-item research comparisons, prioritize 2; minimum 13/15 historical hits, prefer 14/15; MLB supplemental windows 20, 25, 30, 35 games with thresholds 18, 22, 26, 31 respectively. No cherry-picked windows, incomplete samples, stale lines or forced combinations. Require injury, availability, matchup, news and correlation checks. Historical frequency is not a calibrated probability.
+- Historical research: NBA, NFL and MLB up to 15 recent current-season games (owner decision 2026-12-05; MLB previously 35). Full-season aggregates separate. Distinguish team matchups from individual opponents and pitcher starts from relief appearances.
+- Precision Engine: 2- or 3-item research comparisons, prioritize 2; minimum 13/15 historical hits, prefer 14/15, identical for NBA, NFL and MLB. No cherry-picked windows, incomplete samples, stale lines or forced combinations. Require injury, availability, matchup, news and correlation checks. Historical frequency is not a calibrated probability.
 - Watchlists, material-change alerts, deterministic calculations, chronological backtesting and immutable evaluation records.
 - Free-first provider budget; no automatic upgrades or paid overages; no credentials in git or client binaries.
 

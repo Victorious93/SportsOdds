@@ -11,9 +11,8 @@ def rows(n):
 
 class HistoryTests(unittest.TestCase):
     def test_windows(self):
-        for sport in (Sport.NBA, Sport.NFL):
+        for sport in Sport:
             self.assertEqual(list(summarize(sport, rows(35), Decimal("1"), NOW)), [5,10,15])
-        self.assertEqual(list(summarize(Sport.MLB, rows(35), Decimal("1"), NOW)), [5,10,15,20,25,30,35])
 
     def test_ties(self):
         s = summarize(Sport.NBA, rows(15), Decimal("1"), NOW)[15]

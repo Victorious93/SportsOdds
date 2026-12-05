@@ -66,32 +66,13 @@ class QualifyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             qualify(cand("a", hits_pattern(15)), NOW.replace(tzinfo=None))
 
-    def test_mlb_supplemental_windows(self):
-        # 35 games, misses spread so each window sits exactly at its threshold.
-        # Thresholds: 15->13, 20->18, 25->22, 30->26, 35->31 (max misses 2,2,3,4,4).
-        q = qualify(cand("a", hits_pattern(35, {0, 1, 20, 25}), sport=Sport.MLB), NOW)
-        self.assertTrue(q.qualified, q.reasons)
-        self.assertEqual(q.hits, {15: 13, 20: 18, 25: 22, 30: 26, 35: 31})
-        self.assertEqual(q.not_evaluated, ())
-        # One extra miss in games 31-35 fails only the 35-game window.
-        q = qualify(cand("a", hits_pattern(35, {0, 1, 20, 25, 33}), sport=Sport.MLB), NOW)
-        self.assertEqual(q.reasons, ("35-game hits 30 below 31",))
-
-    def test_mlb_short_history_not_evaluated_not_cherry_picked(self):
-        q = qualify(cand("a", hits_pattern(22), sport=Sport.MLB), NOW)
-        self.assertTrue(q.qualified)
-        self.assertEqual(q.not_evaluated, (25, 30, 35))
-        # A filled window with missing values fails rather than being skipped.
-        vals = hits_pattern(22)
-        vals[18] = None
-        q = qualify(cand("a", vals, sport=Sport.MLB), NOW)
-        self.assertIn("incomplete 20-game sample", q.reasons)
-
-    def test_nba_ignores_mlb_windows(self):
-        q = qualify(cand("a", hits_pattern(35, {20, 21, 22, 23, 24, 25}), sport=Sport.NBA), NOW)
-        self.assertTrue(q.qualified)
-        self.assertEqual(list(q.hits), [15])
-
+    def test_all_sports_use_only_15_games(self):
+        # Misses in games 16-35 never matter, for any sport.
+        for sport in Sport:
+            q = qualify(cand("a", hits_pattern(35, {1, 2, 20, 21, 22, 23, 24, 25}), sport=sport), NOW)
+            self.assertEqual((q.qualified, q.tier, q.hits), (True, Tier.MINIMUM, {15: 13}), sport)
+            q = qualify(cand("a", hits_pattern(15, {1, 2, 3}), sport=sport), NOW)
+            self.assertEqual(q.reasons, ("15-game hits 12 below 13",), sport)
 
 class ComparisonTests(unittest.TestCase):
     def setUp(self):

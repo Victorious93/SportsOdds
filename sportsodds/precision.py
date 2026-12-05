@@ -3,10 +3,8 @@
 Output is historical frequency against a line. It is not a calibrated
 probability and must not be presented as one.
 
-Lookback (owner decision): NBA/NFL up to 15 games, MLB up to 35. Every MLB
-supplemental window the player's eligible history can fill must be complete
-and meet its threshold; windows longer than the supplied eligible history are
-reported as not evaluated. The best-looking window is never selected alone.
+Lookback (owner decision, 2026-12-05): NBA, NFL and MLB all use the same
+rule on the most recent 15 eligible games; there are no longer windows.
 """
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -17,7 +15,6 @@ from .history import Sport, WindowSummary
 BASE_WINDOW = 15
 BASE_MINIMUM = 13
 BASE_PREFERRED = 14
-MLB_SUPPLEMENTAL = {20: 18, 25: 22, 30: 26, 35: 31}
 REQUIRED_CHECKS = ("injury", "availability", "matchup", "news")
 
 
@@ -49,7 +46,6 @@ class Qualification:
     qualified: bool
     tier: Tier | None
     hits: dict[int, int]
-    not_evaluated: tuple[int, ...]
     reasons: tuple[str, ...]
 
 
@@ -65,7 +61,6 @@ def qualify(candidate: Candidate, as_of: datetime,
         raise ValueError("timezone-aware cutoff required")
     reasons: list[str] = []
     hits: dict[int, int] = {}
-    not_evaluated: list[int] = []
 
     line_age = as_of - candidate.line_observed_at
     if line_age < timedelta(0) or line_age > max_line_age:
@@ -83,25 +78,11 @@ def qualify(candidate: Candidate, as_of: datetime,
         if hits[BASE_WINDOW] < BASE_MINIMUM:
             reasons.append(f"15-game hits {hits[BASE_WINDOW]} below {BASE_MINIMUM}")
 
-    if candidate.sport is Sport.MLB:
-        for size, threshold in MLB_SUPPLEMENTAL.items():
-            summary = candidate.windows.get(size)
-            if summary is None or summary.available < size:
-                not_evaluated.append(size)
-                continue
-            if not summary.complete:
-                reasons.append(f"incomplete {size}-game sample")
-                continue
-            hits[size] = _hits(summary, candidate.direction)
-            if hits[size] < threshold:
-                reasons.append(f"{size}-game hits {hits[size]} below {threshold}")
-
     qualified = not reasons
     tier = None
     if qualified:
         tier = Tier.PREFERRED if hits[BASE_WINDOW] >= BASE_PREFERRED else Tier.MINIMUM
-    return Qualification(candidate.candidate_id, qualified, tier, hits,
-                         tuple(not_evaluated), tuple(reasons))
+    return Qualification(candidate.candidate_id, qualified, tier, hits, tuple(reasons))
 
 
 @dataclass(frozen=True)
