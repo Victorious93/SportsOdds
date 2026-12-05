@@ -33,3 +33,9 @@ Use GitHub issues/PRs as the live task ownership log. Recheck branch diffs and C
 - This task adds line snapshots, point-in-time line/result reads, `precision.history_rule()` (same rule, separated from live checks) and `sportsodds/backtest.py` with append-only evaluation records and count-only run summaries.
 - Limits: context checks are not replayed; no historical lines exist until a provider line parser is built; no calibration or probability output.
 - Next candidates: credential vault for `credential_ref`; first provider parser (owner to choose; docs/terms review needed); PostgreSQL port; worker queue.
+
+## Update — ChatGPT, issue #12
+
+- Adds environment-injected credential binding and mandatory resolution before ingest reservation. Existing session/profile checks and quota remain authoritative. Trusted binding pins tenant, profile, provider, operation, reference and HTTPS host/path. No caller credential overrides.
+- Breaking internal change: ingest() now requires the server-managed `credentials` resolver. Offline fixtures updated. No live calls, encrypted persistent vault or API configuration UI. See [CREDENTIALS.md](CREDENTIALS.md) for limitations and next steps.
+- Next: trusted provider-specific adapter registry and secure managed-secret provisioning, authenticated service API and worker leases. Coordinate with Claude before modifying shared paths.
