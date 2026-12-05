@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from sportsodds.history import Sport
+from sportsodds.pacing import RequestPacer
 from sportsodds.credentials import Binding, EnvironmentCredentials
 from sportsodds.ingest import Outcome, ingest
 from sportsodds.providers import Decision, Kind
@@ -35,6 +36,9 @@ class IngestTests(unittest.TestCase):
         s.add_player("P1", Sport.NBA, "Player One")
         s.add_game("g0", Sport.NBA, "2026-27", NOW - timedelta(days=1), "T1", "T2")
         self.calls = []
+        self.pacer = RequestPacer(clock=lambda: NOW)
+        self.addCleanup(self.pacer.close)
+        self.pacer.configure("balldontlie", "acct", 60)
         self.credentials = EnvironmentCredentials([
             Binding("t1", "prof", "balldontlie", "vault://t1/bdl", "player_stats",
                     "api.example.test", "/v1/stats", "Authorization", "SPORTSODDS_SECRET_TEST"),
@@ -59,7 +63,7 @@ class IngestTests(unittest.TestCase):
     def run_ingest(self, get, units=1, kind=Kind.SPORTS, req=None, session="s1", prof="prof",
                    op="player_stats"):
         return ingest(self.s, session, prof, op, kind, "2026-12", units, req or Request(URL, HOSTS),
-                      parse, credentials=self.credentials, get=get, clock=lambda: NOW)
+                      parse, credentials=self.credentials, pacer=self.pacer, get=get, clock=lambda: NOW)
 
     def used(self):
         return self.s.used("balldontlie", "acct", "2026-12")
@@ -149,6 +153,13 @@ class IngestTests(unittest.TestCase):
         r = self.run_ingest(self.fake_get())
         self.assertEqual(r.outcome, Outcome.CREDENTIAL_ERROR)
         self.assert_nothing_dispatched()
+
+    def test_pacing_denial_does_not_consume_credits(self):
+        self.pacer.configure("balldontlie", "acct", 1)
+        self.assertEqual(self.run_ingest(self.fake_get()).outcome, Outcome.RECORDED)
+        self.assertEqual(self.run_ingest(self.fake_get()).outcome, Outcome.PACING_DENIED)
+        self.assertEqual(self.used(), 1)
+        self.assertEqual(len(self.calls), 1)
 
     def test_failures_consume_quota_and_log(self):
         r1 = self.run_ingest(self.fake_get(exc=TransportError("transport failure: TimeoutError")))
