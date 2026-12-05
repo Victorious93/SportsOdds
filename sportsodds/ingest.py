@@ -8,8 +8,8 @@ Every step fails closed. Reserved units stay consumed whatever happens after
 reservation. Each attempt that reaches reservation leaves an append-only
 dispatch_log entry; gate and preflight refusals dispatch and log nothing.
 There is no fallback to another profile, account or quota scope.
-The request's credential is still supplied by the caller: no vault exists
-yet to resolve ``Profile.credential_ref``.
+Credentials are resolved from trusted server-side bindings, never from a
+caller request. Persistent encrypted vault and UI are not implemented.
 The parser is provider-specific and supplied by the caller; none ships here
 until a provider's documentation and terms are reviewed. Parser input is
 untrusted and its rows are validated again by Store.record_fetch.
@@ -21,6 +21,7 @@ from decimal import Decimal
 from enum import Enum
 
 from . import transport
+from .credentials import CredentialError, EnvironmentCredentials
 from .providers import Decision, Kind, preflight
 from .session_policy import ConnectionType, Result as Access, authorize, quota_key
 from .store import Store
@@ -33,6 +34,7 @@ class Outcome(str, Enum):
     ACCESS_DENIED = "access_denied"
     PREFLIGHT_DENIED = "preflight_denied"
     RESERVATION_DENIED = "reservation_denied"
+    CREDENTIAL_ERROR = "credential_error"
     TRANSPORT_ERROR = "transport_error"
     HTTP_STATUS = "http_status"
     PARSE_ERROR = "parse_error"
@@ -55,6 +57,7 @@ def _utcnow() -> datetime:
 
 def ingest(store: Store, session_id: str, profile_id: str, operation: str, kind: Kind,
            period: str, units: int, request: transport.Request, parse: Parser, *,
+           credentials: EnvironmentCredentials,
            get: Callable[[transport.Request], transport.Response] = transport.get,
            clock: Callable[[], datetime] = _utcnow) -> Result:
     session = store.load_session(session_id)
@@ -71,6 +74,11 @@ def ingest(store: Store, session_id: str, profile_id: str, operation: str, kind:
                          operation_terms_verified=profile.terms_verified, units=units)
     if decision is not Decision.PREFLIGHT_OK:
         return Result(Outcome.PREFLIGHT_DENIED, access, decision)
+    try:
+        request = credentials.prepare(profile, operation, request)
+    except CredentialError:
+        return Result(Outcome.CREDENTIAL_ERROR, access, decision, request.request_id,
+                      detail="credential resolution refused")
     try:
         transport.validate(request)  # refuse before spending quota
     except transport.TransportError as exc:
