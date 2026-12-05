@@ -24,7 +24,7 @@ from . import transport
 from .credentials import CredentialError, EnvironmentCredentials
 from .providers import Decision, Kind, preflight
 from .pacing import RequestPacer
-from .session_policy import ConnectionType, Result as Access, authorize, quota_key
+from .session_policy import ConnectionType, Profile, Result as Access, authorize, quota_key
 from .store import Store
 
 Row = tuple[str, str, str, Decimal | None]  # player_id, game_id, metric, value
@@ -57,15 +57,18 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def ingest(store: Store, session_id: str, profile_id: str, operation: str, kind: Kind,
-           period: str, units: int, request: transport.Request, parse: Parser, *,
+def _dispatch(store: Store, session_id: str, profile_id: str, operation: str, kind: Kind,
+           period: str, units: int, request: transport.Request, persist: Callable, *,
            credentials: EnvironmentCredentials,
            pacer: RequestPacer,
+           expected_profile: Profile | None = None,
            get: Callable[[transport.Request], transport.Response] = transport.get,
            clock: Callable[[], datetime] = _utcnow) -> Result:
     session = store.load_session(session_id)
     profile = store.load_profile(profile_id)
     if session is None or profile is None:
+        return Result(Outcome.ACCESS_DENIED, Access.DENIED)
+    if expected_profile is not None and profile != expected_profile:
         return Result(Outcome.ACCESS_DENIED, Access.DENIED)
     access = authorize(session, profile, operation)
     if access is not Access.PREFLIGHT_OK:
@@ -105,8 +108,24 @@ def ingest(store: Store, session_id: str, profile_id: str, operation: str, kind:
         return log(Outcome.HTTP_STATUS, f"HTTP {response.status}")
     retrieved_at = clock()
     try:
-        rows = list(parse(response.body))
-        fetch_id = store.record_fetch(provider_id, f"{request.url}#{rid}", retrieved_at, rows)
+        if response.request_id != rid or response.url != request.url:
+            raise ValueError("response identity mismatch")
+        fetch_id, count = persist(response.body, retrieved_at, f"{request.url}#{rid}", provider_id)
     except Exception as exc:  # untrusted payload: record type only, nothing persisted
         return log(Outcome.PARSE_ERROR, f"{type(exc).__name__}")
-    return log(Outcome.RECORDED, f"{len(rows)} rows", fetch_id)
+    return log(Outcome.RECORDED, f"{count} rows", fetch_id)
+
+
+def ingest(store: Store, session_id: str, profile_id: str, operation: str, kind: Kind,
+           period: str, units: int, request: transport.Request, parse: Parser, *,
+           credentials: EnvironmentCredentials, pacer: RequestPacer,
+           expected_profile: Profile | None = None,
+           get: Callable[[transport.Request], transport.Response] = transport.get,
+           clock: Callable[[], datetime] = _utcnow) -> Result:
+    """Internal observation ingestion; shared dispatch also supports reference pages."""
+    def persist(body, retrieved_at, source_ref, provider_id):
+        rows = list(parse(body))
+        return store.record_fetch(provider_id, source_ref, retrieved_at, rows), len(rows)
+    return _dispatch(store,session_id,profile_id,operation,kind,period,units,request,persist,
+                     credentials=credentials,pacer=pacer,expected_profile=expected_profile,
+                     get=get,clock=clock)
