@@ -16,6 +16,14 @@ class ProviderTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             CATALOG["fake"] = CATALOG["balldontlie"]
 
+    def test_statmuse_is_optional_and_fail_closed(self):
+        self.assertEqual(CATALOG["statmuse"].name, "StatMuse")
+        self.assertEqual(self.check("statmuse"), Decision.UNVERIFIED_OPERATION)
+        self.assertEqual(self.check("statmuse", operation_terms_verified=True), Decision.UNKNOWN_COST)
+        self.assertEqual(preflight("statmuse", Kind.SPORTS, ProviderBudget(),
+            operation_terms_verified=True, units=1), Decision.BUDGET_DENIED)
+        self.assertEqual(self.check("statmuse", Kind.AI), Decision.WRONG_KIND)
+
     def test_unknown_and_wrong_kind(self):
         self.assertEqual(self.check("fake"), Decision.UNKNOWN_PROVIDER)
         self.assertEqual(self.check(kind=Kind.AI), Decision.WRONG_KIND)
