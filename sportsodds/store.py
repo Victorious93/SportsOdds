@@ -103,6 +103,42 @@ CREATE TABLE IF NOT EXISTS dispatch_log (
     detail TEXT NOT NULL,  -- redacted
     fetch_id INTEGER REFERENCES fetches(fetch_id)
 );
+CREATE TABLE IF NOT EXISTS line_snapshots (
+    player_id TEXT NOT NULL REFERENCES players(player_id),
+    game_id TEXT NOT NULL REFERENCES games(game_id),
+    metric TEXT NOT NULL CHECK (metric <> ''),
+    line TEXT NOT NULL,  -- exact decimal text; observed at the fetch's retrieved_at
+    fetch_id INTEGER NOT NULL REFERENCES fetches(fetch_id),
+    PRIMARY KEY (player_id, game_id, metric, fetch_id)
+);
+CREATE TABLE IF NOT EXISTS evaluations (
+    evaluation_id INTEGER PRIMARY KEY,
+    run_id TEXT NOT NULL CHECK (run_id <> ''),
+    player_id TEXT NOT NULL REFERENCES players(player_id),
+    game_id TEXT NOT NULL REFERENCES games(game_id),
+    metric TEXT NOT NULL,
+    direction TEXT NOT NULL CHECK (direction IN ('over', 'under')),
+    cutoff TEXT NOT NULL,
+    evaluated_at TEXT NOT NULL,
+    line TEXT,
+    line_fetch_id INTEGER REFERENCES fetches(fetch_id),
+    passed INTEGER NOT NULL CHECK (passed IN (0, 1)),
+    tier TEXT,
+    hits INTEGER,
+    reasons TEXT NOT NULL,
+    result TEXT NOT NULL CHECK (result IN ('hit', 'miss', 'push', 'void', 'pending', 'no_line')),
+    actual TEXT,
+    result_fetch_id INTEGER REFERENCES fetches(fetch_id),
+    context_checks TEXT NOT NULL  -- live checks cannot be replayed historically
+);
+CREATE TRIGGER IF NOT EXISTS line_snapshots_immutable_u BEFORE UPDATE ON line_snapshots
+BEGIN SELECT RAISE(ABORT, 'line_snapshots are append-only'); END;
+CREATE TRIGGER IF NOT EXISTS line_snapshots_immutable_d BEFORE DELETE ON line_snapshots
+BEGIN SELECT RAISE(ABORT, 'line_snapshots are append-only'); END;
+CREATE TRIGGER IF NOT EXISTS evaluations_immutable_u BEFORE UPDATE ON evaluations
+BEGIN SELECT RAISE(ABORT, 'evaluations are append-only'); END;
+CREATE TRIGGER IF NOT EXISTS evaluations_immutable_d BEFORE DELETE ON evaluations
+BEGIN SELECT RAISE(ABORT, 'evaluations are append-only'); END;
 CREATE TRIGGER IF NOT EXISTS dispatch_log_immutable_u BEFORE UPDATE ON dispatch_log
 BEGIN SELECT RAISE(ABORT, 'dispatch_log is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS dispatch_log_immutable_d BEFORE DELETE ON dispatch_log
@@ -285,14 +321,14 @@ class Store:
                              home_team_id, away_team_id))
 
     # Ingestion -----------------------------------------------------------
-    def record_fetch(self, provider_id: str, source_ref: str, retrieved_at: datetime,
-                     rows: list[tuple[str, str, str, Decimal | None]]) -> int:
-        """Record one provider response and its (player, game, metric, value) rows atomically."""
+    def _record(self, table: str, provider_id: str, source_ref: str, retrieved_at: datetime,
+                rows: list, allow_none: bool) -> int:
         if not source_ref:
             raise ValueError("source_ref required for provenance")
         for _, _, metric, value in rows:
-            if not metric or (value is not None and (not isinstance(value, Decimal) or not value.is_finite())):
-                raise ValueError("metric and finite Decimal or None value required")
+            if not metric or (value is None and not allow_none) or (
+                    value is not None and (not isinstance(value, Decimal) or not value.is_finite())):
+                raise ValueError("metric and finite Decimal value required")
         with self._tx():
             cur = self.db.execute(
                 "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
@@ -304,10 +340,72 @@ class Store:
                     "WHERE p.player_id = ? AND g.game_id = ?", (player_id, game_id)).fetchone()
                 if not ok:
                     raise ValueError(f"unknown or cross-sport player/game {player_id}/{game_id}")
-                self.db.execute("INSERT INTO observations VALUES (?, ?, ?, ?, ?)",
+                self.db.execute(f"INSERT INTO {table} VALUES (?, ?, ?, ?, ?)",
                                 (player_id, game_id, metric,
                                  None if value is None else str(value), fetch_id))
             return fetch_id
+
+    def record_fetch(self, provider_id: str, source_ref: str, retrieved_at: datetime,
+                     rows: list[tuple[str, str, str, Decimal | None]]) -> int:
+        """Record one provider response and its (player, game, metric, value) rows atomically."""
+        return self._record("observations", provider_id, source_ref, retrieved_at, rows, True)
+
+    def record_lines(self, provider_id: str, source_ref: str, retrieved_at: datetime,
+                     rows: list[tuple[str, str, str, Decimal]]) -> int:
+        """Record one line snapshot response: (player, game, metric, line) rows.
+
+        Each line is treated as observed at ``retrieved_at``.
+        """
+        return self._record("line_snapshots", provider_id, source_ref, retrieved_at, rows, False)
+
+    def _latest(self, table: str, column: str, player_id: str, game_id: str, metric: str,
+                as_of: datetime):
+        return self.db.execute(
+            f"SELECT t.{column}, f.retrieved_at, t.fetch_id FROM {table} t "
+            "JOIN fetches f ON f.fetch_id = t.fetch_id "
+            "WHERE t.player_id = ? AND t.game_id = ? AND t.metric = ? AND f.retrieved_at <= ? "
+            "ORDER BY f.retrieved_at DESC, t.fetch_id DESC LIMIT 1",
+            (player_id, game_id, metric, _ts(as_of))).fetchone()
+
+    def latest_line(self, player_id: str, game_id: str, metric: str,
+                    as_of: datetime) -> tuple[Decimal, datetime, int] | None:
+        """Most recent line known at ``as_of``: (line, observed_at, fetch_id)."""
+        row = self._latest("line_snapshots", "line", player_id, game_id, metric, as_of)
+        return None if row is None else (Decimal(row[0]), datetime.fromisoformat(row[1]), row[2])
+
+    def latest_value(self, player_id: str, game_id: str, metric: str,
+                     as_of: datetime) -> tuple[Decimal | None, int] | None:
+        """Most recent recorded result known at ``as_of``: (value or None, fetch_id).
+
+        None overall means no result recorded; a None value means the game was
+        recorded with no value (for example, did not play).
+        """
+        row = self._latest("observations", "value", player_id, game_id, metric, as_of)
+        return None if row is None else (None if row[0] is None else Decimal(row[0]), row[2])
+
+    def game(self, game_id: str) -> tuple[Sport, str, datetime] | None:
+        """(sport, season, scheduled_at) or None."""
+        row = self.db.execute("SELECT sport, season, scheduled_at FROM games WHERE game_id = ?",
+                              (game_id,)).fetchone()
+        return None if row is None else (Sport(row[0]), row[1], datetime.fromisoformat(row[2]))
+
+    def add_evaluation(self, record: dict) -> int:
+        """Append one evaluation record (see backtest.py). Records are immutable."""
+        cols = ("run_id", "player_id", "game_id", "metric", "direction", "cutoff", "evaluated_at",
+                "line", "line_fetch_id", "passed", "tier", "hits", "reasons", "result", "actual",
+                "result_fetch_id", "context_checks")
+        if set(record) != set(cols):
+            raise ValueError("evaluation record fields mismatch")
+        values = [_ts(record[c]) if c in ("cutoff", "evaluated_at") else record[c] for c in cols]
+        cur = self.db.execute(f"INSERT INTO evaluations ({', '.join(cols)}) "
+                              f"VALUES ({', '.join('?' * len(cols))})", values)
+        return cur.lastrowid
+
+    def evaluations(self, run_id: str) -> list[dict]:
+        cur = self.db.execute("SELECT * FROM evaluations WHERE run_id = ? ORDER BY evaluation_id",
+                              (run_id,))
+        names = [d[0] for d in cur.description]
+        return [dict(zip(names, row)) for row in cur.fetchall()]
 
     def observations(self, player_id: str, metric: str, season: str,
                      as_of: datetime) -> list[tuple[Observation, int]]:

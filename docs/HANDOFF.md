@@ -26,3 +26,10 @@ Use GitHub issues/PRs as the live task ownership log. Recheck branch diffs and C
 - `session_policy.py` and `providers.py` were used unchanged.
 - Codex is also building on this repo: claim work in an issue before editing and check open PRs/branches first.
 - Next candidates: credential vault resolving `credential_ref`; first provider parser (owner to choose provider; docs/terms review needed); PostgreSQL port; worker queue with leases and idempotency.
+
+## Update — Claude Code, issue #9 (branch ccr-784a4912-61c5t1)
+
+- Merged before this task: PR #8 (sessions/profiles, dispatch gate, 15-game lookback for all sports).
+- This task adds line snapshots, point-in-time line/result reads, `precision.history_rule()` (same rule, separated from live checks) and `sportsodds/backtest.py` with append-only evaluation records and count-only run summaries.
+- Limits: context checks are not replayed; no historical lines exist until a provider line parser is built; no calibration or probability output.
+- Next candidates: credential vault for `credential_ref`; first provider parser (owner to choose; docs/terms review needed); PostgreSQL port; worker queue.
