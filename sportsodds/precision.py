@@ -54,6 +54,25 @@ def _hits(summary: WindowSummary, direction: Direction) -> int:
     return summary.above if direction is Direction.OVER else summary.below
 
 
+@dataclass(frozen=True)
+class HistoryCheck:
+    """The statistical 15-game rule alone, without line or context checks."""
+    passed: bool
+    tier: Tier | None
+    hits: int | None
+    reasons: tuple[str, ...]
+
+
+def history_rule(windows: dict[int, WindowSummary], direction: Direction) -> HistoryCheck:
+    base = windows.get(BASE_WINDOW)
+    if base is None or not base.complete:
+        return HistoryCheck(False, None, None, ("incomplete 15-game sample",))
+    hits = _hits(base, direction)
+    if hits < BASE_MINIMUM:
+        return HistoryCheck(False, None, hits, (f"15-game hits {hits} below {BASE_MINIMUM}",))
+    return HistoryCheck(True, Tier.PREFERRED if hits >= BASE_PREFERRED else Tier.MINIMUM, hits, ())
+
+
 def qualify(candidate: Candidate, as_of: datetime,
             max_line_age: timedelta = timedelta(minutes=30),
             max_check_age: timedelta = timedelta(hours=2)) -> Qualification:
@@ -70,18 +89,13 @@ def qualify(candidate: Candidate, as_of: datetime,
         if at is None or as_of - at < timedelta(0) or as_of - at > max_check_age:
             reasons.append(f"{check} check missing or stale")
 
-    base = candidate.windows.get(BASE_WINDOW)
-    if base is None or not base.complete:
-        reasons.append("incomplete 15-game sample")
-    else:
-        hits[BASE_WINDOW] = _hits(base, candidate.direction)
-        if hits[BASE_WINDOW] < BASE_MINIMUM:
-            reasons.append(f"15-game hits {hits[BASE_WINDOW]} below {BASE_MINIMUM}")
+    rule = history_rule(candidate.windows, candidate.direction)
+    reasons.extend(rule.reasons)
+    if rule.hits is not None:
+        hits[BASE_WINDOW] = rule.hits
 
     qualified = not reasons
-    tier = None
-    if qualified:
-        tier = Tier.PREFERRED if hits[BASE_WINDOW] >= BASE_PREFERRED else Tier.MINIMUM
+    tier = rule.tier if qualified else None
     return Qualification(candidate.candidate_id, qualified, tier, hits, tuple(reasons))
 
 
