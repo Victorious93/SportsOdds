@@ -11,7 +11,8 @@ from types import MappingProxyType
 from . import balldontlie, transport
 from .history import Sport
 from .balldontlie import Resource
-from .ingest import ingest, _dispatch, Result, Outcome
+from .ingest import _dispatch, Result, Outcome
+from .stat_import import import_stats
 from .reference import import_page
 from .providers import Kind
 from .session_policy import AccessTier, ConnectionType, Result as Access, authorize
@@ -109,18 +110,15 @@ class OperationDispatcher:
             raise ValueError("unsupported metric")
         req = balldontlie.stats_request(task.sport,task.player_id,task.game_ids,task.season)
 
-        def parse(body):
-            rows, cursor = balldontlie.normalize_stats(body,task.sport,task.player_id,
-                                                       task.game_ids,task.metric,task.season)
-            if cursor is not None:
-                raise ValueError("incomplete page")
-            if {r[1] for r in rows} != {balldontlie.scoped_id(task.sport,g) for g in task.game_ids}:
-                raise ValueError("incomplete game coverage")
-            return rows
+        def persist(body, retrieved_at, source_ref, provider_id):
+            if provider_id != "balldontlie":
+                raise ValueError("provider mismatch")
+            return import_stats(self.store,body,task.sport,task.player_id,task.game_ids,
+                                task.metric,task.season,retrieved_at,source_ref)
 
-        return ingest(self.store,session_id,profile_id,op,Kind.SPORTS,e.period,e.units,
-                      req,parse,credentials=self.credentials,pacer=self.pacer,
-                      clock=self.clock,get=self.get,expected_profile=profile)
+        return _dispatch(self.store,session_id,profile_id,op,Kind.SPORTS,e.period,e.units,
+                         req,persist,credentials=self.credentials,pacer=self.pacer,
+                         clock=self.clock,get=self.get,expected_profile=profile)
 
     def references(self, tenant_id: str, session_id: str, profile_id: str,
                    task: ReferenceTask, *, max_pages: int = 1) -> ReferenceRun:
