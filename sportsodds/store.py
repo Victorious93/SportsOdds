@@ -207,7 +207,8 @@ CREATE TABLE IF NOT EXISTS evaluations (
     result TEXT NOT NULL CHECK (result IN ('hit', 'miss', 'push', 'void', 'pending', 'no_line')),
     actual TEXT,
     result_fetch_id INTEGER REFERENCES fetches(fetch_id),
-    context_checks TEXT NOT NULL  -- live checks cannot be replayed historically
+    context_checks TEXT NOT NULL,  -- replayed / partial:<names> / not_replayed
+    trend_flags TEXT NOT NULL      -- comma-separated trends.py flags; '' when none
 );
 CREATE TRIGGER IF NOT EXISTS line_snapshots_immutable_u BEFORE UPDATE ON line_snapshots
 BEGIN SELECT RAISE(ABORT, 'line_snapshots are append-only'); END;
@@ -715,7 +716,7 @@ class Store:
         """Append one evaluation record (see backtest.py). Records are immutable."""
         cols = ("run_id", "player_id", "game_id", "metric", "direction", "cutoff", "evaluated_at",
                 "line", "line_fetch_id", "passed", "tier", "hits", "reasons", "result", "actual",
-                "result_fetch_id", "context_checks")
+                "result_fetch_id", "context_checks", "trend_flags")
         if set(record) != set(cols):
             raise ValueError("evaluation record fields mismatch")
         values = [_ts(record[c]) if c in ("cutoff", "evaluated_at") else record[c] for c in cols]

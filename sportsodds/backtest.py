@@ -12,6 +12,8 @@ Limits, stated in every record and summary:
   ``context_checks`` is ``"replayed"`` (all four), ``"partial:<names>"``
   or ``"not_replayed"``. An ``out``/``doubtful`` report fails the rule.
   Missing context does not fail a record; the label shows what was covered.
+- ``trend_flags`` records the descriptive flags from ``trends.trend_flags``
+  on the same history and line. They never change ``passed``.
 - Results are historical counts. They are not calibrated probabilities and
   must not be presented as a likelihood of future outcomes.
 - Every evaluated candidate is recorded, passed or not, so selection bias
@@ -26,6 +28,7 @@ from .history import summarize
 from .context import context_checks
 from .precision import REQUIRED_CHECKS, Direction, history_rule
 from .store import Store
+from .trends import trend_flags
 
 CONTEXT_NOT_REPLAYED = "not_replayed"
 CONTEXT_PARTIAL = "partial:injury,availability"  # example of a partial label
@@ -79,11 +82,13 @@ def evaluate(store: Store, run_id: str, player_id: str, game_id: str, metric: st
             reasons.append("stale line at cutoff")
 
     hits = tier = None
+    flags: tuple[str, ...] = ()
     if line is not None:
         history = [o for o, _ in store.observations(player_id, metric, season, cutoff)]
         rule = history_rule(summarize(sport, history, line, cutoff), direction)
         hits, tier = rule.hits, rule.tier
         reasons.extend(rule.reasons)
+        flags = trend_flags(sport, history, line, direction, cutoff).flags
     evidence = context_checks(store, player_id, game_id, cutoff)
     if evidence.availability_status in ("out", "doubtful"):
         reasons.append(f"player reported {evidence.availability_status}")
@@ -112,7 +117,7 @@ def evaluate(store: Store, run_id: str, player_id: str, game_id: str, metric: st
         "passed": int(passed), "tier": None if tier is None else tier.value, "hits": hits,
         "reasons": "\n".join(reasons), "result": result,
         "actual": None if actual is None else str(actual), "result_fetch_id": result_fetch,
-        "context_checks": context_label,
+        "context_checks": context_label, "trend_flags": ",".join(flags),
     })
     return Evaluation(evaluation_id, passed, result, tuple(reasons))
 
