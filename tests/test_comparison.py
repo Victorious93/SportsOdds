@@ -2,7 +2,9 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
 
-from sportsodds.comparison import compare, dependence_evidence
+from sportsodds.comparison import compare, dependence_evidence, strict_compare
+from sportsodds.covered_research import covered_research
+from sportsodds.eligibility import CoverageManifest, Eligibility, Event, Scope
 from sportsodds.history import Sport
 from sportsodds.precision import Direction, Tier
 from sportsodds.report import candidate_report
@@ -15,7 +17,7 @@ H = timedelta(hours=1)
 PLAYERS = {"P1": ("LAL", "gA"), "P2": ("NYK", "gB"), "P3": ("MIA", "gC"), "P4": ("BOS", "gA")}
 
 
-class ComparisonTests(unittest.TestCase):
+class Fixture(unittest.TestCase):
     def setUp(self):
         s = self.s = Store()
         self.addCleanup(s.close)
@@ -28,7 +30,8 @@ class ComparisonTests(unittest.TestCase):
             s.add_player(p, Sport.NBA, p)
             for i in range(15):
                 s.add_game(f"{p}h{i}", Sport.NBA, "2026-27", DAY - timedelta(days=i + 1), team, "XXX")
-            s.record_fetch("prov", "box", AS_OF - 48 * H, [(p, f"{p}h{i}", "pts", D(20)) for i in range(15)])
+            s.record_fetch("prov", "box", AS_OF - 12 * H,  # after every history game
+                           [(p, f"{p}h{i}", "pts", D(20)) for i in range(15)])
             s.record_participations("prov", "roster", AS_OF - H, [(p, game, team)])
             s.record_availability("prov", "inj", AS_OF - H, [(p, game, "available", None)])
             s.record_news("brave", "news", AS_OF - H, [p], [])
@@ -36,6 +39,9 @@ class ComparisonTests(unittest.TestCase):
 
     def report(self, p, metric="pts", direction=Direction.OVER, as_of=AS_OF):
         return candidate_report(self.s, p, PLAYERS[p][1], metric, direction, as_of)
+
+
+class ComparisonTests(Fixture):
 
     def test_links(self):
         ev = dependence_evidence(self.s, [("P1", "gA"), ("P2", "gB"), ("P3", "gC")], AS_OF)
@@ -81,6 +87,42 @@ class ComparisonTests(unittest.TestCase):
             dependence_evidence(self.s, [("P1", "nope"), ("P3", "gC")], AS_OF)
         with self.assertRaises(ValueError):
             dependence_evidence(self.s, [("P1", "gA"), ("P3", "gC")], AS_OF.replace(tzinfo=None))
+
+
+class StrictComparisonTests(Fixture):
+    def manifest(self, p, complete=True, exclude=None):
+        events = tuple(Event(f"{p}h{i}", Sport.NBA, "2026-27", DAY - timedelta(days=i + 1),
+                             Eligibility.EXCLUDED if i == exclude else Eligibility.ELIGIBLE,
+                             "verified appearance", f"ev:{p}{i}",
+                             DAY - timedelta(days=i + 1) + 3 * H)
+                       for i in range(15))
+        return CoverageManifest(p, Sport.NBA, "2026-27", Scope.ALL, AS_OF, events,
+                                "fixture:universe", AS_OF, complete)
+
+    def covered(self, p, **kw):
+        return covered_research(self.s, p, PLAYERS[p][1], "pts", Direction.OVER, AS_OF,
+                                self.manifest(p, **kw))
+
+    def test_strict_forms_comparison(self):
+        res = strict_compare(self.s, [self.covered("P1"), self.covered("P3")], True)
+        self.assertEqual(res.reasons, ())
+        self.assertEqual(res.comparison.tiers, (Tier.PREFERRED, Tier.PREFERRED))
+        self.assertEqual(res.evidence[0].links, ("same_opponent",))
+
+    def test_strict_refuses_incomplete_coverage(self):
+        res = strict_compare(self.s, [self.covered("P1"), self.covered("P3", complete=False)], True)
+        self.assertIsNone(res.comparison)
+        self.assertEqual(res.reasons,
+                         ("P3/gC/pts: coverage incomplete (event universe not independently verified)",))
+        res = strict_compare(self.s, [self.covered("P1", exclude=0), self.covered("P3")], False)
+        self.assertEqual(res.reasons, ("P1/gA/pts: coverage incomplete (fewer than 15 eligible games)",
+                                       "correlation review not attested"))
+
+    def test_strict_and_legacy_inputs_do_not_mix(self):
+        with self.assertRaises(ValueError):
+            strict_compare(self.s, [self.covered("P1"), self.report("P3")], True)
+        with self.assertRaises(ValueError):
+            compare(self.s, [self.report("P1"), self.covered("P3")], True)
 
 
 if __name__ == "__main__":
