@@ -208,7 +208,8 @@ CREATE TABLE IF NOT EXISTS evaluations (
     actual TEXT,
     result_fetch_id INTEGER REFERENCES fetches(fetch_id),
     context_checks TEXT NOT NULL,  -- replayed / partial:<names> / not_replayed
-    trend_flags TEXT NOT NULL      -- comma-separated trends.py flags; '' when none
+    trend_flags TEXT NOT NULL,     -- comma-separated trends.py flags; '' when none
+    coverage TEXT NOT NULL         -- not_checked | verified | unverified: <reasons>
 );
 CREATE TRIGGER IF NOT EXISTS line_snapshots_immutable_u BEFORE UPDATE ON line_snapshots
 BEGIN SELECT RAISE(ABORT, 'line_snapshots are append-only'); END;
@@ -252,6 +253,21 @@ class Store:
 
     @contextmanager
     def _tx(self):
+        """One write transaction; nested use becomes a savepoint inside it.
+
+        A failure inside a nested block rolls back only that block and still
+        propagates, so the outer block decides the final outcome.
+        """
+        if self.db.in_transaction:
+            self.db.execute("SAVEPOINT nested_tx")
+            try:
+                yield
+            except BaseException:
+                self.db.execute("ROLLBACK TO nested_tx")
+                self.db.execute("RELEASE nested_tx")
+                raise
+            self.db.execute("RELEASE nested_tx")
+            return
         self.db.execute("BEGIN IMMEDIATE")
         try:
             yield
@@ -716,7 +732,7 @@ class Store:
         """Append one evaluation record (see backtest.py). Records are immutable."""
         cols = ("run_id", "player_id", "game_id", "metric", "direction", "cutoff", "evaluated_at",
                 "line", "line_fetch_id", "passed", "tier", "hits", "reasons", "result", "actual",
-                "result_fetch_id", "context_checks", "trend_flags")
+                "result_fetch_id", "context_checks", "trend_flags", "coverage")
         if set(record) != set(cols):
             raise ValueError("evaluation record fields mismatch")
         values = [_ts(record[c]) if c in ("cutoff", "evaluated_at") else record[c] for c in cols]

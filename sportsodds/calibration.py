@@ -10,6 +10,8 @@ flagged rather than hidden.
 - ``by="tier"``: preferred / minimum (passed records) and failed (records that
   did not pass), so selection effects stay visible.
 - ``by="month"``: passed records grouped by the UTC month of the cutoff.
+- ``by="coverage"``: every record by ``verified`` / ``unverified`` /
+  ``not_checked`` (reasons collapsed), passed or not.
 - ``by="flag"``: passed records per recorded trend flag, plus ``none``; a
   record with several flags is counted in each of their buckets.
 """
@@ -71,6 +73,11 @@ def breakdown(store: Store, run_id: str, by: str) -> tuple[Bucket, ...]:
                 flags = [f for f in row["trend_flags"].split(",") if f]
                 for flag in flags or ["none"]:
                     groups.setdefault(flag, []).append(row)
+    elif by == "coverage":
+        for key in ("verified", "unverified", "not_checked"):
+            groups[key] = []
+        for row in rows:
+            groups[row["coverage"].split(":")[0]].append(row)
     else:
-        raise ValueError('by must be "tier", "month" or "flag"')
+        raise ValueError('by must be "tier", "month", "flag" or "coverage"')
     return tuple(_bucket(k, v) for k, v in groups.items())

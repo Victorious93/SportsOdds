@@ -92,6 +92,14 @@ Each bucket has the record count, every result kind (hit, miss, push, void, pend
 - `comparison.compare(store, reports, correlation_reviewed, size=2)` takes `candidate_report` results made at one `as_of` and returns `precision.build_comparison`'s result plus the evidence. With no comparison it gives reasons: no line, does not qualify, shared player/game, or review not attested. The evidence informs the caller's correlation review; it never replaces the attestation. Rules are unchanged.
 - `comparison.strict_compare(store, results, correlation_reviewed, size=2)` (issue #69) is the coverage-verified variant. It takes only `covered_research()` results (ChatGPT, #63) and refuses any item whose eligible-game coverage is incomplete, passing the coverage reasons through. Otherwise it uses the same evidence and rule. `compare()` over `candidate_report()` stays available but is not coverage-verified; the two input types cannot be mixed.
 
+## Coverage-verified backtest replay — issue #71 (part 2)
+
+- `backtest.evaluate(..., manifest=...)` takes the 15-game history from `covered_research()` coverage (ChatGPT, #63) instead of raw stored observations. Incomplete coverage fails the record with the coverage reasons. A manifest for a different cutoff, player or season is refused.
+- `backtest.run_universe(..., manifest_at=...)` calls `manifest_at(player_id, season, cutoff)` for each candidate. It must return only a manifest known at that cutoff; `None` fails the record with "no coverage manifest known at cutoff". The run is still all-or-nothing.
+- Each evaluation records `coverage`: `not_checked` (no strict mode), `verified`, or `unverified: <reasons>`. `calibration.breakdown(by="coverage")` groups every record by those three kinds.
+- Point-in-time manifest storage (part 1 of #71) is ChatGPT's. Any function with the `manifest_at` signature can be plugged in.
+- `Store._tx()` now nests via a savepoint: an inner failure rolls back only the inner block and still propagates.
+
 ## Not included
 
 Statistical significance tests, UI.
