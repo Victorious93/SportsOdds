@@ -14,11 +14,16 @@ Pair links:
 - ``faces_other_team``: one player's team is the other player's opponent.
 - ``same_opponent``: both players face the same team.
 - ``team_unknown``: team links could not be checked for this pair.
+
+``compare`` takes ``report.candidate_report`` results (not coverage-verified).
+``strict_compare`` takes ``covered_research.covered_research`` results and
+also requires complete eligible-game coverage for every item.
 """
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import combinations
 
+from .covered_research import CoveredResearch
 from .precision import Candidate, Comparison, build_comparison
 from .report import CandidateReport
 from .store import Store
@@ -75,28 +80,25 @@ def dependence_evidence(store: Store, items: list[tuple[str, str]],
     return tuple(out)
 
 
-def compare(store: Store, reports: list[CandidateReport], correlation_reviewed: bool,
-            size: int = 2) -> ComparisonResult:
-    """Form a comparison from candidate reports made at the same ``as_of``.
-
-    Returns no comparison, with reasons, unless every report has a line and
-    qualifies, the items are from distinct games and players, and the caller
-    attests ``correlation_reviewed`` after considering ``evidence``.
-    """
+def _form(store: Store, results, correlation_reviewed: bool, size: int,
+          extra_reasons) -> ComparisonResult:
+    """Shared path: evidence, refusal reasons, then ``build_comparison``."""
     if size not in (2, 3):
         raise ValueError("comparison size must be 2 or 3")
-    if len(reports) != size:
-        raise ValueError(f"{size} reports required")
-    if len({r.as_of for r in reports}) != 1:
-        raise ValueError("reports must share one as_of")
-    as_of = reports[0].as_of
-    evidence = dependence_evidence(store, [(r.player_id, r.game_id) for r in reports], as_of)
-    reasons = []
-    for r in reports:
+    if len(results) != size:
+        raise ValueError(f"{size} results required")
+    if len({r.as_of for r in results}) != 1:
+        raise ValueError("results must share one as_of")
+    as_of = results[0].as_of
+    evidence = dependence_evidence(store, [(r.player_id, r.game_id) for r in results], as_of)
+    reasons = list(extra_reasons)
+    for r in results:
         label = f"{r.player_id}/{r.game_id}/{r.metric}"
-        if r.qualification is None:
+        if any(x.startswith(label + ":") for x in extra_reasons):
+            continue  # a more specific reason is already given
+        if r.line is None:
             reasons.append(f"{label}: no line known")
-        elif not r.qualification.qualified:
+        elif r.qualification is None or not r.qualification.qualified:
             reasons.append(f"{label}: does not qualify")
     if any({"same_player", "same_game"} & set(p.links) for p in evidence):
         reasons.append("items share a player or game")
@@ -104,10 +106,44 @@ def compare(store: Store, reports: list[CandidateReport], correlation_reviewed: 
         reasons.append("correlation review not attested")
     if reasons:
         return ComparisonResult(None, evidence, tuple(reasons))
-    candidates = [Candidate(r.qualification.candidate_id, store.game(r.game_id)[0], r.game_id,
-                            r.player_id, r.direction, r.windows, r.line_observed_at,
-                            r.context.checks_verified_at, r.context.availability_status)
-                  for r in reports]
-    comparison = build_comparison(candidates, [r.qualification for r in reports], True, size)
+    candidates = []
+    for r in results:
+        line_row = store.latest_line(r.player_id, r.game_id, r.metric, as_of)
+        if line_row is None or line_row[0] != r.line:
+            raise ValueError("result line does not match the store at as_of")
+        candidates.append(Candidate(r.qualification.candidate_id, store.game(r.game_id)[0],
+                                    r.game_id, r.player_id, r.direction, r.windows, line_row[1],
+                                    r.context.checks_verified_at,
+                                    r.context.availability_status))
+    comparison = build_comparison(candidates, [r.qualification for r in results], True, size)
     return ComparisonResult(comparison, evidence,
                             () if comparison else ("comparison rule refused the items",))
+
+
+def compare(store: Store, reports: list[CandidateReport], correlation_reviewed: bool,
+            size: int = 2) -> ComparisonResult:
+    """Form a comparison from candidate reports made at the same ``as_of``.
+
+    Not coverage-verified: report windows come from stored observations only.
+    Use ``strict_compare`` with ``covered_research`` results for that.
+    Returns no comparison, with reasons, unless every report has a line and
+    qualifies, the items are from distinct games and players, and the caller
+    attests ``correlation_reviewed`` after considering ``evidence``.
+    """
+    if any(not isinstance(r, CandidateReport) for r in reports):
+        raise ValueError("compare() takes candidate_report results")
+    return _form(store, reports, correlation_reviewed, size, ())
+
+
+def strict_compare(store: Store, results: list[CoveredResearch], correlation_reviewed: bool,
+                   size: int = 2) -> ComparisonResult:
+    """Coverage-verified comparison over ``covered_research`` results.
+
+    Adds one requirement to ``compare``: every result's eligible-game coverage
+    must be complete. Coverage reasons are passed through when it is not.
+    """
+    if any(not isinstance(r, CoveredResearch) for r in results):
+        raise ValueError("strict_compare() takes covered_research results")
+    extra = [f"{r.player_id}/{r.game_id}/{r.metric}: coverage incomplete ({'; '.join(r.coverage.reasons)})"
+             for r in results if not r.coverage.complete]
+    return _form(store, results, correlation_reviewed, size, extra)
