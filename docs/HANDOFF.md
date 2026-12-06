@@ -31,7 +31,7 @@ Use GitHub issues/PRs as the live task ownership log. Recheck branch diffs and C
 
 - Merged before this task: PR #8 (sessions/profiles, dispatch gate, 15-game lookback for all sports).
 - This task adds line snapshots, point-in-time line/result reads, `precision.history_rule()` (same rule, separated from live checks) and `sportsodds/backtest.py` with append-only evaluation records and count-only run summaries.
-- Limits: context checks are not replayed; no historical lines exist until a provider line parser is built; no calibration or probability output.
+- Limits: context checks were not replayed (since #38 they are replayed from stored evidence when present); no historical lines exist until a provider line parser is built; no calibration or probability output.
 - Next candidates: credential vault for `credential_ref`; first provider parser (owner to choose; docs/terms review needed); PostgreSQL port; worker queue.
 
 ## Update — ChatGPT, issue #12

@@ -44,6 +44,19 @@ Coordination: `balldontlie.py` and other ChatGPT paths untouched. Mapping a prov
 - Alerts: `news_item_added` (after = `headline | url`) for items retrieved in the window, oldest first.
 - No news provider or parser exists yet; this only stores and uses what a future adapter records.
 
+## Anomaly and false-trend flags — issue #42
+
+`trends.trend_flags()` reports descriptive flags on the same 15-game window as the rule (ties and missing values are never hits). Flags do not change `qualify()`; whether any should fail qualification is an owner decision. Thresholds are heuristics with stated defaults, not statistical tests; outputs are counts, never probabilities.
+
+| Flag | Meaning (defaults) |
+|---|---|
+| `incomplete` | fewer than 15 observed values |
+| `outlier_dependent` | a passing window falls below 13 hits once outlier hits are removed; outlier = more than 3 scaled MADs from the window median (none when the MAD is 0) |
+| `thin_margin` | a passing window falls below 13 hits once hits within 1.0 of the line are removed |
+| `recent_misses` | 2+ non-hits (misses, ties, missing) in the most recent 5 games |
+
+The report also gives the outlier game IDs and the counts behind each flag.
+
 ## Not included
 
-Anomaly detection, drift and calibration, UI.
+Drift and calibration, UI.
