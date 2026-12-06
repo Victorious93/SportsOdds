@@ -1,0 +1,233 @@
+package com.victorious.sportsodds
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF7CDDF8),
+                tertiary = Color(0xFFFFB0CD), background = Color(0xFF10141A))) {
+                ScheduleScreen()
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScheduleScreen() {
+    var origin by remember { mutableStateOf("") }
+    var token by remember { mutableStateOf("") } // Session only; never saved or logged.
+    var league by remember { mutableStateOf<String?>(null) }
+    var slate by remember { mutableStateOf<Slate?>(null) }
+    var selected by remember { mutableStateOf<ScheduleGame?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var report by remember { mutableStateOf<StoredReport?>(null) }
+    var evidenceError by remember { mutableStateOf<String?>(null) }
+    var evidenceBusy by remember { mutableStateOf(false) }
+    var reportRevision by remember { mutableIntStateOf(0) }
+    var reportJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val scope = rememberCoroutineScope()
+
+    fun closeReport() {
+        reportRevision += 1
+        reportJob?.cancel()
+        reportJob = null
+        evidenceError = null
+        evidenceBusy = false
+        report = null
+        selected = null
+    }
+
+    BackHandler(enabled = selected != null) { closeReport() }
+
+    Surface(modifier = Modifier.fillMaxSize()) {
+        val game = selected
+        if (game != null) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().safeDrawingPadding(),
+                contentPadding = PaddingValues(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                item { TextButton(onClick = { closeReport() }) { Text("Back to schedule") } }
+                item { Text(game.sport, style = MaterialTheme.typography.labelLarge) }
+                item { Text("${game.away} at ${game.home}", style = MaterialTheme.typography.headlineMedium) }
+                item {
+                    Text(if (slate?.demo == true) "Example game only. This is not a live matchup."
+                        else "Stored game. Schedule freshness has not been verified.")
+                }
+                if (slate?.demo == true) {
+                    item {
+                        Text("No research evidence", style = MaterialTheme.typography.titleMedium)
+                        Text("Synthetic examples cannot produce research results.")
+                    }
+                } else {
+                    item {
+                        Button(enabled = !evidenceBusy, onClick = {
+                            val server = origin
+                            val secret = token
+                            evidenceError = null; report = null; evidenceBusy = true
+                            val revision = ++reportRevision
+                            reportJob = scope.launch {
+                                try {
+                                    val received = withContext(Dispatchers.IO) {
+                                        ScheduleClient.research(server, secret, game.id)
+                                    }
+                                    if (reportRevision == revision) report = received
+                                } catch (cancel: CancellationException) {
+                                    throw cancel
+                                } catch (failure: ScheduleFailure) {
+                                    if (reportRevision == revision) evidenceError = failure.message
+                                } catch (_: Exception) {
+                                    if (reportRevision == revision) {
+                                        evidenceError = "Could not read a valid stored research snapshot."
+                                    }
+                                } finally {
+                                    if (reportRevision == revision) evidenceBusy = false
+                                }
+                            }
+                        }) { Text("Load stored research") }
+                    }
+                    if (evidenceBusy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                    evidenceError?.let { message ->
+                        item { Text(message, color = MaterialTheme.colorScheme.error) }
+                    }
+                    report?.let { snapshot ->
+                        item { ResearchDetails(snapshot) }
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().safeDrawingPadding().imePadding(),
+                contentPadding = PaddingValues(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item { Text("SportsOddsAIPlus", style = MaterialTheme.typography.headlineMedium) }
+                item { Text("Schedule notebook · source preview") }
+                item {
+                    OutlinedTextField(
+                        value = origin, onValueChange = { origin = it.take(512); slate = null; error = null },
+                        modifier = Modifier.fillMaxWidth(), enabled = !busy,
+                        label = { Text("HTTPS server origin") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    )
+                }
+                item {
+                    OutlinedTextField(
+                        value = token, onValueChange = { token = it.take(128); slate = null; error = null },
+                        modifier = Modifier.fillMaxWidth(), enabled = !busy,
+                        label = { Text("Mobile access token") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        visualTransformation = PasswordVisualTransformation(),
+                    )
+                }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(null, "NBA", "NFL", "MLB").forEach { sport ->
+                            FilterChip(
+                                selected = league == sport, enabled = !busy,
+                                onClick = { league = sport; error = null; slate = null },
+                                label = { Text(sport ?: "All") },
+                            )
+                        }
+                    }
+                }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(enabled = !busy, onClick = {
+                            val server = origin
+                            val secret = token
+                            val sport = league
+                            busy = true; error = null; slate = null
+                            scope.launch {
+                                try {
+                                    slate = withContext(Dispatchers.IO) { ScheduleClient.fetch(server, secret, sport) }
+                                } catch (cancel: CancellationException) {
+                                    throw cancel
+                                } catch (failure: ScheduleFailure) {
+                                    error = failure.message
+                                } catch (_: Exception) {
+                                    error = "Could not read the schedule. Check the server address and certificate."
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        }) { Text("Load today") }
+                        TextButton(enabled = !busy, onClick = {
+                            val demo = ScheduleClient.demo()
+                            slate = demo.copy(games = demo.games.filter { league == null || it.sport == league })
+                            error = null
+                        }) { Text("Offline demo") }
+                    }
+                }
+                if (busy) item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()); Text("Loading schedule…") }
+                error?.let { message ->
+                    item { Text(message, color = MaterialTheme.colorScheme.error) }
+                }
+                slate?.let { data ->
+                    item {
+                        Text(if (data.demo) "Synthetic demo • no real teams or statistics"
+                            else "${data.day} · ${data.zone}\nStored schedule; freshness not verified.")
+                        if (data.truncated) Text("More games exist. Select a league to narrow this list.")
+                        if (data.games.isEmpty()) Text("No games in the available snapshot for this selection.")
+                    }
+                    items(data.games, key = { it.id }) { row ->
+                        OutlinedCard(onClick = { selected = row }, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(row.sport, style = MaterialTheme.typography.labelLarge)
+                                Text("${row.away} at ${row.home}", style = MaterialTheme.typography.titleMedium)
+                                row.startsAt?.let { tip ->
+                                    val zone = data.zone?.let { ZoneId.of(it) } ?: ZoneId.of("UTC")
+                                    Text(tip.atZoneSameInstant(zone).format(DateTimeFormatter.ofPattern("HH:mm z")))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResearchDetails(report: StoredReport) {
+    val status = when (report.status) {
+        "qualified_at_cutoff" -> "Met the rule at cutoff"
+        "not_qualified_at_cutoff" -> "Did not meet the rule at cutoff"
+        else -> "Qualification withheld"
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Text("Stored pre-game research", style = MaterialTheme.typography.titleLarge)
+        Text("Snapshot as of ${report.cutoff.format(DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm XXX"))}. Not live.")
+        Text("Player ID: ${report.player} · Metric: ${report.metric}")
+        Text(status, style = MaterialTheme.typography.titleMedium)
+        report.hits?.let { Text("$it of 15 historical hits. This is not a future probability.") }
+        Text("Coverage complete: ${if (report.coverageComplete) "yes" else "no"}")
+        Text("Stored line and statistic references: ${report.sourceCount}")
+        report.reasons.forEach { Text(it) }
+    }
+}
