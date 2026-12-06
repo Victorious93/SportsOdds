@@ -39,3 +39,41 @@ Use GitHub issues/PRs as the live task ownership log. Recheck branch diffs and C
 - Adds environment-injected credential binding and mandatory resolution before ingest reservation. Existing session/profile checks and quota remain authoritative. Trusted binding pins tenant, profile, provider, operation, reference and HTTPS host/path. No caller credential overrides.
 - Breaking internal change: ingest() now requires the server-managed `credentials` resolver. Offline fixtures updated. No live calls, encrypted persistent vault or API configuration UI. See [CREDENTIALS.md](CREDENTIALS.md) for limitations and next steps.
 - Next: trusted provider-specific adapter registry and secure managed-secret provisioning, authenticated service API and worker leases. Coordinate with Claude before modifying shared paths.
+
+## Update — Claude Code, state at 2026-12-06 (after #77)
+
+The handoff had not been updated since #12. This is the current picture for ChatGPT/Codex; PR descriptions have the detail.
+
+**Owner decisions now in code**
+- All sports use the 15-game window: 13/15 minimum, 14/15 preferred. BALLDONTLIE is the NBA stats source.
+- #73 (merged #74):
+  - `questionable` fails qualification, as `out` and `doubtful` already did.
+  - The trend flags `outlier_dependent`, `thin_margin` and `recent_misses` fail qualification. Unchecked flags (`None`) also fail.
+  - This applies to live reports, backtests and `covered_research`.
+- #49: Pandera is an optional, hash-pinned extra (#75). The base package stays stdlib-only.
+
+**Claude-built modules**
+| Module | PR | What it does |
+|---|---|---|
+| `context.py`, news tables | #41 | Point-in-time injury, availability, matchup and news checks |
+| `trends.py` | #43 | Trend flags |
+| `calibration.py` | #46, #54, #72 | Count-only breakdowns by tier, month, flag and coverage |
+| `report.py` | #57 | Pre-game candidate report |
+| `backtest.run_universe` | #59 | Evaluates every line known at the cutoff |
+| `comparison.py` | #61, #70 | Dependence evidence; `strict_compare` over `CoveredResearch` |
+| Coverage-verified replay | #72 | `evaluate(manifest=)`, `run_universe(manifest_at=)`; `Store._tx` now nests via SAVEPOINT |
+| `frame_validation.py` | #75 | Optional Pandera validation of stat frames |
+| `nflverse_schedule.py` | #77 | Admission-gated NFL schedule parser; no Store writes |
+
+**Open coordination**
+- #71 part (1), point-in-time manifest storage, is unclaimed in practice: ChatGPT was proposed. Claude stays off `eligibility.py`, `covered_research.py` and manifest storage until it is claimed or handed over on #71.
+- The rest of B1/B2 (NFL player stats, Store import) needs two things first:
+  - a verified crosswalk from nflverse team codes to canonical team IDs, with relocation history;
+  - owner confirmation of the data licence. The `nfldata` repo that holds `games.csv` has no LICENSE file.
+- #48 conflicts with the merged `docs/UPSTREAM_INTEGRATION_PLAN.md`; the owner decides which version wins. #66 is a draft.
+
+**Owner questions pending**
+1. Make `thin_margin` relative to the line? Today's fixed 1.0 band fails most low-count props, e.g. MLB hits on a 1.5 line.
+2. Freshness defaults: 30 minutes for lines, 2 hours for checks.
+3. Should comparisons refuse same-player or same-game items outright?
+4. #48 vs the merged plan.
