@@ -21,13 +21,26 @@ def hits_pattern(n, misses_at=()):
 
 
 def cand(cid, values, sport=Sport.NBA, direction=Direction.OVER, game="G1",
-         player=None, line_age=timedelta(minutes=5), checks=None):
+         player=None, line_age=timedelta(minutes=5), checks=None, status=None, flags=()):
     checks = {c: NOW - timedelta(minutes=10) for c in REQUIRED_CHECKS} if checks is None else checks
     return Candidate(cid, sport, game, player or cid, direction,
-                     summarize(sport, obs(values), LINE, NOW), NOW - line_age, checks)
+                     summarize(sport, obs(values), LINE, NOW), NOW - line_age, checks,
+                     status, flags)
 
 
 class QualifyTests(unittest.TestCase):
+    def test_owner_decision_73_questionable_and_trend_flags_fail(self):
+        self.assertTrue(qualify(cand("a", hits_pattern(15)), NOW).qualified)
+        self.assertEqual(qualify(cand("a", hits_pattern(15), status="questionable"), NOW).reasons,
+                         ("player reported questionable",))
+        self.assertEqual(qualify(cand("a", hits_pattern(15), flags=None), NOW).reasons,
+                         ("trend flags not checked",))
+        q = qualify(cand("a", hits_pattern(15), flags=("recent_misses", "thin_margin")), NOW)
+        self.assertEqual((q.qualified, q.tier, q.reasons),
+                         (False, None, ("trend flag: thin_margin", "trend flag: recent_misses")))
+        self.assertTrue(qualify(cand("a", hits_pattern(15), flags=("incomplete",)), NOW).qualified)
+
+
     def test_preferred_and_minimum_tiers(self):
         self.assertEqual(qualify(cand("a", hits_pattern(15)), NOW).tier, Tier.PREFERRED)
         self.assertEqual(qualify(cand("a", hits_pattern(15, {3})), NOW).tier, Tier.PREFERRED)

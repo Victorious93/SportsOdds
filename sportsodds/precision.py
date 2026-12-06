@@ -5,6 +5,10 @@ probability and must not be presented as one.
 
 Lookback (owner decision, 2026-12-05): NBA, NFL and MLB all use the same
 rule on the most recent 15 eligible games; there are no longer windows.
+
+Owner decision, 2026-12-06 (issue #73): a ``questionable`` status and the
+trend flags in ``FAILING_TREND_FLAGS`` (see trends.py) fail qualification.
+A candidate whose trend flags were not computed fails closed.
 """
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -16,6 +20,15 @@ BASE_WINDOW = 15
 BASE_MINIMUM = 13
 BASE_PREFERRED = 14
 REQUIRED_CHECKS = ("injury", "availability", "matchup", "news")
+UNAVAILABLE_STATUSES = ("out", "doubtful", "questionable")
+FAILING_TREND_FLAGS = ("outlier_dependent", "thin_margin", "recent_misses")
+
+
+def trend_reasons(flags: tuple[str, ...] | None) -> tuple[str, ...]:
+    """Qualification failures from computed trend flags; None = not computed."""
+    if flags is None:
+        return ("trend flags not checked",)
+    return tuple(f"trend flag: {f}" for f in FAILING_TREND_FLAGS if f in flags)
 
 
 class Direction(str, Enum):
@@ -39,8 +52,10 @@ class Candidate:
     line_observed_at: datetime
     checks_verified_at: dict[str, datetime]
     # Latest stored availability status, if known (see availability.py).
-    # "out" and "doubtful" fail qualification; None leaves earlier behaviour.
+    # UNAVAILABLE_STATUSES fail qualification; None means no report.
     availability_status: str | None = None
+    # trends.trend_flags(...).flags for the same history and line; None fails.
+    trend_flags: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -91,8 +106,9 @@ def qualify(candidate: Candidate, as_of: datetime,
         at = candidate.checks_verified_at.get(check)
         if at is None or as_of - at < timedelta(0) or as_of - at > max_check_age:
             reasons.append(f"{check} check missing or stale")
-    if candidate.availability_status in ("out", "doubtful"):
+    if candidate.availability_status in UNAVAILABLE_STATUSES:
         reasons.append(f"player reported {candidate.availability_status}")
+    reasons.extend(trend_reasons(candidate.trend_flags))
 
     rule = history_rule(candidate.windows, candidate.direction)
     reasons.extend(rule.reasons)

@@ -83,9 +83,10 @@ def candidate_report(store: Store, player_id: str, game_id: str, metric: str,
     fetch_ids.add(line_fetch)
 
     windows = summarize(sport, history, line, as_of)
+    trends = trend_flags(sport, history, line, direction, as_of)
     cand = Candidate(f"{player_id}:{game_id}:{metric}:{direction.value}", sport, game_id,
                      player_id, direction, windows, observed_at, evidence.checks_verified_at,
-                     evidence.availability_status)
+                     evidence.availability_status, trends.flags)
     q = qualify(cand, as_of, max_line_age, max_check_age)
     if unknown:
         q = Qualification(q.candidate_id, False, None, q.hits,
@@ -93,8 +94,7 @@ def candidate_report(store: Store, player_id: str, game_id: str, metric: str,
     ctx = store.game_context(player_id, [o.game_id for o in history], as_of)
     return CandidateReport(
         player_id, game_id, metric, direction, as_of, role, line, observed_at, q, q.reasons,
-        tuple(unknown), evidence, windows,
-        trend_flags(sport, history, line, direction, as_of),
+        tuple(unknown), evidence, windows, trends,
         margin_profile(sport, history, line, as_of),
         line_sensitivity(sport, history, line, direction, as_of),
         matchup_splits(sport, history, line, direction, as_of, ctx),

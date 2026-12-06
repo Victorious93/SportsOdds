@@ -9,8 +9,11 @@ from datetime import datetime
 
 from .store import Store
 
-# Statuses that rule a candidate out of qualification.
-UNAVAILABLE = frozenset({"out", "doubtful"})
+from .precision import UNAVAILABLE_STATUSES
+
+# Statuses that rule a candidate out of qualification (owner decision #73
+# added "questionable").
+UNAVAILABLE = frozenset(UNAVAILABLE_STATUSES)
 COVERED_CHECKS = ("injury", "availability")
 
 

@@ -32,7 +32,7 @@ Coordination: `balldontlie.py` and other ChatGPT paths untouched. Mapping a prov
 
 - `Store.record_availability()` stores (player, game, status, reason) reports append-only with provenance. Status is one of `available`, `questionable`, `doubtful`, `out`, `unknown`; `reason` is optional untrusted text (single line, ≤ 200 characters) kept for display only.
 - `availability.availability_check()` returns the latest report known at a time. Its `check_times()` supplies the `injury` and `availability` timestamps for `Candidate.checks_verified_at`; `matchup` and `news` still need their own verification.
-- `Candidate.availability_status` (optional, default `None` so existing callers are unchanged): `out` or `doubtful` fails qualification with reason "player reported …". `questionable`, `available` and `unknown` do not fail on their own.
+- `Candidate.availability_status` (optional, default `None` so existing callers are unchanged): `out`, `doubtful` or (since owner decision #73) `questionable` fails qualification with reason "player reported …". `available` and `unknown` do not fail on their own.
 - Backtests apply the same rule using the report known at the cutoff. (Labels were extended in #38 below; run summaries report `"mixed"` when records differ.)
 - Alerts: `availability_recorded` / `availability_changed`.
 
@@ -46,7 +46,7 @@ Coordination: `balldontlie.py` and other ChatGPT paths untouched. Mapping a prov
 
 ## Anomaly and false-trend flags — issue #42
 
-`trends.trend_flags()` reports descriptive flags on the same 15-game window as the rule (ties and missing values are never hits). Flags do not change `qualify()`; whether any should fail qualification is an owner decision. Thresholds are heuristics with stated defaults, not statistical tests; outputs are counts, never probabilities.
+`trends.trend_flags()` reports descriptive flags on the same 15-game window as the rule (ties and missing values are never hits). Owner decision #73 (2026-12-06): `outlier_dependent`, `thin_margin` and `recent_misses` fail `qualify()` and backtest records ("trend flag: …"); `incomplete` is already covered by the 15-game rule. `Candidate.trend_flags` must be supplied; `None` fails closed with "trend flags not checked". Known limitation: the 1.0 thin-margin band is absolute, so low-count stats (e.g. MLB hits on a 1.5 line) are usually thin. Thresholds are heuristics with stated defaults, not statistical tests; outputs are counts, never probabilities.
 
 | Flag | Meaning (defaults) |
 |---|---|
@@ -63,7 +63,7 @@ The report also gives the outlier game IDs and the counts behind each flag.
 
 - `by="tier"`: `preferred`, `minimum` (passed records) and `failed` (did not pass), so selection effects stay visible.
 - `by="month"`: passed records by the UTC month of the cutoff.
-- `by="flag"` (issue #52): passed records per trend flag recorded on the evaluation (`outlier_dependent`, `thin_margin`, `recent_misses`), plus `none`. A record with several flags is counted in each. Backtest records store the flags in `trend_flags` (comma-separated); they never change `passed`. This is the evidence for deciding whether any flag should fail qualification.
+- `by="flag"` (issue #52, regrouped in #73): records that passed the 15-game history rule (`tier` set), per trend flag recorded on the evaluation, plus `none`. A record with several flags is counted in each. Since #73 failing flags fail the record, so this compares flagged and unflagged history passes.
 
 Each bucket has the record count, every result kind (hit, miss, push, void, pending, no_line), `graded` (hit + miss), `outcome_hits`, summed 15-game `window_hits` and `window_games` (15 per record with a line), and `small_sample` (graded < 30, a heuristic). Comparing window hits/games with outcome hits/graded is how calibration and drift are read; neither ratio is a calibrated probability, and no probability or rate field is produced.
 

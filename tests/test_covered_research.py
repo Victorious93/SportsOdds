@@ -44,7 +44,7 @@ class CoveredResearchTests(unittest.TestCase):
 
     def test_all_sports_preserve_rule(self):
         for sport in Sport:
-            m=self.setup_case(sport,low=(1,2))
+            m=self.setup_case(sport,low=(14,15))  # oldest in window: no recent_misses (#73)
             r=self.run_case(m)
             self.assertTrue(r.qualification.qualified)
             self.assertEqual(r.qualification.tier,Tier.MINIMUM)

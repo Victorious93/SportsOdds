@@ -72,10 +72,12 @@ class CalibrationTests(unittest.TestCase):
         for metric in ("pts", "blk", "stl"):
             evaluate(self.s, "run2", "P1", "gD", metric, Direction.OVER, cut, done)
         recs = {r["metric"]: r for r in self.s.evaluations("run2")}
-        self.assertEqual((recs["blk"]["passed"], recs["blk"]["hits"], recs["blk"]["trend_flags"]),
-                         (1, 13, "recent_misses"))
+        # owner decision #73: a failing trend flag fails the record; history rule still passed
+        self.assertEqual((recs["blk"]["passed"], recs["blk"]["tier"], recs["blk"]["trend_flags"]),
+                         (0, "minimum", "recent_misses"))
+        self.assertIn("trend flag: recent_misses", recs["blk"]["reasons"].split("\n"))
         self.assertEqual((recs["pts"]["trend_flags"], recs["stl"]["trend_flags"]), ("", ""))
-        # failed records keep their flags too (ast: 0/15); by="flag" counts passed records only
+        # failed records keep their flags (ast: 0/15); by="flag" counts history-rule passes only
         self.assertEqual([r["trend_flags"] for r in self.s.evaluations("run")],
                          ["", "", "recent_misses", "", ""])
         b = {x.key: x for x in breakdown(self.s, "run2", "flag")}

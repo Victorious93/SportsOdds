@@ -37,7 +37,7 @@ class AvailabilityTests(unittest.TestCase):
         f2 = self.report("out", CUTOFF - H, "ankle")
         self.assertIsNone(availability_check(self.s, "P1", "gT", CUTOFF - 4 * H))
         c = availability_check(self.s, "P1", "gT", CUTOFF - 2 * H)
-        self.assertEqual((c.status, c.reason, c.fetch_id, c.unavailable), ("questionable", "ankle", f1, False))
+        self.assertEqual((c.status, c.reason, c.fetch_id, c.unavailable), ("questionable", "ankle", f1, True))
         c = availability_check(self.s, "P1", "gT", CUTOFF)
         self.assertEqual((c.status, c.fetch_id, c.unavailable), ("out", f2, True))
         self.assertEqual(c.check_times(), {"injury": CUTOFF - H, "availability": CUTOFF - H})
@@ -56,7 +56,7 @@ class AvailabilityTests(unittest.TestCase):
             with self.assertRaises(sqlite3.IntegrityError):
                 self.s.db.execute(sql)
 
-    def test_qualify_fails_out_and_doubtful_only(self):
+    def test_qualify_fails_out_doubtful_and_questionable(self):
         obs = [o for o, _ in self.s.observations("P1", "pts", "2026-27", CUTOFF)]
         windows = summarize(Sport.NBA, obs, D("10.5"), CUTOFF)
         self.report("doubtful", CUTOFF - H)
@@ -65,10 +65,12 @@ class AvailabilityTests(unittest.TestCase):
 
         def cand(status):
             return Candidate("c", Sport.NBA, "gT", "P1", Direction.OVER, windows,
-                             CUTOFF - timedelta(minutes=5), times, status)
+                             CUTOFF - timedelta(minutes=5), times, status, ())
         self.assertEqual(qualify(cand("doubtful"), CUTOFF).reasons, ("player reported doubtful",))
         self.assertFalse(qualify(cand("out"), CUTOFF).qualified)
-        for ok in ("available", "questionable", "unknown", None):
+        # owner decision #73: questionable now fails too
+        self.assertEqual(qualify(cand("questionable"), CUTOFF).reasons, ("player reported questionable",))
+        for ok in ("available", "unknown", None):
             self.assertTrue(qualify(cand(ok), CUTOFF).qualified, ok)
 
     def test_alerts(self):
