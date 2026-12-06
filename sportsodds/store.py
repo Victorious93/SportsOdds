@@ -724,6 +724,28 @@ class Store:
                               f"VALUES ({', '.join('?' * len(cols))})", values)
         return cur.lastrowid
 
+    def line_universe(self, sport: Sport, metric: str, start: datetime,
+                      end: datetime) -> list[tuple[str, str, datetime, datetime]]:
+        """Every (player, game) with a ``metric`` line, for ``sport`` games in [start, end).
+
+        Returns (player_id, game_id, scheduled_at, first_seen_at) ordered by
+        scheduled_at, game_id, player_id. ``first_seen_at`` is the earliest
+        retrieval time of any snapshot, so callers can apply their own cutoff.
+        """
+        if start.utcoffset() is None or end.utcoffset() is None or end <= start:
+            raise ValueError("timezone-aware start < end required")
+        rows = self.db.execute(
+            """
+            SELECT l.player_id, l.game_id, g.scheduled_at, MIN(f.retrieved_at)
+            FROM line_snapshots l
+            JOIN games g ON g.game_id = l.game_id
+            JOIN fetches f ON f.fetch_id = l.fetch_id
+            WHERE g.sport = ? AND l.metric = ? AND g.scheduled_at >= ? AND g.scheduled_at < ?
+            GROUP BY l.player_id, l.game_id
+            ORDER BY g.scheduled_at, l.game_id, l.player_id
+            """, (Sport(sport).value, metric, _ts(start), _ts(end))).fetchall()
+        return [(p, g, datetime.fromisoformat(s), datetime.fromisoformat(r)) for p, g, s, r in rows]
+
     def evaluations(self, run_id: str) -> list[dict]:
         cur = self.db.execute("SELECT * FROM evaluations WHERE run_id = ? ORDER BY evaluation_id",
                               (run_id,))

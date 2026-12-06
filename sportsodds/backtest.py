@@ -123,6 +123,48 @@ def evaluate(store: Store, run_id: str, player_id: str, game_id: str, metric: st
 
 
 @dataclass(frozen=True)
+class UniverseRun:
+    run_id: str
+    evaluated: int           # records written (two directions per included line)
+    excluded_late_line: int  # (player, game) pairs whose line was first seen after the cutoff
+
+
+def run_universe(store: Store, run_id: str, sport, metric: str, start: datetime, end: datetime,
+                 lead: timedelta, evaluated_at: datetime,
+                 max_line_age: timedelta = timedelta(minutes=30),
+                 max_check_age: timedelta = timedelta(hours=2)) -> UniverseRun:
+    """Evaluate every line known at its cutoff, both directions; nothing hand-picked.
+
+    For each ``sport`` game scheduled in [start, end), cutoff = start - ``lead``.
+    Every (player, game) whose ``metric`` line was retrieved by that cutoff is
+    evaluated OVER and UNDER, in a fixed order. Lines first seen later are only
+    counted. A run ID that already has records is refused, so a run cannot be
+    topped up selectively after results are seen.
+    """
+    if not run_id:
+        raise ValueError("run_id required")
+    if lead <= timedelta(0):
+        raise ValueError("lead must be positive")
+    universe = store.line_universe(sport, metric, start, end)  # validates start/end
+    if evaluated_at.utcoffset() is None or evaluated_at < end - lead:
+        raise ValueError("timezone-aware evaluated_at no earlier than every cutoff required")
+    evaluated = late = 0
+    with store._tx():  # all records or none
+        if store.evaluations(run_id):
+            raise ValueError("run_id already has records; use a new run ID")
+        for player_id, game_id, scheduled_at, first_seen in universe:
+            cutoff = scheduled_at - lead
+            if first_seen > cutoff:
+                late += 1
+                continue
+            for direction in (Direction.OVER, Direction.UNDER):
+                evaluate(store, run_id, player_id, game_id, metric, direction, cutoff,
+                         evaluated_at, max_line_age, max_check_age)
+                evaluated += 1
+    return UniverseRun(run_id, evaluated, late)
+
+
+@dataclass(frozen=True)
 class RunSummary:
     run_id: str
     evaluated: int
