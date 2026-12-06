@@ -1,0 +1,145 @@
+"""Read-only research from an independently verified, operator-owned catalog."""
+from contextlib import contextmanager
+from datetime import datetime
+from decimal import DecimalException
+import json
+from pathlib import Path
+import re
+import sqlite3
+
+from .covered_research import covered_research
+from .eligibility import CoverageManifest, Eligibility, Event, Scope
+from .history import Sport
+from .precision import BASE_WINDOW, Direction
+from .store import Store
+
+GAME_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
+MAX_BYTES = 2_000_000
+
+
+class ResearchUnavailable(RuntimeError):
+    """The stored report cannot be evaluated."""
+
+
+class ResearchNotFound(LookupError):
+    """This game has no operator-registered report."""
+
+
+class ReadSnapshot(Store):
+    """Reuse store reads without initialization or write transactions."""
+
+    def __init__(self, path: str | Path):
+        uri = Path(path).resolve(strict=True).as_uri() + "?mode=ro"
+        self.db = sqlite3.connect(uri, uri=True, isolation_level=None, timeout=2)
+
+    @contextmanager
+    def _tx(self):
+        self.db.execute("BEGIN")
+        try:
+            yield
+        finally:
+            self.db.rollback()
+
+
+def _unique(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate key")
+        result[key] = value
+    return result
+
+
+def _time(value):
+    if not isinstance(value, str) or not 1 <= len(value) <= 64:
+        raise ValueError("invalid timestamp")
+    timestamp = datetime.fromisoformat(value)
+    if timestamp.utcoffset() is None:
+        raise ValueError("timezone required")
+    return timestamp
+
+
+def _text(data, key, limit=128):
+    value = data[key]
+    if (not isinstance(value, str) or not value.strip() or len(value) > limit
+            or any(ord(c) < 32 for c in value)):
+        raise ValueError("invalid text field")
+    return value
+
+
+def _entry(catalog: Path, game_id: str):
+    with catalog.open("rb") as stream:
+        raw = stream.read(MAX_BYTES + 1)
+    if len(raw) > MAX_BYTES:
+        raise ValueError("catalog too large")
+    data = json.loads(raw, object_pairs_hook=_unique)
+    if (not isinstance(data, dict) or set(data) != {"version", "reports"}
+            or type(data["version"]) is not int or data["version"] != 1):
+        raise ValueError("invalid catalog")
+    reports = data["reports"]
+    if not isinstance(reports, dict) or len(reports) > 128:
+        raise ValueError("invalid report set")
+    if game_id not in reports:
+        raise ResearchNotFound
+    return reports[game_id]
+
+
+def read_research(db: str | Path, catalog: Path | None, game_id: str, now: datetime) -> dict:
+    """Evaluate one registered pre-game snapshot, with no current or live claim."""
+    if catalog is None or now.utcoffset() is None:
+        raise ResearchUnavailable("Stored research unavailable")
+    try:
+        raw = _entry(catalog, game_id)
+        as_of = _time(raw["cutoff"])
+        if (as_of > now or not isinstance(raw["events"], list) or len(raw["events"]) > 512
+                or type(raw["universe_complete"]) is not bool):
+            raise ValueError("invalid report inputs")
+        sport, scope = Sport(raw["sport"]), Scope(raw["scope"])
+        season, player = _text(raw, "season"), _text(raw, "player_id")
+        metric, direction = _text(raw, "metric"), Direction(raw["direction"])
+        events = tuple(
+            Event(_text(e, "game_id"), sport, season, _time(e["scheduled_at"]),
+                  Eligibility(e["status"]), _text(e, "reason", 1024),
+                  _text(e, "source_ref", 1024), _time(e["known_at"]))
+            for e in raw["events"]
+        )
+        manifest = CoverageManifest(player, sport, season, scope, as_of, events,
+                                    _text(raw, "universe_source", 1024),
+                                    _time(raw["verified_at"]), raw["universe_complete"])
+        snapshot = ReadSnapshot(db)
+        try:
+            result = covered_research(snapshot, player, game_id, metric, direction,
+                                      as_of, manifest, scope=scope)
+        finally:
+            snapshot.close()
+    except (OSError, sqlite3.Error, KeyError, ValueError, TypeError, AttributeError,
+            OverflowError, RecursionError, DecimalException):
+        raise ResearchUnavailable("Stored research unavailable") from None
+    q = result.qualification
+    return {
+        "mode": "stored_pre_game_snapshot", "live_verified": False,
+        "as_of": result.as_of.isoformat(), "game_id": result.game_id,
+        "player_id": result.player_id, "sport": sport.value, "season": season,
+        "metric": result.metric, "direction": result.direction.value, "scope": result.scope.value,
+        "line": str(result.line) if result.line is not None else None,
+        "status": ("withheld" if q is None else "qualified_at_cutoff" if q.qualified
+                   else "not_qualified_at_cutoff"),
+        "reasons": list(result.reasons),
+        "qualification": None if q is None else {
+            "hits": q.hits.get(BASE_WINDOW), "window": BASE_WINDOW,
+            "tier": q.tier.value if q.tier else None,
+        },
+        "coverage": {
+            "complete": result.coverage.complete,
+            "expected_game_ids": list(result.coverage.expected_game_ids),
+            "missing_game_ids": list(result.coverage.missing_game_ids),
+            "unknown_game_count": len(result.coverage.unknown_game_ids),
+        },
+        "provenance": {
+            "line_and_stat_fetch_ids": list(result.source_fetch_ids),
+            "coverage_verified_at": manifest.verified_at.isoformat(),
+            "context_checked_at": {
+                name: at.isoformat() for name, at in result.context.checks_verified_at.items()
+            },
+        },
+    }

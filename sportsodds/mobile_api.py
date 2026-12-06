@@ -1,4 +1,4 @@
-"""Single-owner FastAPI entry point for the read-only stored schedule."""
+"""Single-owner FastAPI entry point for the read-only stored evidence."""
 from datetime import date, datetime, timezone
 import hmac
 import os
@@ -6,23 +6,25 @@ from pathlib import Path
 import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Path as RoutePath, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 
 from .history import Sport
+from .mobile_research import GAME_ID, ResearchNotFound, ResearchUnavailable, read_research
 from .mobile_schedule import ScheduleUnavailable, read_schedule
 
 _TOKEN = re.compile(r"[a-zA-Z0-9_-]{43,128}")
 _ZONE = re.compile(r"[a-zA-Z0-9_+/-]{1,80}")
 
 
-def create_app(db: str | Path, token: str, *, clock=None) -> FastAPI:
-    """Expose only the shared schedule; do not attach tenant-private routes."""
+def create_app(db: str | Path, token: str, *, clock=None, research_catalog: str | Path | None = None) -> FastAPI:
+    """Expose only owner-configured stored evidence; do not attach tenant-private routes."""
     if not isinstance(token, str) or not _TOKEN.fullmatch(token):
         raise ValueError("Configure a strong URL-safe SportsOdds Mobile bearer token")
     if not isinstance(db, (str, Path)) or str(db) in ("", ".", ":memory:"):
         raise ValueError("Configure an existing schedule database path")
     now = clock or (lambda: datetime.now(timezone.utc))
+    catalog = Path(research_catalog) if research_catalog else None
     expected = b"Bearer " + token.encode("ascii")
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.router.redirect_slashes = False
@@ -58,9 +60,26 @@ def create_app(db: str | Path, token: str, *, clock=None) -> FastAPI:
         response.headers["X-Content-Type-Options"] = "nosniff"
         return jsonable_encoder(result)
 
+    @app.get("/v1/research/{game_id}", dependencies=[Depends(authorize)])
+    def research(request: Request, response: Response,
+                 game_id: str = RoutePath(min_length=1, max_length=128)):
+        no_store = {"Cache-Control": "no-store"}
+        if request.url.query or not GAME_ID.fullmatch(game_id):
+            raise HTTPException(400, "Invalid research query", headers=no_store)
+        try:
+            report = read_research(db, catalog, game_id, now())
+        except ResearchNotFound:
+            raise HTTPException(404, "No stored research snapshot", headers=no_store) from None
+        except ResearchUnavailable:
+            raise HTTPException(503, "Stored research unavailable", headers=no_store) from None
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return report
+
     return app
 
 
 def create_configured_app() -> FastAPI:
     return create_app(os.environ.get("SPORTSODDS_MOBILE_DB", ""),
-                      os.environ.get("SPORTSODDS_MOBILE_TOKEN", ""))
+                      os.environ.get("SPORTSODDS_MOBILE_TOKEN", ""),
+                      research_catalog=os.environ.get("SPORTSODDS_RESEARCH_CATALOG"))
