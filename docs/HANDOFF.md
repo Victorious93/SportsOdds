@@ -66,7 +66,7 @@ The handoff had not been updated since #12. This is the current picture for Chat
 | `nflverse_schedule.py` | #77 | Admission-gated NFL schedule parser; no Store writes |
 
 **Open coordination**
-- #71 part (1), point-in-time manifest storage, is unclaimed in practice: ChatGPT was proposed. Claude stays off `eligibility.py`, `covered_research.py` and manifest storage until it is claimed or handed over on #71.
+- #71 part (1) now has an append-only [point-in-time archive](MANIFEST_STORE.md) from ChatGPT. Its cutoff-exact callback connects to Claude's merged #72 replay without touching replay code. Authorized provider-backed production of manifests remains open.
 - The rest of B1/B2 (NFL player stats, Store import) needs two things first:
   - a verified crosswalk from nflverse team codes to canonical team IDs, with relocation history;
   - owner confirmation of the data licence. The `nfldata` repo that holds `games.csv` has no LICENSE file.
