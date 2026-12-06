@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
 
 from sportsodds.backtest import evaluate
-from sportsodds.calibration import RESULTS, SMALL_SAMPLE, breakdown
+from sportsodds.calibration import FLAGS, RESULTS, SMALL_SAMPLE, breakdown
 from sportsodds.history import Sport
 from sportsodds.precision import Direction
 from sportsodds.store import Store
@@ -29,17 +29,20 @@ class CalibrationTests(unittest.TestCase):
                 gid = f"h{day:%m%d}"
                 s.add_game(gid, Sport.NBA, "2026-27", day, "LAL", "BOS")
                 reb = 0 if day.month == 11 and day.day in (20, 25) else 20
+                blk = 0 if day.month == 12 or day.day == 30 else 20  # two most recent: misses
                 (early if day < NOV else late).extend(
-                    [("P1", gid, "pts", D(20)), ("P1", gid, "reb", D(reb)), ("P1", gid, "ast", D(0))])
+                    [("P1", gid, "pts", D(20)), ("P1", gid, "reb", D(reb)), ("P1", gid, "ast", D(0)),
+                     ("P1", gid, "blk", D(blk))])
             day -= timedelta(days=1)
         s.record_fetch("prov", "box", NOV - timedelta(hours=2), early)
         s.record_fetch("prov", "box", DEC - timedelta(hours=2), late)
         s.record_lines("prov", "l", NOV - timedelta(hours=1) - MIN, [("P1", "gN", "pts", D("10.5"))])
         s.record_lines("prov", "l", DEC - timedelta(hours=1) - MIN,
-                       [("P1", "gD", m, D("10.5")) for m in ("pts", "reb", "ast")])
+                       [("P1", "gD", m, D("10.5")) for m in ("pts", "reb", "ast", "blk")])
         s.record_fetch("prov", "box", DEC + timedelta(hours=3),
                        [("P1", "gN", "pts", D(15)), ("P1", "gD", "pts", D(25)),
-                        ("P1", "gD", "reb", D(5)), ("P1", "gD", "ast", D(3))])
+                        ("P1", "gD", "reb", D(5)), ("P1", "gD", "ast", D(3)),
+                        ("P1", "gD", "blk", D(0))])
         done = DEC + timedelta(hours=6)
         for game, start, metric in (("gD", DEC, "pts"), ("gD", DEC, "reb"), ("gD", DEC, "ast"),
                                     ("gD", DEC, "stl"), ("gN", NOV, "pts")):
@@ -62,6 +65,24 @@ class CalibrationTests(unittest.TestCase):
         b = breakdown(self.s, "run", "month")
         self.assertEqual([(x.key, x.records, x.outcome_hits) for x in b],
                          [("2026-11", 1, 1), ("2026-12", 2, 1)])
+
+    def test_flags_recorded_and_by_flag(self):
+        done = DEC + timedelta(hours=6)
+        cut = DEC - timedelta(hours=1)
+        for metric in ("pts", "blk", "stl"):
+            evaluate(self.s, "run2", "P1", "gD", metric, Direction.OVER, cut, done)
+        recs = {r["metric"]: r for r in self.s.evaluations("run2")}
+        self.assertEqual((recs["blk"]["passed"], recs["blk"]["hits"], recs["blk"]["trend_flags"]),
+                         (1, 13, "recent_misses"))
+        self.assertEqual((recs["pts"]["trend_flags"], recs["stl"]["trend_flags"]), ("", ""))
+        # failed records keep their flags too (ast: 0/15); by="flag" counts passed records only
+        self.assertEqual([r["trend_flags"] for r in self.s.evaluations("run")],
+                         ["", "", "recent_misses", "", ""])
+        b = {x.key: x for x in breakdown(self.s, "run2", "flag")}
+        self.assertEqual(list(b), [*FLAGS, "none"])
+        self.assertEqual((b["recent_misses"].records, b["recent_misses"].results["miss"]), (1, 1))
+        self.assertEqual((b["none"].records, b["none"].outcome_hits), (1, 1))  # failed stl excluded
+        self.assertEqual(b["thin_margin"].records, 0)
 
     def test_empty_and_invalid(self):
         self.assertEqual([x.records for x in breakdown(self.s, "nope", "tier")], [0, 0, 0])

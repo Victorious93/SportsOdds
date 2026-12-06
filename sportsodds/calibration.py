@@ -10,6 +10,8 @@ flagged rather than hidden.
 - ``by="tier"``: preferred / minimum (passed records) and failed (records that
   did not pass), so selection effects stay visible.
 - ``by="month"``: passed records grouped by the UTC month of the cutoff.
+- ``by="flag"``: passed records per recorded trend flag, plus ``none``; a
+  record with several flags is counted in each of their buckets.
 """
 from dataclasses import dataclass
 from datetime import datetime
@@ -19,6 +21,7 @@ from .store import Store
 
 SMALL_SAMPLE = 30
 RESULTS = ("hit", "miss", "push", "void", "pending", "no_line")
+FLAGS = ("outlier_dependent", "thin_margin", "recent_misses")  # flags a passed record can carry
 
 
 @dataclass(frozen=True)
@@ -60,6 +63,14 @@ def breakdown(store: Store, run_id: str, by: str) -> tuple[Bucket, ...]:
                 month = datetime.fromisoformat(row["cutoff"]).strftime("%Y-%m")
                 groups.setdefault(month, []).append(row)
         groups = dict(sorted(groups.items()))
+    elif by == "flag":
+        for key in (*FLAGS, "none"):
+            groups[key] = []
+        for row in rows:
+            if row["passed"]:
+                flags = [f for f in row["trend_flags"].split(",") if f]
+                for flag in flags or ["none"]:
+                    groups.setdefault(flag, []).append(row)
     else:
-        raise ValueError('by must be "tier" or "month"')
+        raise ValueError('by must be "tier", "month" or "flag"')
     return tuple(_bucket(k, v) for k, v in groups.items())
