@@ -77,6 +77,15 @@ Each bucket has the record count, every result kind (hit, miss, push, void, pend
 - With no line known, the report still gives context and season figures, with `qualification = None` and the reason "no line known".
 - `source_fetch_ids` lists every fetch behind the observations and line used. Counts and recorded values only; `note` states it is not a calibrated probability.
 
+## Selection-bias-free backtest runs — issue #58
+
+`backtest.run_universe(store, run_id, sport, metric, start, end, lead, evaluated_at)` evaluates, instead of a hand-picked list, every (player, game) whose `metric` line was known by its cutoff (game start minus `lead`), for games scheduled in [start, end), in both directions and in a fixed order.
+
+- Lines first seen after the cutoff are counted in `excluded_late_line`, so the selection itself uses no look-ahead.
+- A run ID that already has records is refused, so a run cannot be topped up after results are seen. The run is written in one transaction: all records or none.
+- Same rule, grades and append-only records as `evaluate()`; use `summarize_run` and `calibration.breakdown` on the result. Counts only.
+- `Store.line_universe()` is the read-only query behind it.
+
 ## Not included
 
 Statistical significance tests, UI.
