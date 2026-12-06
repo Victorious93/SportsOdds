@@ -45,9 +45,24 @@ private fun ScheduleScreen() {
     var selected by remember { mutableStateOf<ScheduleGame?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var report by remember { mutableStateOf<StoredReport?>(null) }
+    var evidenceError by remember { mutableStateOf<String?>(null) }
+    var evidenceBusy by remember { mutableStateOf(false) }
+    var reportRevision by remember { mutableIntStateOf(0) }
+    var reportJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val scope = rememberCoroutineScope()
 
-    BackHandler(enabled = selected != null) { selected = null }
+    fun closeReport() {
+        reportRevision += 1
+        reportJob?.cancel()
+        reportJob = null
+        evidenceError = null
+        evidenceBusy = false
+        report = null
+        selected = null
+    }
+
+    BackHandler(enabled = selected != null) { closeReport() }
 
     Surface(modifier = Modifier.fillMaxSize()) {
         val game = selected
@@ -57,16 +72,52 @@ private fun ScheduleScreen() {
                 contentPadding = PaddingValues(20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                item { TextButton(onClick = { selected = null }) { Text("Back to schedule") } }
+                item { TextButton(onClick = { closeReport() }) { Text("Back to schedule") } }
                 item { Text(game.sport, style = MaterialTheme.typography.labelLarge) }
                 item { Text("${game.away} at ${game.home}", style = MaterialTheme.typography.headlineMedium) }
                 item {
                     Text(if (slate?.demo == true) "Example game only. This is not a live matchup."
                         else "Stored game. Schedule freshness has not been verified.")
                 }
-                item {
-                    Text("Evidence unavailable", style = MaterialTheme.typography.titleMedium)
-                    Text("The schedule endpoint does not return player research, injuries, or historical reports yet.")
+                if (slate?.demo == true) {
+                    item {
+                        Text("No research evidence", style = MaterialTheme.typography.titleMedium)
+                        Text("Synthetic examples cannot produce research results.")
+                    }
+                } else {
+                    item {
+                        Button(enabled = !evidenceBusy, onClick = {
+                            val server = origin
+                            val secret = token
+                            evidenceError = null; report = null; evidenceBusy = true
+                            val revision = ++reportRevision
+                            reportJob = scope.launch {
+                                try {
+                                    val received = withContext(Dispatchers.IO) {
+                                        ScheduleClient.research(server, secret, game.id)
+                                    }
+                                    if (reportRevision == revision) report = received
+                                } catch (cancel: CancellationException) {
+                                    throw cancel
+                                } catch (failure: ScheduleFailure) {
+                                    if (reportRevision == revision) evidenceError = failure.message
+                                } catch (_: Exception) {
+                                    if (reportRevision == revision) {
+                                        evidenceError = "Could not read a valid stored research snapshot."
+                                    }
+                                } finally {
+                                    if (reportRevision == revision) evidenceBusy = false
+                                }
+                            }
+                        }) { Text("Load stored research") }
+                    }
+                    if (evidenceBusy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                    evidenceError?.let { message ->
+                        item { Text(message, color = MaterialTheme.colorScheme.error) }
+                    }
+                    report?.let { snapshot ->
+                        item { ResearchDetails(snapshot) }
+                    }
                 }
             }
         } else {
@@ -79,7 +130,7 @@ private fun ScheduleScreen() {
                 item { Text("Schedule notebook · source preview") }
                 item {
                     OutlinedTextField(
-                        value = origin, onValueChange = { origin = it.take(512) },
+                        value = origin, onValueChange = { origin = it.take(512); slate = null; error = null },
                         modifier = Modifier.fillMaxWidth(), enabled = !busy,
                         label = { Text("HTTPS server origin") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -87,7 +138,7 @@ private fun ScheduleScreen() {
                 }
                 item {
                     OutlinedTextField(
-                        value = token, onValueChange = { token = it.take(128) },
+                        value = token, onValueChange = { token = it.take(128); slate = null; error = null },
                         modifier = Modifier.fillMaxWidth(), enabled = !busy,
                         label = { Text("Mobile access token") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -159,5 +210,24 @@ private fun ScheduleScreen() {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ResearchDetails(report: StoredReport) {
+    val status = when (report.status) {
+        "qualified_at_cutoff" -> "Met the rule at cutoff"
+        "not_qualified_at_cutoff" -> "Did not meet the rule at cutoff"
+        else -> "Qualification withheld"
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Text("Stored pre-game research", style = MaterialTheme.typography.titleLarge)
+        Text("Snapshot as of ${report.cutoff.format(DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm XXX"))}. Not live.")
+        Text("Player ID: ${report.player} · Metric: ${report.metric}")
+        Text(status, style = MaterialTheme.typography.titleMedium)
+        report.hits?.let { Text("$it of 15 historical hits. This is not a future probability.") }
+        Text("Coverage complete: ${if (report.coverageComplete) "yes" else "no"}")
+        Text("Stored line and statistic references: ${report.sourceCount}")
+        report.reasons.forEach { Text(it) }
     }
 }

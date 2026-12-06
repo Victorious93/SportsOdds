@@ -18,6 +18,12 @@ internal data class Slate(
     val truncated: Boolean = false, val demo: Boolean = false,
 )
 
+internal data class StoredReport(
+    val cutoff: OffsetDateTime, val player: String, val metric: String,
+    val status: String, val hits: Int?, val coverageComplete: Boolean,
+    val sourceCount: Int, val reasons: List<String>,
+)
+
 internal class ScheduleFailure(message: String) : Exception(message)
 
 internal object ScheduleClient {
@@ -32,6 +38,43 @@ internal object ScheduleClient {
     ), demo = true)
 
     fun fetch(origin: String, token: String, sport: String?): Slate {
+        require(sport == null || sport in supportedSports)
+        val localZone = ZoneId.systemDefault().id
+        val zone = localZone.takeIf { it.matches(Regex("[A-Za-z0-9_+/-]{1,80}")) } ?: "UTC"
+        val query = Uri.Builder().appendQueryParameter("zone", zone).apply {
+            if (sport != null) appendQueryParameter("sport", sport)
+        }.build().encodedQuery
+        return decode(request(origin, token, "/v1/games", query), sport)
+    }
+
+    fun research(origin: String, token: String, gameId: String): StoredReport {
+        if (!gameId.matches(Regex("[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}"))) {
+            throw ScheduleFailure("This game ID is not supported by the evidence service.")
+        }
+        val result = JSONObject(request(origin, token, "/v1/research/$gameId", null))
+        require(result.getString("mode") == "stored_pre_game_snapshot")
+        require(!result.getBoolean("live_verified") && result.getString("game_id") == gameId)
+        val status = result.getString("status")
+        require(status in setOf("qualified_at_cutoff", "not_qualified_at_cutoff", "withheld"))
+        val q = result.optJSONObject("qualification")
+        require((status == "withheld") == (q == null))
+        val hits = q?.let {
+            require(it.getInt("window") == 15)
+            it.optInt("hits", -1).takeIf { count -> count >= 0 }?.also { count -> require(count <= 15) }
+        }
+        val coverage = result.getJSONObject("coverage").getBoolean("complete")
+        require(status != "qualified_at_cutoff" || (coverage && hits != null && hits >= 13))
+        val sources = result.getJSONObject("provenance").getJSONArray("line_and_stat_fetch_ids")
+        val reasonRows = result.getJSONArray("reasons")
+        require(sources.length() <= 16 && reasonRows.length() <= 25)
+        return StoredReport(
+            OffsetDateTime.parse(result.getString("as_of")), result.getString("player_id").take(128),
+            result.getString("metric").take(128), status, hits, coverage, sources.length(),
+            List(reasonRows.length()) { reasonRows.getString(it).take(200) },
+        )
+    }
+
+    private fun request(origin: String, token: String, path: String, query: String?): String {
         val uri = try { URI(origin.trim()) } catch (_: IllegalArgumentException) {
             throw ScheduleFailure("Enter a valid HTTPS server origin.")
         } catch (_: java.net.URISyntaxException) {
@@ -42,14 +85,8 @@ internal object ScheduleClient {
             || uri.rawPath !in listOf("", "/") || uri.port == 0 || uri.port > 65535
         ) throw ScheduleFailure("Use only the HTTPS server origin, without a path or login.")
         if (!tokenPattern.matches(token)) throw ScheduleFailure("Enter the server's mobile access token.")
-        require(sport == null || sport in supportedSports)
-        val localZone = ZoneId.systemDefault().id
-        val zone = localZone.takeIf { it.matches(Regex("[A-Za-z0-9_+/-]{1,80}")) } ?: "UTC"
-        val query = Uri.Builder().appendQueryParameter("zone", zone).apply {
-            if (sport != null) appendQueryParameter("sport", sport)
-        }.build().encodedQuery
-        val url = URI("https", null, uri.host, uri.port, "/v1/games", null, null)
-            .toURL().toString() + "?" + query
+        val url = URI("https", null, uri.host, uri.port, path, null, null).toURL().toString() +
+            (query?.let { "?$it" } ?: "")
         val connection = URI(url).toURL().openConnection() as HttpsURLConnection
         try {
             connection.connectTimeout = 8_000
@@ -61,7 +98,8 @@ internal object ScheduleClient {
             when (connection.responseCode) {
                 200 -> Unit
                 401 -> throw ScheduleFailure("The server rejected the mobile access token.")
-                503 -> throw ScheduleFailure("The server's stored schedule is unavailable.")
+                404 -> throw ScheduleFailure("No stored record is registered.")
+                503 -> throw ScheduleFailure("Stored data is unavailable on this server.")
                 else -> throw ScheduleFailure("The server did not return a usable schedule.")
             }
             val body = connection.inputStream.use { input ->
@@ -75,7 +113,7 @@ internal object ScheduleClient {
                 }
                 output.toString(Charsets.UTF_8.name())
             }
-            return decode(body, sport)
+            return body
         } finally {
             connection.disconnect()
         }
