@@ -86,6 +86,11 @@ Each bucket has the record count, every result kind (hit, miss, push, void, pend
 - Same rule, grades and append-only records as `evaluate()`; use `summarize_run` and `calibration.breakdown` on the result. Counts only.
 - `Store.line_universe()` is the read-only query behind it.
 
+## Dependence evidence and comparisons — issue #60
+
+- `comparison.dependence_evidence(store, items, as_of)` lists, for each pair of 2–3 (player, game) items, the links known at `as_of`: `same_player`, `same_game`, `same_date` (UTC), `same_team`, `faces_other_team` (one player's team is the other's opponent), `same_opponent`. When a team is not recorded, the pair gets `team_unknown`, never a guess. No coefficient or probability is estimated.
+- `comparison.compare(store, reports, correlation_reviewed, size=2)` takes `candidate_report` results made at one `as_of` and returns `precision.build_comparison`'s result plus the evidence. With no comparison it gives reasons: no line, does not qualify, shared player/game, or review not attested. The evidence informs the caller's correlation review; it never replaces the attestation. Rules are unchanged.
+
 ## Not included
 
 Statistical significance tests, UI.
