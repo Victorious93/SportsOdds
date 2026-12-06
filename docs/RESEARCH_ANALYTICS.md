@@ -67,6 +67,16 @@ The report also gives the outlier game IDs and the counts behind each flag.
 
 Each bucket has the record count, every result kind (hit, miss, push, void, pending, no_line), `graded` (hit + miss), `outcome_hits`, summed 15-game `window_hits` and `window_games` (15 per record with a line), and `small_sample` (graded < 30, a heuristic). Comparing window hits/games with outcome hits/graded is how calibration and drift are read; neither ratio is a calibrated probability, and no probability or rate field is produced.
 
+## Candidate research report — issue #55
+
+`report.candidate_report(store, player_id, game_id, metric, direction, as_of, role=None)` composes the pieces above into one pre-game report, read as known at `as_of` (which must be before the game starts). It adds no rules.
+
+- Line (value, observed time) and live `qualify()`, using context checks from `context.py` and the stored availability status (same 30-minute line and 2-hour check defaults). `reasons` lists every reason it does not qualify.
+- 15-game windows, trend flags, margin profile, line sensitivity, venue/opponent splits and the full-season aggregate.
+- MLB `role` (`start` / `relief`) uses role-filtered history. Games with no role known are listed in `unknown_role_games`, and the report does not qualify while any remain.
+- With no line known, the report still gives context and season figures, with `qualification = None` and the reason "no line known".
+- `source_fetch_ids` lists every fetch behind the observations and line used. Counts and recorded values only; `note` states it is not a calibrated probability.
+
 ## Not included
 
 Statistical significance tests, UI.
