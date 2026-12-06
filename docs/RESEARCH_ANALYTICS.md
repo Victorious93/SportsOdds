@@ -57,6 +57,15 @@ Coordination: `balldontlie.py` and other ChatGPT paths untouched. Mapping a prov
 
 The report also gives the outlier game IDs and the counts behind each flag.
 
+## Calibration and drift breakdown — issue #45
+
+`calibration.breakdown(store, run_id, by)` groups a backtest run's evaluation records and reports counts only:
+
+- `by="tier"`: `preferred`, `minimum` (passed records) and `failed` (did not pass), so selection effects stay visible.
+- `by="month"`: passed records by the UTC month of the cutoff.
+
+Each bucket has the record count, every result kind (hit, miss, push, void, pending, no_line), `graded` (hit + miss), `outcome_hits`, summed 15-game `window_hits` and `window_games` (15 per record with a line), and `small_sample` (graded < 30, a heuristic). Comparing window hits/games with outcome hits/graded is how calibration and drift are read; neither ratio is a calibrated probability, and no probability or rate field is produced.
+
 ## Not included
 
-Drift and calibration, UI.
+Statistical significance tests, UI.
