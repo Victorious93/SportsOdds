@@ -10,7 +10,8 @@ Limits, stated in every record and summary:
 - Context checks are replayed from stored evidence (see context.py) when it
   was retrieved by the cutoff and is no older than ``max_check_age``:
   ``context_checks`` is ``"replayed"`` (all four), ``"partial:<names>"``
-  or ``"not_replayed"``. An ``out``/``doubtful`` report fails the rule.
+  or ``"not_replayed"``. An ``out``/``doubtful``/``questionable`` report fails the rule;
+  so do the trend flags in ``precision.FAILING_TREND_FLAGS`` (owner decision #73).
   Missing context does not fail a record; the label shows what was covered.
 - Strict coverage (issue #71): with a ``manifest`` (``evaluate``) or a
   ``manifest_at`` function (``run_universe``) the 15-game history comes from
@@ -35,7 +36,8 @@ from .history import summarize
 from .context import context_checks
 from .covered_research import covered_research
 from .eligibility import CoverageManifest
-from .precision import REQUIRED_CHECKS, Direction, history_rule
+from .precision import (REQUIRED_CHECKS, UNAVAILABLE_STATUSES, Direction, history_rule,
+                        trend_reasons)
 from .store import Store
 from .trends import trend_flags
 
@@ -117,8 +119,10 @@ def evaluate(store: Store, run_id: str, player_id: str, game_id: str, metric: st
         hits, tier = rule.hits, rule.tier
         reasons.extend(rule.reasons)
         flags = trend_flags(sport, history, line, direction, cutoff).flags
+        if rule.passed:
+            reasons.extend(trend_reasons(flags))
     evidence = context_checks(store, player_id, game_id, cutoff)
-    if evidence.availability_status in ("out", "doubtful"):
+    if evidence.availability_status in UNAVAILABLE_STATUSES:
         reasons.append(f"player reported {evidence.availability_status}")
     covered = evidence.covered(cutoff, max_check_age)
     if len(covered) == len(REQUIRED_CHECKS):

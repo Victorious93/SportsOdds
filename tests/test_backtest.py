@@ -26,7 +26,8 @@ class BacktestTests(unittest.TestCase):
             s.add_game(f"h{i}", Sport.MLB, "2026", GAME_AT - timedelta(days=i + 1), "T1", "T2")
         for gid in ("gT", "gU"):
             s.add_game(gid, Sport.MLB, "2026", GAME_AT, "T1", "T2")
-        hist = [(pid, f"h{i}", "hits", D(2)) for i in range(15) for pid in ("P1", "P2")]
+        # 3 vs a 1.5 line: clears by more than the 1.0 thin-margin band (owner decision #73)
+        hist = [(pid, f"h{i}", "hits", D(3)) for i in range(15) for pid in ("P1", "P2")]
         s.record_fetch("prov", "box/history", CUTOFF - timedelta(days=1), hist)
 
     def lines(self, line="1.5", at=CUTOFF - timedelta(minutes=10), games=("gT",), pid="P1"):

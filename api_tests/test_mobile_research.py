@@ -56,7 +56,7 @@ class MobileResearchTest(TestCase):
                                     "source_ref": f"fixture:appearance:{i}",
                                     "known_at": (at + timedelta(hours=3)).isoformat()})
                 store.record_fetch("fixture", f"fixture:stat:{i}", at + timedelta(hours=4),
-                                   [("p", gid, "metric", Decimal(0 if i <= 2 else 10))])
+                                   [("p", gid, "metric", Decimal(0 if i in (14, 15) else 10))])  # oldest misses: no recent_misses (#73)
             at = cutoff - timedelta(minutes=10)
             store.record_availability("fixture", "fixture:injury", at,
                                       [("p", "target", "available", None)])

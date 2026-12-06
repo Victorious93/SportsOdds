@@ -12,8 +12,10 @@ flagged rather than hidden.
 - ``by="month"``: passed records grouped by the UTC month of the cutoff.
 - ``by="coverage"``: every record by ``verified`` / ``unverified`` /
   ``not_checked`` (reasons collapsed), passed or not.
-- ``by="flag"``: passed records per recorded trend flag, plus ``none``; a
-  record with several flags is counted in each of their buckets.
+- ``by="flag"``: records that passed the 15-game history rule (``tier`` set),
+  per recorded trend flag, plus ``none``; a record with several flags is
+  counted in each. Since owner decision #73 failing flags fail the record,
+  so this compares flagged and unflagged history passes.
 """
 from dataclasses import dataclass
 from datetime import datetime
@@ -69,7 +71,7 @@ def breakdown(store: Store, run_id: str, by: str) -> tuple[Bucket, ...]:
         for key in (*FLAGS, "none"):
             groups[key] = []
         for row in rows:
-            if row["passed"]:
+            if row["tier"] is not None:
                 flags = [f for f in row["trend_flags"].split(",") if f]
                 for flag in flags or ["none"]:
                     groups.setdefault(flag, []).append(row)

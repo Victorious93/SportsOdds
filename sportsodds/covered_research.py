@@ -11,6 +11,7 @@ from .eligibility import CoverageManifest, CoveredWindow, MetricEvidence, Scope,
 from .history import Observation, Sport, WindowSummary, summarize
 from .precision import Candidate, Direction, Qualification, qualify
 from .store import Store
+from .trends import trend_flags
 
 @dataclass(frozen=True)
 class CoveredResearch:
@@ -88,7 +89,9 @@ def covered_research(store: Store, player_id: str, game_id: str, metric: str,
                 windows=coverage.summaries(sport,line,as_of)
                 cand=Candidate(f"{player_id}:{game_id}:{metric}:{direction.value}",sport,
                                game_id,player_id,direction,windows,observed_at,
-                               context.checks_verified_at,context.availability_status)
+                               context.checks_verified_at,context.availability_status,
+                               trend_flags(sport,list(coverage.observations),line,direction,
+                                           as_of).flags)
                 q=qualify(cand,as_of)
                 reasons.extend(q.reasons)
         return CoveredResearch(player_id,game_id,metric,direction,as_of,scope,

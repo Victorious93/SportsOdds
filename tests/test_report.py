@@ -22,7 +22,7 @@ class NbaReportTests(unittest.TestCase):
         for i in range(16):
             s.add_game(f"h{i}", Sport.NBA, "2026-27", START - timedelta(days=i + 1), "LAL", "BOS")
         s.add_game("gT", Sport.NBA, "2026-27", START, "LAL", "BOS")
-        values = [20, 21, 19, 40, 20, 21, 19, 20, 21, 19, 20, 21, 19, 5, 6, 30]  # newest first
+        values = [20, 21, 19, 22, 20, 21, 19, 20, 21, 19, 20, 21, 19, 5, 6, 30]  # newest first
         self.box = s.record_fetch("prov", "box", AS_OF - 48 * H,
                                   [("P1", f"h{i}", "pts", D(v)) for i, v in enumerate(values)])
         s.record_participations("prov", "roster", AS_OF - 48 * H,
@@ -43,14 +43,22 @@ class NbaReportTests(unittest.TestCase):
         self.assertEqual((r.line, r.windows[15].above), (D("10.5"), 13))
         self.assertEqual(r.context.covered(AS_OF, 2 * H),
                          ("injury", "availability", "matchup", "news"))
-        self.assertEqual(r.trends.outliers, ("h3", "h13", "h14"))
+        self.assertEqual((r.trends.outliers, r.trends.flags), (("h13", "h14"), ()))  # outliers are misses
         self.assertEqual(r.margins.observed, 15)
         self.assertEqual(dict(r.sensitivity.lines)[D("10.5")], 13)
         self.assertEqual([(g.key, g.games) for g in r.splits.venue], [("home", 15)])
-        self.assertEqual((r.season.games, r.season.maximum), (16, D(40)))
+        self.assertEqual((r.season.games, r.season.maximum), (16, D(30)))
         self.assertIn(self.box, r.source_fetch_ids)
         self.assertIn(lines, r.source_fetch_ids)
         self.assertEqual(r.note, NOTE)
+
+    def test_trend_flag_fails_report(self):  # owner decision #73
+        self.evidence()
+        self.s.record_fetch("prov", "fix", AS_OF - 2 * H, [("P1", "h3", "pts", D(40))])  # outlier hit
+        r = candidate_report(self.s, "P1", "gT", "pts", Direction.OVER, AS_OF)
+        self.assertEqual(r.trends.flags, ("outlier_dependent",))
+        self.assertEqual((r.qualification.qualified, r.reasons),
+                         (False, ("trend flag: outlier_dependent",)))
 
     def test_missing_context_and_stale_line_are_reasons(self):
         self.s.record_lines("prov", "lines", AS_OF - 2 * H, [("P1", "gT", "pts", D("10.5"))])

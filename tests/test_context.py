@@ -90,7 +90,7 @@ class ContextTests(unittest.TestCase):
         obs = [o for o, _ in self.s.observations("P1", "pts", "2026-27", CUTOFF)]
         cand = Candidate("c", Sport.NBA, "gT", "P1", Direction.OVER,
                          summarize(Sport.NBA, obs, D("10.5"), CUTOFF), CUTOFF - timedelta(minutes=10),
-                         ev.checks_verified_at, ev.availability_status)
+                         ev.checks_verified_at, ev.availability_status, ())
         self.assertTrue(qualify(cand, CUTOFF).qualified)
         self.assertEqual(ev.covered(CUTOFF + 2 * H, 2 * H), ())  # stale three hours later
 
