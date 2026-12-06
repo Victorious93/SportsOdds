@@ -7,11 +7,11 @@ as live qualification, then grades against the result recorded by
 ``evaluated_at``.
 
 Limits, stated in every record and summary:
-- Matchup and news checks cannot be replayed from stored data. Injury and
-  availability are replayed only when a report was retrieved by the cutoff:
-  records carry ``context_checks = "partial:injury,availability"`` then
-  (and an ``out``/``doubtful`` report fails the rule), otherwise
-  ``"not_replayed"``.
+- Context checks are replayed from stored evidence (see context.py) when it
+  was retrieved by the cutoff and is no older than ``max_check_age``:
+  ``context_checks`` is ``"replayed"`` (all four), ``"partial:<names>"``
+  or ``"not_replayed"``. An ``out``/``doubtful`` report fails the rule.
+  Missing context does not fail a record; the label shows what was covered.
 - Results are historical counts. They are not calibrated probabilities and
   must not be presented as a likelihood of future outcomes.
 - Every evaluated candidate is recorded, passed or not, so selection bias
@@ -23,11 +23,13 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from .history import summarize
-from .precision import Direction, history_rule
+from .context import context_checks
+from .precision import REQUIRED_CHECKS, Direction, history_rule
 from .store import Store
 
 CONTEXT_NOT_REPLAYED = "not_replayed"
-CONTEXT_PARTIAL = "partial:injury,availability"
+CONTEXT_PARTIAL = "partial:injury,availability"  # example of a partial label
+CONTEXT_REPLAYED = "replayed"
 
 
 @dataclass(frozen=True)
@@ -49,7 +51,8 @@ def _grade(actual, line, direction: Direction) -> str:
 
 def evaluate(store: Store, run_id: str, player_id: str, game_id: str, metric: str,
              direction: Direction, cutoff: datetime, evaluated_at: datetime,
-             max_line_age: timedelta = timedelta(minutes=30)) -> Evaluation:
+             max_line_age: timedelta = timedelta(minutes=30),
+             max_check_age: timedelta = timedelta(hours=2)) -> Evaluation:
     if not run_id:
         raise ValueError("run_id required")
     if not isinstance(direction, Direction):
@@ -81,9 +84,14 @@ def evaluate(store: Store, run_id: str, player_id: str, game_id: str, metric: st
         rule = history_rule(summarize(sport, history, line, cutoff), direction)
         hits, tier = rule.hits, rule.tier
         reasons.extend(rule.reasons)
-    avail = store.latest_availability(player_id, game_id, cutoff)
-    if avail is not None and avail[0] in ("out", "doubtful"):
-        reasons.append(f"player reported {avail[0]}")
+    evidence = context_checks(store, player_id, game_id, cutoff)
+    if evidence.availability_status in ("out", "doubtful"):
+        reasons.append(f"player reported {evidence.availability_status}")
+    covered = evidence.covered(cutoff, max_check_age)
+    if len(covered) == len(REQUIRED_CHECKS):
+        context_label = CONTEXT_REPLAYED
+    else:
+        context_label = "partial:" + ",".join(covered) if covered else CONTEXT_NOT_REPLAYED
     passed = not reasons
 
     actual = result_fetch = None
@@ -104,7 +112,7 @@ def evaluate(store: Store, run_id: str, player_id: str, game_id: str, metric: st
         "passed": int(passed), "tier": None if tier is None else tier.value, "hits": hits,
         "reasons": "\n".join(reasons), "result": result,
         "actual": None if actual is None else str(actual), "result_fetch_id": result_fetch,
-        "context_checks": CONTEXT_NOT_REPLAYED if avail is None else CONTEXT_PARTIAL,
+        "context_checks": context_label,
     })
     return Evaluation(evaluation_id, passed, result, tuple(reasons))
 
@@ -116,7 +124,7 @@ class RunSummary:
     passed: int
     results_passed: dict[str, int]  # result -> count, passed candidates only
     results_all: dict[str, int]     # result -> count, every candidate
-    context_checks: str = CONTEXT_NOT_REPLAYED  # or CONTEXT_PARTIAL, or "mixed"
+    context_checks: str = CONTEXT_NOT_REPLAYED  # or "replayed", "partial:...", or "mixed"
     note: str = "Historical counts only; not a calibrated probability."
 
 

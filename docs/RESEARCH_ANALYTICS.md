@@ -36,6 +36,14 @@ Coordination: `balldontlie.py` and other ChatGPT paths untouched. Mapping a prov
 - Backtests apply the same rule using the report known at the cutoff and record `context_checks = "partial:injury,availability"` when one existed, otherwise `"not_replayed"`; run summaries report `"mixed"` when records differ.
 - Alerts: `availability_recorded` / `availability_changed`.
 
+## News and full context checks — issue #38
+
+- `Store.record_news()` records a news check for one or more players, append-only with provenance, plus any attributed items (player, headline, https URL, published time). A check with no items still counts as a news check. Headlines and URLs are untrusted text kept for display only (single-line headline ≤ 300 characters; https URL ≤ 2000 characters, no whitespace; published time not after retrieval). Nothing is recorded if any row is invalid.
+- `context.context_checks()` derives all four required checks from stored evidence known at a time: `injury` and `availability` from the latest availability report, `matchup` from the latest recorded team for the player in that game, `news` from the latest news check. Missing evidence stays missing; freshness is applied by the caller.
+- Backtests now label `context_checks` as `"replayed"` when all four checks have evidence retrieved by the cutoff and no older than `max_check_age` (default 2 hours, same as live), `"partial:<names>"` for a subset, otherwise `"not_replayed"`. Missing context still does not fail a record.
+- Alerts: `news_item_added` (after = `headline | url`) for items retrieved in the window, oldest first.
+- No news provider or parser exists yet; this only stores and uses what a future adapter records.
+
 ## Not included
 
 Anomaly detection, drift and calibration, UI.
