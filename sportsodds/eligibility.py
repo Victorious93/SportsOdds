@@ -1,0 +1,168 @@
+"""Evidence contract for eligible-game windows independent of metric coverage.
+
+A trusted server-side source must supply a complete event universe. This
+module validates that attestation's shape and timing, not its truth. It
+never infers an eligible game from the presence of a statistic.
+"""
+from dataclasses import dataclass
+from datetime import datetime
+from enum import Enum
+from decimal import Decimal
+from .history import Observation, Sport, summarize
+
+WINDOW = 15
+
+class Eligibility(str, Enum):
+    ELIGIBLE = "eligible"
+    EXCLUDED = "excluded"
+    UNKNOWN = "unknown"
+
+class Scope(str, Enum):
+    ALL = "all"
+    STARTS = "starts"
+    RELIEF = "relief"
+
+@dataclass(frozen=True)
+class Event:
+    game_id: str
+    sport: Sport
+    season: str
+    scheduled_at: datetime
+    status: Eligibility
+    reason: str
+    source_ref: str
+    known_at: datetime
+
+@dataclass(frozen=True)
+class CoverageManifest:
+    player_id: str
+    sport: Sport
+    season: str
+    scope: Scope
+    cutoff: datetime
+    events: tuple[Event, ...]
+    universe_source: str
+    verified_at: datetime
+    universe_complete: bool = False
+
+@dataclass(frozen=True)
+class MetricEvidence:
+    player_id: str
+    sport: Sport
+    season: str
+    metric: str
+    observation: Observation
+    source_ref: str
+    known_at: datetime
+
+@dataclass(frozen=True)
+class CoveredWindow:
+    observations: tuple[Observation, ...]
+    expected_game_ids: tuple[str, ...]
+    excluded_game_ids: tuple[str, ...]
+    unknown_game_ids: tuple[str, ...]
+    missing_game_ids: tuple[str, ...]
+    source_refs: tuple[str, ...]
+    complete: bool
+    reasons: tuple[str, ...]
+
+    def summaries(self, sport: Sport, line: Decimal, cutoff: datetime):
+        """Refuse to produce qualification-ready summaries without coverage."""
+        if not self.complete:
+            raise ValueError("eligible-game coverage not established")
+        return summarize(sport,list(self.observations),line,cutoff)
+
+def _text(v):
+    return isinstance(v,str) and bool(v.strip()) and len(v)<=1024 and not any(ord(c)<32 for c in v)
+
+def _aware(v):
+    return isinstance(v,datetime) and v.utcoffset() is not None
+
+def _known(at,cutoff):
+    return _aware(at) and at<=cutoff
+
+def assemble_window(manifest: CoverageManifest, metric: str,
+                    values: tuple[MetricEvidence, ...]) -> CoveredWindow:
+    """Select newest eligible events; never backfill a missing recent value.
+
+    Unknown events that could enter the window block completeness. Unknown
+    older events are reported but do not block an already established newest
+    15. Role-specific manifests must use independently verified role evidence.
+    No claim that the provided universe is genuinely complete is made here.
+    """
+    m=manifest
+    if (not isinstance(m.sport,Sport) or not isinstance(m.scope,Scope)
+            or (m.scope is not Scope.ALL and m.sport is not Sport.MLB)
+            or not all(_text(v) for v in (m.player_id,m.season,m.universe_source,metric))
+            or not _aware(m.cutoff) or not _known(m.verified_at,m.cutoff)
+            or type(m.universe_complete) is not bool
+            or not isinstance(m.events,tuple) or not isinstance(values,tuple)
+            or len(m.events)>10000 or len(values)>10000):
+        raise ValueError("invalid coverage manifest")
+    by_game={}
+    for event in m.events:
+        if (not isinstance(event,Event) or not _text(event.game_id)
+                or event.game_id in by_game or event.sport is not m.sport
+                or event.season!=m.season or not isinstance(event.status,Eligibility)
+                or not _aware(event.scheduled_at) or event.scheduled_at>=m.cutoff
+                or not _known(event.known_at,m.verified_at)
+                or not _text(event.reason) or not _text(event.source_ref)):
+            raise ValueError("invalid or duplicate event evidence")
+        # A completed eligible event cannot have been observed before it began.
+        if event.status is Eligibility.ELIGIBLE and event.known_at<=event.scheduled_at:
+            raise ValueError("eligible status predates event")
+        by_game[event.game_id]=event
+    stats={}
+    for ev in values:
+        if not isinstance(ev,MetricEvidence):
+            raise ValueError("invalid metric evidence")
+        row=ev.observation
+        if not isinstance(row,Observation):
+            raise ValueError("invalid observation")
+        event=by_game.get(row.game_id)
+        if (ev.player_id!=m.player_id or ev.sport is not m.sport or ev.season!=m.season
+                or ev.metric!=metric or event is None or row.game_id in stats
+                or not _aware(row.played_at) or row.played_at!=event.scheduled_at
+                or not _known(ev.known_at,m.cutoff) or ev.known_at<=row.played_at
+                or not _text(ev.source_ref)
+                or (row.value is not None and
+                    (not isinstance(row.value,Decimal) or not row.value.is_finite()))):
+            raise ValueError("invalid, unlisted or duplicate metric evidence")
+        stats[row.game_id]=ev
+    ordered=sorted(m.events,key=lambda e:(e.scheduled_at,e.game_id),reverse=True)
+    selected=[]
+    excluded=[]
+    unknown=[]
+    blocking_unknown=[]
+    for event in ordered:
+        if event.status is Eligibility.EXCLUDED:
+            excluded.append(event.game_id)
+        elif event.status is Eligibility.UNKNOWN:
+            unknown.append(event.game_id)
+            if len(selected)<WINDOW:
+                blocking_unknown.append(event.game_id)
+        elif len(selected)<WINDOW:
+            selected.append(event)
+    rows=[]
+    missing=[]
+    refs={m.universe_source}
+    refs.update(e.source_ref for e in ordered)
+    for event in selected:
+        ev=stats.get(event.game_id)
+        value=ev.observation.value if ev else None
+        if ev is not None:
+            refs.add(ev.source_ref)
+        if value is None:
+            missing.append(event.game_id)
+        rows.append(Observation(event.game_id,event.scheduled_at,value))
+    reasons=[]
+    if not m.universe_complete:
+        reasons.append("event universe not independently verified")
+    if len(rows)<WINDOW:
+        reasons.append("fewer than 15 eligible games")
+    if blocking_unknown:
+        reasons.append("unknown eligibility or role in potential window")
+    if missing:
+        reasons.append("missing metric values in newest eligible games")
+    return CoveredWindow(tuple(rows),tuple(e.game_id for e in selected),tuple(excluded),
+                         tuple(unknown),tuple(missing),tuple(sorted(refs)),not reasons,tuple(reasons))
