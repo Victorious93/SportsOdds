@@ -44,15 +44,29 @@ allowed; a missing or duplicated required column rejects the file.
   because a result cannot be known before the game is played.
 - The import returns parsed games, plus the grant, audit ID, revision,
   licence and `known_at` (the cutoff, never backdated).
-- It **does not write to the Store**.
+- It does not write to the Store itself; `store_schedule` does that (see below).
 
-## Not done; owner decisions needed
+## Approved source and IDs (owner decision #82)
 
-- **Data licence.** The `nflverse-data` repository is CC BY 4.0. The `nfldata`
-  repository that holds `games.csv` has no LICENSE file. An operator must
-  confirm which asset and licence a grant covers before approving a real
-  snapshot. The importer records the grant's licence; it does not decide it.
-- **Store import.** This needs a verified crosswalk from nflverse team codes
-  to canonical team IDs, with point-in-time history for relocations. Player
-  stats need the per-game team, not a player's most recent team.
-- NFL player game stats (rest of B1/B2) are not covered.
+- **Source:** the nflverse-data GitHub release `schedules`, asset `games.csv`.
+  - Licence: CC BY 4.0. Per the nflreadpy docs, all nflverse data except FTN data is CC BY 4.0, and FTN data is CC BY-SA 4.0.
+  - Credit nflverse wherever the data is shown. FTN-derived data is not used.
+  - Do not use the `nflverse/nfldata` repository copy: it has no LICENSE file.
+  - Each snapshot still needs an operator `ArtifactGrant` with its SHA-256.
+- **Store import:** `store_schedule(store, admitted)` writes games under source-scoped IDs:
+  - teams: `nflverse:nfl:team:<CODE>`
+  - games: `nflverse:nfl:game:<game_id>`
+  - season: the season year as text, e.g. `"2026"`
+- **How the import behaves:**
+  - It is all or nothing.
+  - A re-import with identical details is reported as `unchanged`.
+  - A stored game with a different season, kickoff or teams refuses the whole import; nothing is overwritten.
+  - Games with an unknown kickoff are skipped and listed.
+  - Scores are not stored.
+- **Identity:** these IDs are not merged with BALLDONTLIE IDs until a verified crosswalk exists. Relocated franchises keep their historical codes (`OAK` and `LV` stay distinct).
+- **Limitation:** the Store's games table is not revisioned, so a later reschedule is refused as a conflict rather than recorded as a new version.
+
+## Not done
+
+- NFL player game stats (rest of B1/B2) are not covered. They need the per-game team, not the player's most recent team.
+- A verified crosswalk to other sources' team and game IDs does not exist yet.
