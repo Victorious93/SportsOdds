@@ -1,0 +1,157 @@
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from hashlib import sha256
+import json
+import unittest
+
+from sportsodds.artifacts import ArtifactAdmission, ArtifactGrant
+from sportsodds.backtest import run_universe
+from sportsodds.history import Sport
+from sportsodds.manifest_import import ManifestPublisher, PublicationDenied, PURPOSE
+from sportsodds.manifest_store import ManifestArchive
+from sportsodds.session_policy import Session
+from sportsodds.store import Store
+
+CUTOFF = datetime(2026, 12, 2, 12, tzinfo=timezone.utc)
+ACQUIRED = CUTOFF - timedelta(minutes=20)
+SOURCE = "fixture-independent-coverage"
+
+
+class ManifestImportTests(unittest.TestCase):
+    def setUp(self):
+        self.store = Store()
+        self.addCleanup(self.store.close)
+        self.archive = ManifestArchive()
+        self.addCleanup(self.archive.close)
+        self.store.save_session(Session("authorized", "tenant", frozenset(), True))
+        self.store.save_session(Session("other", "tenant", frozenset(), True))
+        self.store.save_session(Session("outside", "another", frozenset(), True))
+        self.now = CUTOFF - timedelta(minutes=10)
+        self.admission = ArtifactAdmission(self.store, clock=lambda: self.now)
+        self.publisher = ManifestPublisher(self.admission, self.archive, tenant_id="tenant",
+                                           trusted_source_ids=frozenset({SOURCE}))
+        self.events = []
+        for i in range(1, 16):
+            start = CUTOFF - timedelta(days=i)
+            self.events.append({
+                "game_id": f"history-{i}", "scheduled_at": start.isoformat(),
+                "status": "eligible", "reason": "synthetic independent fixture",
+                "source_ref": f"fixture:participation:{i}",
+                "known_at": (start + timedelta(hours=4)).isoformat(),
+            })
+        self.payload = {
+            "version": 1, "player_id": "player", "sport": "NFL", "season": "2026",
+            "scope": "all", "cutoff": CUTOFF.isoformat(), "verified_at": ACQUIRED.isoformat(),
+            "universe_source": "fixture:complete-participation", "universe_complete": True,
+            "events": self.events,
+        }
+
+    def approve(self, payload=None, *, body=None, **overrides):
+        if body is None:
+            body = json.dumps(self.payload if payload is None else payload).encode()
+        defaults = dict(
+            grant_id="grant", tenant_id="tenant", session_id="authorized", source_id=SOURCE,
+            revision="revision", asset_id="fixture.json", purpose=PURPOSE,
+            sha256=sha256(body).hexdigest(), max_bytes=2 ** 20, license_id="fixture",
+            review_ref="fixture-review", reviewer_id="operator", acquired_at=ACQUIRED,
+            coverage_start=CUTOFF - timedelta(days=16), coverage_end=CUTOFF - timedelta(hours=3),
+            expires_at=CUTOFF + timedelta(days=1), rights_verified=True,
+        )
+        g = ArtifactGrant(**(defaults | overrides))
+        self.admission.approve(g)
+        return body
+
+    def test_admitted_manifest_powers_existing_strict_replay(self):
+        body = self.approve()
+        receipt = self.publisher.publish("authorized", "grant", body)
+        rev = self.archive.read_revision("player", "2026", CUTOFF, known_by=CUTOFF)
+        self.assertEqual(receipt.revision_id, rev.revision_id)
+        self.assertIn(f"#sha256:{sha256(body).hexdigest()}", rev.source_ref)
+        self.assertEqual(rev.known_at, self.now)
+        self.assertEqual(self.store.db.execute(
+            "SELECT outcome FROM artifact_admission_audit WHERE audit_id=?",
+            (receipt.admission_audit_id,)).fetchone(), ("allowed",))
+
+        for team in ("home", "away"):
+            self.store.add_team(team, Sport.NFL, team)
+        self.store.add_player("player", Sport.NFL, "P")
+        for event in self.events:
+            gid = event["game_id"]
+            start = datetime.fromisoformat(event["scheduled_at"])
+            self.store.add_game(gid, Sport.NFL, "2026", start, "home", "away")
+            self.store.record_fetch("fixture", "fixture:stats",
+                                    datetime.fromisoformat(event["known_at"]),
+                                    [("player", gid, "yards", Decimal(30))])
+        target = CUTOFF + timedelta(hours=1)
+        self.store.add_game("target", Sport.NFL, "2026", target, "home", "away")
+        self.store.record_lines("fixture", "fixture:lines", self.now,
+                               [("player", "target", "yards", Decimal(15))])
+        with self.archive.replay_snapshot() as lookup:
+            run_universe(self.store, "replay", Sport.NFL, "yards", target,
+                         target + timedelta(seconds=1), timedelta(hours=1),
+                         target + timedelta(hours=5), manifest_at=lookup)
+        records = self.store.evaluations("replay")
+        self.assertEqual(len(records), 2)
+        self.assertEqual({r["coverage"] for r in records}, {"verified"})
+        self.assertEqual(next(r["hits"] for r in records if r["direction"] == "over"), 15)
+
+    def test_never_backdates_a_late_admission(self):
+        body = self.approve()
+        self.now = CUTOFF + timedelta(minutes=5)
+        result = self.publisher.publish("authorized", "grant", body)
+        self.assertEqual(result.known_at, self.now)
+        self.assertIsNone(self.archive.manifest_at("player", "2026", CUTOFF))
+        self.assertIsNotNone(self.archive.read_revision("player", "2026", CUTOFF,
+                                                        known_by=self.now))
+
+    def test_scope_digest_and_revocation_fail_closed(self):
+        body = self.approve()
+        for session, payload in (("other", body), ("outside", body),
+                                 ("authorized", body + b" ")):
+            with self.subTest(session=session), self.assertRaises(PublicationDenied):
+                self.publisher.publish(session, "grant", payload)
+        self.admission.revoke("tenant", "grant")
+        with self.assertRaises(PublicationDenied):
+            self.publisher.publish("authorized", "grant", body)
+        self.assertIsNone(self.archive.manifest_at("player", "2026", CUTOFF))
+
+    def test_distinct_source_and_purpose_cannot_publish_coverage(self):
+        wrong_source = self.approve(source_id="stats-only")
+        wrong_purpose = self.approve(grant_id="other-purpose", purpose="nfl-weekly-stats")
+        for grant, body in (("grant", wrong_source), ("other-purpose", wrong_purpose)):
+            with self.assertRaises(PublicationDenied):
+                self.publisher.publish("authorized", grant, body)
+        self.assertIsNone(self.archive.manifest_at("player", "2026", CUTOFF))
+
+    def test_fields_and_attestations_are_strict(self):
+        variants = (
+            self.payload | {"events": [self.events[0] | {"value": 20}]},
+            self.payload | {"events": [self.events[0], self.events[0]]},
+            self.payload | {"verified_at": CUTOFF.isoformat()},
+            self.payload | {"known_at": ACQUIRED.isoformat()},
+            self.payload | {"universe_complete": "true"},
+            self.payload | {"events": [self.events[0] | {"scheduled_at": (
+                CUTOFF - timedelta(days=17)).isoformat()}]},
+        )
+        for i, variant in enumerate(variants):
+            grant = f"grant-{i}"
+            body = self.approve(variant, grant_id=grant, revision=grant)
+            with self.subTest(i=i), self.assertRaisesRegex(PublicationDenied, "not publishable"):
+                self.publisher.publish("authorized", grant, body)
+        self.assertIsNone(self.archive.manifest_at("player", "2026", CUTOFF))
+
+    def test_duplicate_member_and_unbounded_input_refused(self):
+        body = self.approve(body=b'{"version":1,"version":1}')
+        for payload in (body, b"x" * ((2 ** 20) + 1), bytearray(body)):
+            with self.assertRaises(PublicationDenied):
+                self.publisher.publish("authorized", "grant", payload)
+
+    def test_deny_expiry_and_disabled_session_at_admission(self):
+        body = self.approve()
+        self.store.save_session(Session("authorized", "tenant", frozenset(), False))
+        with self.assertRaises(PublicationDenied):
+            self.publisher.publish("authorized", "grant", body)
+        self.store.save_session(Session("authorized", "tenant", frozenset(), True))
+        self.now = CUTOFF + timedelta(days=1)
+        with self.assertRaises(PublicationDenied):
+            self.publisher.publish("authorized", "grant", body)
