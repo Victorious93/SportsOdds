@@ -1,0 +1,96 @@
+"""Strict stored-evidence qualification using a trusted coverage manifest.
+
+Not a public API or a provider discovery service. A trusted producer must
+independently verify the eligible-game universe and its evidence references.
+"""
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+from .context import ContextEvidence, context_checks
+from .eligibility import CoverageManifest, CoveredWindow, MetricEvidence, Scope, assemble_window
+from .history import Observation, Sport, WindowSummary, summarize
+from .precision import Candidate, Direction, Qualification, qualify
+from .store import Store
+
+@dataclass(frozen=True)
+class CoveredResearch:
+    player_id: str
+    game_id: str
+    metric: str
+    direction: Direction
+    as_of: datetime
+    scope: Scope
+    coverage: CoveredWindow
+    line: Decimal | None
+    windows: dict[int, WindowSummary] | None
+    qualification: Qualification | None
+    context: ContextEvidence
+    source_fetch_ids: tuple[int, ...]
+    reasons: tuple[str, ...]
+
+def covered_research(store: Store, player_id: str, game_id: str, metric: str,
+                     direction: Direction, as_of: datetime, manifest: CoverageManifest,
+                     *, scope: Scope = Scope.ALL) -> CoveredResearch:
+    """Read one consistent local snapshot and apply the existing strict rule.
+
+    A supplied manifest is trusted configuration, never a client attestation.
+    Qualification is withheld unless the independently established newest
+    eligible window has full metric coverage. No network or fallback.
+    """
+    if (not isinstance(as_of,datetime) or as_of.utcoffset() is None
+            or not isinstance(direction,Direction) or not isinstance(scope,Scope)
+            or not isinstance(manifest,CoverageManifest)):
+        raise ValueError("invalid research request")
+    with store._tx():
+        game=store.game(game_id)
+        if game is None:
+            raise ValueError("unknown target game")
+        sport,season,start=game
+        if as_of>=start:
+            raise ValueError("research cutoff must precede target game")
+        if (manifest.player_id!=player_id or manifest.sport is not sport
+                or manifest.season!=season or manifest.cutoff!=as_of
+                or manifest.scope is not scope
+                or (scope is not Scope.ALL and sport is not Sport.MLB)):
+            raise ValueError("manifest does not match research request")
+        player=store.db.execute("SELECT sport FROM players WHERE player_id=?",
+                                (player_id,)).fetchone()
+        if player is None or player[0]!=sport.value:
+            raise ValueError("unknown or cross-sport player")
+        for e in manifest.events:
+            if store.game(e.game_id)!=(sport,season,e.scheduled_at):
+                raise ValueError("manifest event does not match stored game")
+        values=[]
+        refs={}
+        for obs,fid in store.observations(player_id,metric,season,as_of):
+            row=store.db.execute("SELECT retrieved_at FROM fetches WHERE fetch_id=?",
+                                 (fid,)).fetchone()
+            if row is None:
+                raise ValueError("missing fetch provenance")
+            known=datetime.fromisoformat(row[0])
+            values.append(MetricEvidence(player_id,sport,season,metric,obs,
+                                         f"fetch:{fid}",known))
+            refs[obs.game_id]=fid
+        coverage=assemble_window(manifest,metric,tuple(values))
+        fetch_ids={refs[gid] for gid in coverage.expected_game_ids if gid in refs}
+        context=context_checks(store,player_id,game_id,as_of)
+        line_row=store.latest_line(player_id,game_id,metric,as_of)
+        reasons=list(coverage.reasons)
+        windows=None
+        q=None
+        line=None
+        if line_row is None:
+            reasons.append("no line known")
+        else:
+            line,observed_at,line_fetch=line_row
+            fetch_ids.add(line_fetch)
+            if coverage.complete:
+                windows=coverage.summaries(sport,line,as_of)
+                cand=Candidate(f"{player_id}:{game_id}:{metric}:{direction.value}",sport,
+                               game_id,player_id,direction,windows,observed_at,
+                               context.checks_verified_at,context.availability_status)
+                q=qualify(cand,as_of)
+                reasons.extend(q.reasons)
+        return CoveredResearch(player_id,game_id,metric,direction,as_of,scope,
+                               coverage,line,windows,q,context,
+                               tuple(sorted(fetch_ids)),tuple(reasons))
