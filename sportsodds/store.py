@@ -116,6 +116,29 @@ CREATE TRIGGER IF NOT EXISTS availability_immutable_u BEFORE UPDATE ON availabil
 BEGIN SELECT RAISE(ABORT, 'availability_reports are append-only'); END;
 CREATE TRIGGER IF NOT EXISTS availability_immutable_d BEFORE DELETE ON availability_reports
 BEGIN SELECT RAISE(ABORT, 'availability_reports are append-only'); END;
+-- A news check records that a source was checked for a player, even when it
+-- returned no items; items are attributed headlines. All text is untrusted.
+CREATE TABLE IF NOT EXISTS news_checks (
+    player_id TEXT NOT NULL REFERENCES players(player_id),
+    fetch_id INTEGER NOT NULL REFERENCES fetches(fetch_id),
+    PRIMARY KEY (player_id, fetch_id)
+);
+CREATE TABLE IF NOT EXISTS news_items (
+    item_id INTEGER PRIMARY KEY,
+    player_id TEXT NOT NULL REFERENCES players(player_id),
+    headline TEXT NOT NULL CHECK (length(headline) BETWEEN 1 AND 300),
+    url TEXT NOT NULL CHECK (url LIKE 'https://%' AND length(url) <= 2000),
+    published_at TEXT NOT NULL,
+    fetch_id INTEGER NOT NULL REFERENCES fetches(fetch_id)
+);
+CREATE TRIGGER IF NOT EXISTS news_checks_immutable_u BEFORE UPDATE ON news_checks
+BEGIN SELECT RAISE(ABORT, 'news_checks are append-only'); END;
+CREATE TRIGGER IF NOT EXISTS news_checks_immutable_d BEFORE DELETE ON news_checks
+BEGIN SELECT RAISE(ABORT, 'news_checks are append-only'); END;
+CREATE TRIGGER IF NOT EXISTS news_items_immutable_u BEFORE UPDATE ON news_items
+BEGIN SELECT RAISE(ABORT, 'news_items are append-only'); END;
+CREATE TRIGGER IF NOT EXISTS news_items_immutable_d BEFORE DELETE ON news_items
+BEGIN SELECT RAISE(ABORT, 'news_items are append-only'); END;
 CREATE TABLE IF NOT EXISTS watches (
     watch_id INTEGER PRIMARY KEY,
     tenant_id TEXT NOT NULL CHECK (tenant_id <> ''),
@@ -578,6 +601,68 @@ class Store:
             "ORDER BY f.retrieved_at DESC, a.fetch_id DESC LIMIT 1",
             (player_id, game_id, _ts(as_of))).fetchone()
         return None if row is None else (row[0], row[1], datetime.fromisoformat(row[2]), row[3])
+
+    def record_news(self, provider_id: str, source_ref: str, retrieved_at: datetime,
+                    checked_players: list[str],
+                    items: list[tuple[str, str, str, datetime]]) -> int:
+        """Record one news check: the players checked and any (player, headline,
+        https URL, published_at) items found. A check with no items still counts.
+
+        Every item's player must be among ``checked_players``; items may not be
+        published after ``retrieved_at``. Headlines are single-line, <= 300 chars.
+        """
+        if not source_ref or not checked_players or len(set(checked_players)) != len(checked_players):
+            raise ValueError("source_ref and distinct checked players required")
+        with self._tx():
+            cur = self.db.execute(
+                "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
+                (provider_id, source_ref, _ts(retrieved_at)))
+            fetch_id = cur.lastrowid
+            for player_id in checked_players:
+                if not self.db.execute("SELECT 1 FROM players WHERE player_id = ?", (player_id,)).fetchone():
+                    raise ValueError(f"unknown player {player_id}")
+                self.db.execute("INSERT INTO news_checks VALUES (?, ?)", (player_id, fetch_id))
+            for player_id, headline, url, published_at in items:
+                if (player_id not in checked_players or not isinstance(headline, str)
+                        or not headline.strip() or len(headline) > 300 or "\n" in headline
+                        or not isinstance(url, str) or not url.startswith("https://")
+                        or len(url) > 2000 or any(c.isspace() for c in url)
+                        or published_at.utcoffset() is None or published_at > retrieved_at):
+                    raise ValueError(f"invalid news item for {player_id}")
+                self.db.execute("INSERT INTO news_items (player_id, headline, url, published_at, "
+                                "fetch_id) VALUES (?, ?, ?, ?, ?)",
+                                (player_id, headline, url, _ts(published_at), fetch_id))
+            return fetch_id
+
+    def latest_news_check(self, player_id: str, as_of: datetime) -> datetime | None:
+        row = self.db.execute(
+            "SELECT MAX(f.retrieved_at) FROM news_checks n JOIN fetches f ON f.fetch_id = n.fetch_id "
+            "WHERE n.player_id = ? AND f.retrieved_at <= ?", (player_id, _ts(as_of))).fetchone()
+        return None if row[0] is None else datetime.fromisoformat(row[0])
+
+    def news_items(self, player_id: str, as_of: datetime, retrieved_after: datetime | None = None
+                   ) -> list[tuple[str, str, datetime, int]]:
+        """Items known at ``as_of`` (optionally only those retrieved after a time),
+        newest published first: (headline, url, published_at, fetch_id)."""
+        sql = ("SELECT i.headline, i.url, i.published_at, i.fetch_id FROM news_items i "
+               "JOIN fetches f ON f.fetch_id = i.fetch_id WHERE i.player_id = ? AND f.retrieved_at <= ?")
+        args = [player_id, _ts(as_of)]
+        if retrieved_after is not None:
+            sql += " AND f.retrieved_at > ?"
+            args.append(_ts(retrieved_after))
+        sql += " ORDER BY i.published_at DESC, i.item_id DESC"
+        return [(h, u, datetime.fromisoformat(p), fid) for h, u, p, fid in self.db.execute(sql, args)]
+
+    def latest_participation(self, player_id: str, game_id: str, as_of: datetime
+                             ) -> tuple[str, datetime] | None:
+        """(team_id, retrieved_at) of the latest participation known at ``as_of``."""
+        row = self.db.execute(
+            "SELECT pa.team_id, f.retrieved_at FROM participations pa "
+            "JOIN fetches f ON f.fetch_id = pa.fetch_id "
+            "WHERE pa.player_id = ? AND pa.game_id = ? AND f.retrieved_at <= ? "
+            "ORDER BY f.retrieved_at DESC, pa.fetch_id DESC LIMIT 1",
+            (player_id, game_id, _ts(as_of))).fetchone()
+        return None if row is None else (row[0], datetime.fromisoformat(row[1]))
 
     # Watchlists ------------------------------------------------------------
     def add_watch(self, tenant_id: str, player_id: str, game_id: str, metric: str,

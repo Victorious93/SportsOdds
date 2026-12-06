@@ -1,0 +1,46 @@
+"""Derive the Precision Engine's context checks from stored evidence.
+
+Each check's timestamp is when the supporting evidence was retrieved, as
+known at the cutoff:
+
+- injury, availability: latest availability report for the player and game
+- matchup: latest recorded team for the player in that game (opponent and
+  venue follow from the game record)
+- news: latest news check for the player (a check with no items counts)
+
+Missing evidence stays missing; nothing is filled in. Freshness limits are
+applied by the caller (``precision.qualify`` uses ``max_check_age``).
+"""
+from dataclasses import dataclass
+from datetime import datetime
+
+from .precision import REQUIRED_CHECKS
+from .store import Store
+
+
+@dataclass(frozen=True)
+class ContextEvidence:
+    checks_verified_at: dict[str, datetime]  # only checks with evidence
+    availability_status: str | None
+
+    def covered(self, as_of: datetime, max_age) -> tuple[str, ...]:
+        """Checks with evidence no older than ``max_age`` at ``as_of``, in rule order."""
+        return tuple(c for c in REQUIRED_CHECKS
+                     if c in self.checks_verified_at
+                     and as_of - self.checks_verified_at[c] <= max_age)
+
+
+def context_checks(store: Store, player_id: str, game_id: str, as_of: datetime) -> ContextEvidence:
+    if as_of.utcoffset() is None:
+        raise ValueError("timezone-aware cutoff required")
+    times: dict[str, datetime] = {}
+    avail = store.latest_availability(player_id, game_id, as_of)
+    if avail is not None:
+        times["injury"] = times["availability"] = avail[2]
+    part = store.latest_participation(player_id, game_id, as_of)
+    if part is not None:
+        times["matchup"] = part[1]
+    news = store.latest_news_check(player_id, as_of)
+    if news is not None:
+        times["news"] = news
+    return ContextEvidence(times, None if avail is None else avail[0])

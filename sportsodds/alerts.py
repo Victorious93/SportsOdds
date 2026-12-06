@@ -19,7 +19,8 @@ from .store import Store
 class Change:
     kind: str     # line_first_seen | line_moved | rule_changed | result_recorded |
                   # result_corrected | role_recorded | role_changed | team_recorded |
-                  # team_changed | availability_recorded | availability_changed
+                  # team_changed | availability_recorded | availability_changed |
+                  # news_item_added (after = "headline | url")
     before: str | None
     after: str | None
 
@@ -91,4 +92,6 @@ def material_changes(store: Store, watch_id: int, tenant_id: str, since: datetim
             out.append(Change(f"{kind}_recorded", None, y))
         elif x is not None and y is not None and x != y:
             out.append(Change(f"{kind}_changed", x, y))
+    for headline, url, _, _ in reversed(store.news_items(w["player_id"], until, since)):
+        out.append(Change("news_item_added", None, f"{headline} | {url}"))
     return out
