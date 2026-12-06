@@ -9,8 +9,8 @@ the dictionary does not list.
 Strict and fail-closed: one malformed row rejects the whole file. Nothing is
 guessed: an empty ``gametime`` leaves the kickoff unknown, a game is completed
 only when both scores are present, and team codes are kept exactly as given
-(no relocation merging; no mapping to canonical IDs here). No file paths,
-network IO or Store writes.
+(no relocation merging). No file paths or network IO; only ``store_schedule``
+writes to the Store, under source-scoped IDs (owner decision #82).
 """
 import csv
 import io
@@ -164,8 +164,7 @@ def import_schedule(admission: ArtifactAdmission, tenant_id: str, session_id: st
     Nothing is parsed unless admission allows it. A completed game whose
     kickoff (or gameday, when the time is unknown) is not before the
     acquisition time rejects the file: a result cannot be known before the
-    game is played. Returns parsed games only; it writes nothing to the Store
-    because no verified nflverse-to-canonical team mapping exists yet.
+    game is played. Returns parsed games only; ``store_schedule`` writes them.
     """
     result = admission.admit(tenant_id, session_id, grant_id, PURPOSE, body, as_of=as_of)
     if not result.allowed or result.grant is None or result.body is None:
@@ -181,3 +180,67 @@ def import_schedule(admission: ArtifactAdmission, tenant_id: str, session_id: st
             raise ScheduleRejected(f"{game.game_id}: result dated after acquisition")
     return AdmittedSchedule(tenant_id, session_id, g.grant_id, result.audit_id, g.revision,
                             g.license_id, g.acquired_at, as_of, games)
+
+
+TEAM_PREFIX = "nflverse:nfl:team:"
+GAME_PREFIX = "nflverse:nfl:game:"
+
+
+def team_id(code: str) -> str:
+    """Source-scoped team ID (owner decision #82); never merged with other sources."""
+    if not isinstance(code, str) or not _TEAM.fullmatch(code):
+        raise ValueError("invalid nflverse team code")
+    return TEAM_PREFIX + code
+
+
+def game_id(source_game_id: str) -> str:
+    return GAME_PREFIX + source_game_id
+
+
+@dataclass(frozen=True)
+class StoreImport:
+    added: tuple[str, ...]                 # scoped game IDs inserted
+    unchanged: tuple[str, ...]             # already present with identical details
+    skipped_unknown_kickoff: tuple[str, ...]
+
+
+def store_schedule(store, schedule: AdmittedSchedule) -> StoreImport:
+    """Write admitted games into the Store under source-scoped IDs (owner decision #82).
+
+    All or nothing. A game already stored with different details (season,
+    kickoff or teams) refuses the whole import: nothing is overwritten. Games
+    with an unknown kickoff are skipped and listed, never given a guessed
+    time. Teams are created on first use with their source code as the name.
+    Scores are not stored here; player stats are a separate import.
+
+    Limitation: the Store's games table is not revisioned, so this records
+    the schedule as admitted, not every past version of it.
+    """
+    from .history import Sport
+    if not isinstance(schedule, AdmittedSchedule):
+        raise ValueError("an AdmittedSchedule from import_schedule is required")
+    added, unchanged, skipped = [], [], []
+    with store._tx():
+        db = store.db
+        for g in schedule.games:
+            if g.kickoff is None:
+                skipped.append(game_id(g.game_id))
+                continue
+            gid, home, away = game_id(g.game_id), team_id(g.home_team), team_id(g.away_team)
+            for tid, code in ((home, g.home_team), (away, g.away_team)):
+                row = db.execute("SELECT sport FROM teams WHERE team_id = ?", (tid,)).fetchone()
+                if row is None:
+                    store.add_team(tid, Sport.NFL, code)
+                elif row[0] != Sport.NFL.value:
+                    raise ScheduleRejected(f"{tid}: team exists for another sport")
+            want = (Sport.NFL.value, str(g.season), g.kickoff, home, away)
+            row = db.execute("SELECT sport, season, scheduled_at, home_team_id, away_team_id "
+                             "FROM games WHERE game_id = ?", (gid,)).fetchone()
+            if row is None:
+                store.add_game(gid, Sport.NFL, str(g.season), g.kickoff, home, away)
+                added.append(gid)
+            elif (row[0], row[1], datetime.fromisoformat(row[2]), row[3], row[4]) == want:
+                unchanged.append(gid)
+            else:
+                raise ScheduleRejected(f"{gid}: conflicts with the stored game")
+    return StoreImport(tuple(added), tuple(unchanged), tuple(skipped))

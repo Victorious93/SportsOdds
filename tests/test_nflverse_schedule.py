@@ -6,8 +6,9 @@ from unittest.mock import patch
 
 from sportsodds import nflverse_schedule as ns
 from sportsodds.artifacts import ArtifactAdmission, ArtifactGrant
+from sportsodds.history import Sport
 from sportsodds.nflverse_schedule import (PURPOSE, SOURCE_ID, ScheduleRejected, import_schedule,
-                                          parse_schedule)
+                                          parse_schedule, store_schedule, team_id)
 from sportsodds.session_policy import Session
 from sportsodds.store import Store
 
@@ -134,6 +135,51 @@ class ImportTests(unittest.TestCase):
                 a.approve(replace(self.grant, sha256=hashlib.sha256(body).hexdigest()))
                 with self.assertRaises(ScheduleRejected):
                     import_schedule(a, "t", "s", "g1", body, as_of=NOW)
+
+
+class StoreImportTests(unittest.TestCase):
+    def setUp(self):
+        self.s = Store()
+        self.addCleanup(self.s.close)
+        self.s.save_session(Session("s", "t", frozenset(), True))
+        self.a = ArtifactAdmission(self.s, clock=lambda: NOW)
+
+    def admitted(self, rows, grant="g1"):
+        body = csv_bytes(rows)
+        self.a.approve(ArtifactGrant(
+            grant, "t", "s", SOURCE_ID, f"rev-{grant}", "games.csv", PURPOSE,
+            hashlib.sha256(body).hexdigest(), 1 << 20, "CC-BY-4.0", "decision #82", "reviewer",
+            NOW - timedelta(hours=2), datetime(1999, 9, 1, tzinfo=timezone.utc),
+            NOW - timedelta(hours=2), NOW + timedelta(days=1), True))
+        return import_schedule(self.a, "t", "s", grant, body, as_of=NOW)
+
+    def test_scoped_ids_and_skips(self):
+        r = store_schedule(self.s, self.admitted(ROWS))
+        self.assertEqual(r.added, ("nflverse:nfl:game:2026_01_DAL_PHI", "nflverse:nfl:game:2026_01_KC_LAC",
+                                   "nflverse:nfl:game:2026_18_TB_NO"))
+        self.assertEqual(r.skipped_unknown_kickoff, ("nflverse:nfl:game:1999_01_MIN_ATL",))
+        self.assertEqual(self.s.game("nflverse:nfl:game:2026_01_DAL_PHI"),
+                         (Sport.NFL, "2026", datetime(2026, 9, 11, 0, 20, tzinfo=timezone.utc)))
+        self.assertIsNone(self.s.game("nflverse:nfl:game:1999_01_MIN_ATL"))
+        self.assertEqual(team_id("LV"), "nflverse:nfl:team:LV")
+        with self.assertRaises(ValueError):
+            team_id("lv")
+
+    def test_reimport_idempotent_and_conflict_refused(self):
+        store_schedule(self.s, self.admitted(ROWS[:2]))
+        again = store_schedule(self.s, self.admitted(ROWS, "g2"))
+        self.assertEqual((len(again.added), len(again.unchanged)), (1, 2))
+        moved = ROWS[0].replace(",20:20,", ",21:20,")
+        before = self.s.db.execute("SELECT count(*) FROM games").fetchone()
+        with self.assertRaises(ScheduleRejected):
+            store_schedule(self.s, self.admitted([ROWS[2], moved], "g3"))
+        self.assertEqual(self.s.db.execute("SELECT count(*) FROM games").fetchone(), before)
+        self.assertEqual(self.s.game("nflverse:nfl:game:2026_01_DAL_PHI")[2],
+                         datetime(2026, 9, 11, 0, 20, tzinfo=timezone.utc))
+
+    def test_requires_admitted_schedule(self):
+        with self.assertRaises(ValueError):
+            store_schedule(self.s, parse_schedule(csv_bytes()))
 
 
 if __name__ == "__main__":
