@@ -1,0 +1,95 @@
+import unittest
+from dataclasses import replace
+from datetime import datetime,timedelta,timezone
+from decimal import Decimal
+from sportsodds.eligibility import (Eligibility,Scope,Event,CoverageManifest,MetricEvidence,assemble_window)
+from sportsodds.history import Observation,Sport
+NOW=datetime(2026,12,5,tzinfo=timezone.utc)
+
+class EligibilityTests(unittest.TestCase):
+    def fixture(self,sport=Sport.NBA,scope=Scope.ALL):
+        events=tuple(Event(f"g{i:02}",sport,"2026",NOW-timedelta(days=i),
+            Eligibility.ELIGIBLE,"verified participation",f"event:{i}",
+            NOW-timedelta(days=i)+timedelta(hours=3)) for i in range(1,18))
+        m=CoverageManifest("player",sport,"2026",scope,NOW,events,"universe:1",NOW,True)
+        values=tuple(MetricEvidence("player",sport,"2026","metric",
+            Observation(e.game_id,e.scheduled_at,Decimal(0 if i==0 else 10)),f"stat:{i}",e.known_at)
+            for i,e in enumerate(events))
+        return m,values
+
+    def test_exact_window_all_sports(self):
+        for sport in Sport:
+            m,v=self.fixture(sport)
+            w=assemble_window(m,"metric",tuple(reversed(v)))
+            self.assertTrue(w.complete)
+            self.assertEqual(w.expected_game_ids,tuple(f"g{i:02}" for i in range(1,16)))
+            self.assertEqual(w.observations[0].value,Decimal(0))
+            self.assertEqual(w.summaries(sport,Decimal(5),NOW)[15].observed,15)
+
+    def test_missing_recent_does_not_backfill(self):
+        m,v=self.fixture()
+        w=assemble_window(m,"metric",v[1:])
+        self.assertFalse(w.complete)
+        self.assertEqual(w.missing_game_ids,("g01",))
+        self.assertIsNone(w.observations[0].value)
+        self.assertNotIn("g16",w.expected_game_ids)
+        with self.assertRaises(ValueError):
+            w.summaries(m.sport,Decimal(5),NOW)
+
+    def test_explicit_exclusion_and_unknown(self):
+        m,v=self.fixture(Sport.MLB,Scope.STARTS)
+        events=list(m.events)
+        events[0]=replace(events[0],status=Eligibility.EXCLUDED,reason="relief appearance")
+        w=assemble_window(replace(m,events=tuple(events)),"metric",v)
+        self.assertTrue(w.complete)
+        self.assertEqual(w.expected_game_ids[-1],"g16")
+        self.assertEqual(w.excluded_game_ids,("g01",))
+        events[0]=replace(events[0],status=Eligibility.UNKNOWN,reason="unknown pitching role")
+        w=assemble_window(replace(m,events=tuple(events)),"metric",v)
+        self.assertFalse(w.complete)
+        self.assertEqual(w.unknown_game_ids,("g01",))
+
+    def test_old_unknown_does_not_affect_latest_window(self):
+        m,v=self.fixture()
+        events=m.events[:-1]+(replace(m.events[-1],status=Eligibility.UNKNOWN),)
+        w=assemble_window(replace(m,events=events),"metric",v)
+        self.assertTrue(w.complete)
+        self.assertEqual(w.unknown_game_ids,("g17",))
+
+    def test_unverified_or_short_universe(self):
+        m,v=self.fixture()
+        self.assertFalse(assemble_window(replace(m,universe_complete=False),"metric",v).complete)
+        self.assertFalse(assemble_window(replace(m,events=m.events[:14]),"metric",v[:14]).complete)
+
+    def test_reject_future_wrong_identity_and_duplicate_evidence(self):
+        m,v=self.fixture()
+        for bad in (replace(v[0],known_at=NOW+timedelta(seconds=1)),
+                    replace(v[0],player_id="other"),replace(v[0],season="2025"),
+                    replace(v[0],observation=replace(v[0].observation,value=Decimal("NaN")))):
+            with self.assertRaises(ValueError):
+                assemble_window(m,"metric",(bad,)+v[1:])
+        with self.assertRaises(ValueError):
+            assemble_window(m,"metric",v+(v[0],))
+        with self.assertRaises(ValueError):
+            assemble_window(replace(m,events=m.events+(m.events[0],)),"metric",v)
+        with self.assertRaises(ValueError):
+            assemble_window(replace(m,scope=Scope.RELIEF),"metric",v)
+
+    def test_doubleheader_distinct_ids_and_null_value(self):
+        m,v=self.fixture(Sport.MLB)
+        event=replace(m.events[1],scheduled_at=m.events[0].scheduled_at,
+                      known_at=m.events[0].known_at)
+        ev=replace(v[1],known_at=event.known_at,
+                   observation=replace(v[1].observation,played_at=event.scheduled_at,value=None))
+        w=assemble_window(replace(m,events=(m.events[0],event)+m.events[2:]),"metric",(v[0],ev)+v[2:])
+        self.assertFalse(w.complete)
+        self.assertIn("g01",w.expected_game_ids)
+        self.assertIn("g02",w.expected_game_ids)
+        self.assertEqual(w.missing_game_ids,("g02",))
+
+    def test_reject_event_attestation_from_future_or_before_game(self):
+        m,v=self.fixture()
+        for at in (NOW+timedelta(seconds=1),m.events[0].scheduled_at):
+            event=replace(m.events[0],known_at=at)
+            with self.assertRaises(ValueError):
+                assemble_window(replace(m,events=(event,)+m.events[1:]),"metric",v)
