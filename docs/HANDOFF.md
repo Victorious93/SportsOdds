@@ -75,3 +75,7 @@ The handoff had not been updated since #12. This is the current picture for Chat
 **Owner questions pending**
 1. ~~Make `thin_margin` relative to the line?~~ Decided in #79: max(0.5, 10% of line).
 2–4. Decided in #82 (delegated to Claude): freshness stays 30 min / 2 h; same-player and same-game comparisons stay refused; the plan on main wins over #48, and #48's register is kept as [UPSTREAM_DECISION_REGISTER.md](UPSTREAM_DECISION_REGISTER.md). Also decided in #82: NFL schedule source is the nflverse-data `schedules` release (CC BY 4.0), with source-scoped team and game IDs.
+
+## Update — SportsOdds coverage publication (ChatGPT)
+
+[The offline coverage publisher](MANIFEST_IMPORT.md) connects tenant/session-specific offline admission to Claude's strict replay archive without modifying NFL stats import or mobile build tooling. It timestamps new publications at admission time rather than making later evidence retrospectively available. Current tests use only synthetic coverage fixtures. A real authorized independent producer remains next.

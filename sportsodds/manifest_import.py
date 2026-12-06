@@ -1,0 +1,138 @@
+"""Server-only publication of admitted, independent coverage evidence."""
+from dataclasses import dataclass
+from datetime import datetime
+import json
+import re
+
+from .artifacts import ArtifactAdmission
+from .eligibility import CoverageManifest, Eligibility, Event, Scope
+from .history import Sport
+from .manifest_store import ManifestArchive
+
+PURPOSE = "coverage-manifest"
+MAX_BYTES = 1024 * 1024
+MAX_EVENTS = 512
+_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
+_FIELDS = frozenset(("version", "player_id", "sport", "season", "scope", "cutoff",
+                     "verified_at", "universe_source", "universe_complete", "events"))
+_EVENT = frozenset(("game_id", "scheduled_at", "status", "reason", "source_ref", "known_at"))
+
+
+class PublicationDenied(ValueError):
+    """Redacted refusal to publish a new immutable coverage revision."""
+
+
+def _pairs(pairs):
+    result = {}
+    for k, v in pairs:
+        if k in result:
+            raise ValueError("duplicate JSON name")
+        result[k] = v
+    return result
+
+
+def _fields(value, allowed):
+    if type(value) is not dict or set(value) != allowed:
+        raise ValueError("unexpected schema")
+
+
+def _id(value):
+    if not isinstance(value, str) or not _ID.fullmatch(value):
+        raise ValueError("invalid opaque identifier")
+    return value
+
+
+def _text(value):
+    if (not isinstance(value, str) or not value.strip() or len(value) > 1024
+            or any(ord(c) < 32 or ord(c) == 127 for c in value)):
+        raise ValueError("invalid source text")
+    return value
+
+
+def _timestamp(value):
+    if not isinstance(value, str) or len(value) > 64:
+        raise ValueError("invalid timestamp")
+    ts = datetime.fromisoformat(value)
+    if ts.utcoffset() is None:
+        raise ValueError("timestamp must include an offset")
+    return ts
+
+
+def _parse(body: bytes) -> CoverageManifest:
+    data = json.loads(body.decode("utf-8"), object_pairs_hook=_pairs)
+    _fields(data, _FIELDS)
+    if (type(data["version"]) is not int or data["version"] != 1
+            or type(data["universe_complete"]) is not bool
+            or type(data["events"]) is not list or len(data["events"]) > MAX_EVENTS):
+        raise ValueError("invalid manifest version or limits")
+    sport, season = Sport(data["sport"]), _id(data["season"])
+    events = []
+    for row in data["events"]:
+        _fields(row, _EVENT)
+        events.append(Event(_id(row["game_id"]), sport, season, _timestamp(row["scheduled_at"]),
+                            Eligibility(row["status"]), _text(row["reason"]),
+                            _text(row["source_ref"]), _timestamp(row["known_at"])))
+    return CoverageManifest(_id(data["player_id"]), sport, season, Scope(data["scope"]),
+                            _timestamp(data["cutoff"]), tuple(events), _text(data["universe_source"]),
+                            _timestamp(data["verified_at"]), data["universe_complete"])
+
+
+@dataclass(frozen=True)
+class PublishedManifest:
+    revision_id: int
+    admission_audit_id: int
+    known_at: datetime
+
+
+class ManifestPublisher:
+    """Bind one tenant's private archive and a server-only producer allowlist.
+
+    The authenticated operator selects a dedicated tenant archive and derives
+    session_id from server auth. No files or HTTP clients are accepted. Do not
+    bind two tenants to the same archive: its keys are intentionally tenant-local.
+    """
+
+    def __init__(self, admission: ArtifactAdmission, archive: ManifestArchive, *,
+                 tenant_id: str, trusted_source_ids: frozenset[str]):
+        if type(trusted_source_ids) is not frozenset or not trusted_source_ids:
+            raise ValueError("explicit independent coverage producers required")
+        self._tenant = _id(tenant_id)
+        self._sources = frozenset(_id(source) for source in trusted_source_ids)
+        self._admission = admission
+        self._archive = archive
+
+    def publish(self, session_id: str, grant_id: str, body: bytes) -> PublishedManifest:
+        """Accept one digest-matched purpose grant and publish at actual server time.
+
+        No caller timestamp can make a late admission visible to an earlier replay.
+        An admission audit entry describes the check, not a successful publication.
+        """
+        if type(body) is not bytes or not 1 <= len(body) <= MAX_BYTES:
+            raise PublicationDenied("invalid coverage artifact size or type")
+        try:
+            requested_at = self._admission.clock()
+            result = self._admission.admit(self._tenant, session_id, grant_id, PURPOSE,
+                                           body, as_of=requested_at)
+        except (TypeError, ValueError):
+            raise PublicationDenied("coverage artifact admission refused") from None
+        grant = result.grant
+        if (not result.allowed or grant is None or result.body is None
+                or grant.source_id not in self._sources):
+            raise PublicationDenied("coverage artifact or producer not approved")
+
+        try:
+            manifest = _parse(result.body)
+            if manifest.verified_at > grant.acquired_at or any(
+                not (grant.coverage_start <= event.scheduled_at <= grant.coverage_end)
+                for event in manifest.events
+            ):
+                raise ValueError("evidence falls outside the source attestation")
+            known_at = self._admission.clock()
+            if not requested_at <= known_at < grant.expires_at:
+                raise ValueError("publication time outside admission window")
+            ref = (f"admitted:{grant.source_id}/{grant.revision}/{grant.asset_id}"
+                   f"#sha256:{grant.sha256}")
+            revision = self._archive.record_trusted(manifest, known_at=known_at, source_ref=ref)
+        except (TypeError, ValueError, OverflowError, RecursionError):
+            raise PublicationDenied("coverage artifact not publishable") from None
+        return PublishedManifest(revision, result.audit_id, known_at)
