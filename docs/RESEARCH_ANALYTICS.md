@@ -46,13 +46,13 @@ Coordination: `balldontlie.py` and other ChatGPT paths untouched. Mapping a prov
 
 ## Anomaly and false-trend flags — issue #42
 
-`trends.trend_flags()` reports descriptive flags on the same 15-game window as the rule (ties and missing values are never hits). Owner decision #73 (2026-12-06): `outlier_dependent`, `thin_margin` and `recent_misses` fail `qualify()` and backtest records ("trend flag: …"); `incomplete` is already covered by the 15-game rule. `Candidate.trend_flags` must be supplied; `None` fails closed with "trend flags not checked". Known limitation: the 1.0 thin-margin band is absolute, so low-count stats (e.g. MLB hits on a 1.5 line) are usually thin. Thresholds are heuristics with stated defaults, not statistical tests; outputs are counts, never probabilities.
+`trends.trend_flags()` reports descriptive flags on the same 15-game window as the rule (ties and missing values are never hits). Owner decision #73 (2026-12-06): `outlier_dependent`, `thin_margin` and `recent_misses` fail `qualify()` and backtest records ("trend flag: …"); `incomplete` is already covered by the 15-game rule. `Candidate.trend_flags` must be supplied; `None` fails closed with "trend flags not checked". Owner decision #79: the thin-margin band is relative to the line, the larger of 0.5 and 10% of the line (`TrendReport.thin_band`), so a 2 on a 1.5 line is not thin; records evaluated earlier keep their stored flags. Thresholds are heuristics with stated defaults, not statistical tests; outputs are counts, never probabilities.
 
 | Flag | Meaning (defaults) |
 |---|---|
 | `incomplete` | fewer than 15 observed values |
 | `outlier_dependent` | a passing window falls below 13 hits once outlier hits are removed; outlier = more than 3 scaled MADs from the window median (none when the MAD is 0) |
-| `thin_margin` | a passing window falls below 13 hits once hits within 1.0 of the line are removed |
+| `thin_margin` | a passing window falls below 13 hits once thin hits are removed; a hit is thin when it clears the line by less than max(0.5, 10% of the line) |
 | `recent_misses` | 2+ non-hits (misses, ties, missing) in the most recent 5 games |
 
 The report also gives the outlier game IDs and the counts behind each flag.
