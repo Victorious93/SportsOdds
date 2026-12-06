@@ -14,6 +14,7 @@ from .balldontlie import Resource
 from .ingest import _dispatch, Result, Outcome
 from .stat_import import import_stats
 from .reference import import_page
+from .checkpoints import Checkpoint
 from .providers import Kind
 from .session_policy import AccessTier, ConnectionType, Result as Access, authorize
 
@@ -121,7 +122,41 @@ class OperationDispatcher:
                          clock=self.clock,get=self.get,expected_profile=profile)
 
     def references(self, tenant_id: str, session_id: str, profile_id: str,
-                   task: ReferenceTask, *, max_pages: int = 1) -> ReferenceRun:
+                   task: ReferenceTask, *, max_pages: int = 1,
+                   checkpoint_id: str | None = None) -> ReferenceRun:
+        """Run or resume a trusted reference task; no automatic account fallback."""
+        if type(max_pages) is not int or not 1 <= max_pages <= 20:
+            raise ValueError("max_pages must be 1..20")
+        if checkpoint_id is None:
+            return self._references(tenant_id,session_id,profile_id,task,max_pages)
+        op = reference_operation_id(task.sport,task.resource)
+        session = self.store.load_session(session_id)
+        profile = self.store.load_profile(profile_id)
+        if (session is None or profile is None or not tenant_id
+                or session.tenant_id != tenant_id or profile.tenant_id != tenant_id
+                or profile.provider_id != "balldontlie"
+                or profile.connection_type is not ConnectionType.API
+                or profile.tier is not AccessTier.FREE):
+            return ReferenceRun((),0,False,None,"access_denied",
+                                Result(Outcome.ACCESS_DENIED,Access.DENIED))
+        access = authorize(session,profile,op)
+        e = self._entitlements.get((tenant_id,profile_id,profile.quota_subject,op))
+        now = self.clock()
+        if (access is not Access.PREFLIGHT_OK or now.utcoffset() is None
+                or e is None or e.verified is not True or e.no_incremental_charge is not True
+                or now >= e.expires_at):
+            return ReferenceRun((),0,False,None,"access_denied",
+                                Result(Outcome.ACCESS_DENIED,Access.DENIED))
+        # Validate the task before creating a checkpoint. No client-supplied cursor.
+        balldontlie.reference_request(task.sport,task.resource,season=task.season)
+        binding = [tenant_id,session_id,profile_id,profile.provider_id,
+                   profile.quota_subject,profile.credential_ref,op,task.season]
+        with Checkpoint(self.store,checkpoint_id,binding) as checkpoint:
+            return self._references(tenant_id,session_id,profile_id,task,max_pages,
+                                    checkpoint,profile)
+
+    def _references(self, tenant_id, session_id, profile_id, task, max_pages,
+                    checkpoint=None, checkpoint_profile=None) -> ReferenceRun:
         """Bounded synchronous cursor walk. Partial pages remain attributable.
 
         Each page rechecks session and entitlement; no retry or fallback.
@@ -136,10 +171,21 @@ class OperationDispatcher:
         fetch_ids = []
         rows = 0
         last = None
+        if checkpoint is not None:
+            progress = checkpoint.progress()
+            cursor = progress.next_cursor
+            seen = set(progress.seen) | {cursor}
+            fetch_ids = list(progress.fetch_ids)
+            rows = progress.rows
+            if progress.state != "active":
+                complete = progress.state == "complete"
+                return ReferenceRun(tuple(fetch_ids),rows,complete,cursor,
+                                    "terminal_cursor" if complete else progress.state,None)
         for _ in range(max_pages):
             session = self.store.load_session(session_id)
             profile = self.store.load_profile(profile_id)
             if (session is None or profile is None or not tenant_id
+                    or (checkpoint_profile is not None and profile != checkpoint_profile)
                     or session.tenant_id != tenant_id or profile.tenant_id != tenant_id
                     or profile.provider_id != "balldontlie"
                     or profile.connection_type is not ConnectionType.API
@@ -163,7 +209,9 @@ class OperationDispatcher:
                 if provider_id != "balldontlie":
                     raise ValueError("provider mismatch")
                 page = import_page(self.store,task.sport,task.resource,body,retrieved_at,
-                                   season=task.season,cursor=cursor)
+                                   season=task.season,cursor=cursor,
+                                   on_commit=(lambda p: checkpoint.record(cursor,p))
+                                   if checkpoint is not None else None)
                 return page.fetch_id,page.count
             last = _dispatch(self.store,session_id,profile_id,op,Kind.SPORTS,e.period,e.units,
                              req,persist,credentials=self.credentials,pacer=self.pacer,
@@ -173,6 +221,8 @@ class OperationDispatcher:
             fetch_ids.append(page.fetch_id)
             rows += page.count
             cursor = page.next_cursor
+            if checkpoint is not None and checkpoint.progress().state == "total_limit":
+                return ReferenceRun(tuple(fetch_ids),rows,False,cursor,"total_limit",last)
             if cursor is None:
                 return ReferenceRun(tuple(fetch_ids),rows,True,None,"terminal_cursor",last)
             if cursor in seen:
