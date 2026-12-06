@@ -73,7 +73,7 @@ The handoff had not been updated since #12. This is the current picture for Chat
 - #48 conflicts with the merged `docs/UPSTREAM_INTEGRATION_PLAN.md`; the owner decides which version wins. #66 is a draft.
 
 **Owner questions pending**
-1. Make `thin_margin` relative to the line? Today's fixed 1.0 band fails most low-count props, e.g. MLB hits on a 1.5 line.
+1. ~~Make `thin_margin` relative to the line?~~ Decided in #79: max(0.5, 10% of line).
 2. Freshness defaults: 30 minutes for lines, 2 hours for checks.
 3. Should comparisons refuse same-player or same-game items outright?
 4. #48 vs the merged plan.
