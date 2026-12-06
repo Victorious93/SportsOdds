@@ -49,6 +49,22 @@ class TrendTests(unittest.TestCase):
         self.assertEqual((r.hits, r.thin_hits, r.flags), (13, 3, ("thin_margin",)))
         self.assertEqual(flags(values, band=D("0.4")).flags, ())
 
+    def test_relative_band_owner_decision_79(self):
+        self.assertEqual(flags(STEADY).thin_band, D("1.05"))  # 10% of 10.5
+        # low-count prop: 2 hits clears a 1.5 line by 0.5, which is not below the 0.5 floor
+        low = trend_flags(Sport.MLB, obs([2] * 13 + [0, 1]), D("1.5"), Direction.OVER, AS_OF)
+        self.assertEqual((low.hits, low.thin_band, low.thin_hits, low.flags),
+                         (13, D("0.5"), 0, ()))
+        # a large line scales the band: 27 on 25.5 clears by 1.5 < 2.55
+        big = trend_flags(Sport.NBA, obs([27] * 3 + [35] * 10 + [10, 10]), D("25.5"),
+                          Direction.OVER, AS_OF)
+        self.assertEqual((big.thin_band, big.thin_hits, big.flags), (D("2.55"), 3, ("thin_margin",)))
+        # under: 9.5 sits 1.0 below 10.5 (thin); explicit band replaces the default
+        under = flags([D("9.5")] * 3 + [5] * 10 + [15, 15], Direction.UNDER)
+        self.assertEqual((under.thin_hits, under.flags), (3, ("thin_margin",)))
+        self.assertEqual(flags([D("9.5")] * 3 + [5] * 10 + [15, 15], Direction.UNDER,
+                               band=D(1)).flags, ())  # clears by exactly the band: not thin
+
     def test_recent_misses_counts_ties_and_missing(self):
         r = flags([D("10.5"), None] + STEADY[:13])
         self.assertEqual((r.hits, r.recent_non_hits, r.flags), (13, 2, ("incomplete", "recent_misses")))
@@ -69,7 +85,7 @@ class TrendTests(unittest.TestCase):
     def test_validation(self):
         with self.assertRaises(ValueError):
             flags(STEADY, direction="over")
-        for kw in ({"band": D(-1)}, {"band": D("NaN")}, {"outlier_k": D(0)},
+        for kw in ({"band": D(-1)}, {"band": D("NaN")}, {"band": 1}, {"outlier_k": D(0)},
                    {"recent_non_hits": 0}, {"recent_non_hits": 6}, {"recent_non_hits": True}):
             with self.assertRaises(ValueError, msg=kw):
                 flags(STEADY, **kw)
