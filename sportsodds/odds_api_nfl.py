@@ -25,7 +25,7 @@ import json
 import re
 import unicodedata
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 
@@ -229,19 +229,16 @@ def _roster_names(db, game_id: str, known_by: str) -> dict:
     return names
 
 
-def import_event_odds(admission: ArtifactAdmission, store, tenant_id: str, session_id: str,
-                      grant_id: str, body: bytes, *, as_of: datetime) -> OddsImport:
-    """Admit, parse, map to the stored game and roster, record consensus lines."""
-    result = admission.admit(tenant_id, session_id, grant_id, PURPOSE, body, as_of=as_of)
-    if not result.allowed or result.grant is None or result.body is None:
-        raise OddsRejected(f"admission refused: {result.reason}")
-    g = result.grant
-    if g.source_id != SOURCE_ID:
-        raise OddsRejected("unexpected source")
-    parsed = parse_event_odds(result.body)
-    if parsed.last_update is not None and parsed.last_update > g.acquired_at:
+def record_event_odds(store, body: bytes, acquired_at: datetime, source_ref: str) -> OddsImport:
+    """Parse one event-odds response known at ``acquired_at`` and record its
+    consensus lines under ``source_ref``. All or nothing; shared by the
+    admitted-file path below and a future live fetch. ``grant_id`` and
+    ``audit_id`` in the result are left empty and 0."""
+    if acquired_at.utcoffset() is None or not source_ref:
+        raise OddsRejected("aware acquisition time and source_ref required")
+    parsed = parse_event_odds(body)
+    if parsed.last_update is not None and parsed.last_update > acquired_at:
         raise OddsRejected("market updated after acquisition")
-    source_ref = f"{g.source_id}:{g.revision}:{g.asset_id}:{g.grant_id}"
     with store._tx():
         db = store.db
         if db.execute("SELECT 1 FROM fetches WHERE provider_id = ? AND source_ref = ?",
@@ -256,9 +253,9 @@ def import_event_odds(admission: ArtifactAdmission, store, tenant_id: str, sessi
         if len(games) != 1:
             raise OddsRejected("no unique stored game for the event")
         game_id, kickoff = games[0][0], datetime.fromisoformat(games[0][1])
-        if kickoff <= g.acquired_at or parsed.commence_time <= g.acquired_at:
+        if kickoff <= acquired_at or parsed.commence_time <= acquired_at:
             raise OddsRejected("game had started by acquisition; lines are pre-game only")
-        roster = _roster_names(db, game_id, _ts(g.acquired_at))
+        roster = _roster_names(db, game_id, _ts(acquired_at))
         lines, names, tied, unmatched = {}, defaultdict(set), [], set()
         for (mkey, name), points in sorted(parsed.offers.items()):
             ids = roster.get(normalize_name(name), [])
@@ -276,6 +273,20 @@ def import_event_odds(admission: ArtifactAdmission, store, tenant_id: str, sessi
                 unmatched.update(given)
                 lines = {k: v for k, v in lines.items() if k[0] != pid}
         rows = [(pid, game_id, metric, line) for (pid, metric), line in sorted(lines.items())]
-        fetch_id = store.record_lines(PROVIDER_ID, source_ref, g.acquired_at, rows) if rows else None
-    return OddsImport(g.grant_id, result.audit_id, game_id, fetch_id, len(rows), tuple(tied),
+        fetch_id = store.record_lines(PROVIDER_ID, source_ref, acquired_at, rows) if rows else None
+    return OddsImport("", 0, game_id, fetch_id, len(rows), tuple(tied),
                       tuple(sorted(unmatched)), parsed.skipped_markets, parsed.quarantined)
+
+
+def import_event_odds(admission: ArtifactAdmission, store, tenant_id: str, session_id: str,
+                      grant_id: str, body: bytes, *, as_of: datetime) -> OddsImport:
+    """Admit a saved response, then record it at the grant's acquisition time."""
+    result = admission.admit(tenant_id, session_id, grant_id, PURPOSE, body, as_of=as_of)
+    if not result.allowed or result.grant is None or result.body is None:
+        raise OddsRejected(f"admission refused: {result.reason}")
+    g = result.grant
+    if g.source_id != SOURCE_ID:
+        raise OddsRejected("unexpected source")
+    source_ref = f"{g.source_id}:{g.revision}:{g.asset_id}:{g.grant_id}"
+    r = record_event_odds(store, result.body, g.acquired_at, source_ref)
+    return replace(r, grant_id=g.grant_id, audit_id=result.audit_id)

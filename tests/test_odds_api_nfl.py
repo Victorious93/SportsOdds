@@ -156,6 +156,14 @@ class ImportTests(unittest.TestCase):
             import_event_odds(self.a, self.s, "t", "s", "wrong", data, as_of=NOW)
         self.assertEqual(self.s.db.execute("SELECT count(*) FROM fetches").fetchone(), before)
 
+    def test_record_core_for_live_responses(self):
+        data = event([("dk", [market("player_pass_yds", ou("Test Passer", 245.5))])])
+        r = oa.record_event_odds(self.s, data, ACQ, "https://api.the-odds-api.com/x#rid")
+        self.assertEqual((r.grant_id, r.recorded), ("", 1))
+        for when, ref in ((ACQ.replace(tzinfo=None), "ref"), (ACQ, "")):
+            with self.assertRaises(OddsRejected):
+                oa.record_event_odds(self.s, data, when, ref)
+
     def test_snapshot_imported_once(self):
         data = event([("dk", [market("player_pass_yds", ou("Test Passer", 245.5))])])
         self.run_import(data)

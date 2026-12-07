@@ -69,3 +69,5 @@ Matching is exact, never fuzzy.
 - A market `last_update` later than the acquisition time rejects the response.
 - A game that had started by acquisition rejects the response, so lines are pre-game only.
 - A snapshot can be imported once.
+
+`record_event_odds(store, body, acquired_at, source_ref)` is the shared core. The admitted-file path uses it, and so can a future live fetch, which would pass its own retrieval time and source reference.
