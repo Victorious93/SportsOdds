@@ -1,0 +1,175 @@
+import hashlib
+import json
+import unittest
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+
+from sportsodds import nflverse_rosters as nr
+from sportsodds import nflverse_schedule as ns
+from sportsodds import odds_api_nfl as oa
+from sportsodds.artifacts import ArtifactAdmission, ArtifactGrant
+from sportsodds.odds_api_nfl import OddsRejected, consensus, import_event_odds, parse_event_odds
+from sportsodds.session_policy import Session
+from sportsodds.store import Store
+
+NOW = datetime(2026, 12, 6, 12, tzinfo=timezone.utc)
+ACQ = NOW - timedelta(hours=1)
+SCHEDULE = ("game_id,season,game_type,week,gameday,weekday,gametime,away_team,away_score,"
+            "home_team,home_score,location\n"
+            "2026_13_DAL_PHI,2026,REG,13,2026-12-03,Thursday,20:15,DAL,20,PHI,24,Home\n"
+            "2026_14_PHI_KC,2026,REG,14,2026-12-13,Sunday,16:25,PHI,,KC,,Home\n").encode()
+ROSTER = ("season,team,position,status,full_name,gsis_id,week,game_type\n"
+          "2026,PHI,QB,ACT,Test Passer,00-0000001,14,REG\n"
+          "2026,KC,WR,ACT,José Catcher,00-0000002,14,REG\n"
+          "2026,KC,RB,ACT,Same Name,00-0000003,14,REG\n"
+          "2026,PHI,RB,ACT,Same Name,00-0000004,14,REG\n").encode()
+GAME = "nflverse:nfl:game:2026_14_PHI_KC"
+
+
+def ou(player, point, over=-110, under=-110):
+    return [{"name": "Over", "description": player, "price": over, "point": point},
+            {"name": "Under", "description": player, "price": under, "point": point}]
+
+
+def market(key, outcomes, updated="2026-12-06T10:30:00Z"):
+    return {"key": key, "last_update": updated, "outcomes": outcomes}
+
+
+def event(books, home="Kansas City Chiefs", away="Philadelphia Eagles",
+          commence="2026-12-13T21:30:00Z"):
+    return json.dumps({"id": "e1", "sport_key": "americanfootball_nfl", "sport_title": "NFL",
+                       "commence_time": commence, "home_team": home, "away_team": away,
+                       "bookmakers": [{"key": k, "title": k, "markets": m} for k, m in books]}
+                      ).encode()
+
+
+class ParseTests(unittest.TestCase):
+    def test_pairs_and_quarantine(self):
+        p = parse_event_odds(event([
+            ("dk", [market("player_pass_yds", ou("Test Passer", 245.5)),
+                    market("player_pass_tds", ou("Test Passer", 1.5)[:1]),          # Over only
+                    market("player_anytime_td", [])]),
+            ("fd", [market("player_pass_yds", ou("Test Passer", 249.5))])]))
+        self.assertEqual((p.home_team, p.away_team), ("KC", "PHI"))
+        self.assertEqual(p.offers, {("player_pass_yds", "Test Passer"):
+                                    {"dk": Decimal("245.5"), "fd": Decimal("249.5")}})
+        self.assertEqual(p.skipped_markets, (("player_anytime_td", 1),))
+        self.assertEqual(len(p.quarantined), 1)
+        mixed = [ou("A", 1.5)[0], ou("A", 2.5)[1]]
+        self.assertEqual(len(parse_event_odds(event([("dk", [market("player_pass_tds", mixed)])]))
+                             .quarantined), 1)
+
+    def test_rejects_whole_response(self):
+        bad = {
+            "team": event([], home="KC Chiefs"),
+            "same teams": event([], away="Kansas City Chiefs"),
+            "sport": event([]).replace(b"americanfootball_nfl", b"basketball_nba"),
+            "time": event([], commence="2026-12-13 21:30"),
+            "side": event([("dk", [market("player_pass_yds", [
+                {"name": "Yes", "description": "A", "price": 1, "point": 1}])])]),
+            "point": event([("dk", [market("player_pass_yds", ou("A", "1.5"))])]),
+            "dup book": event([("dk", []), ("dk", [])]),
+            "dup market": event([("dk", [market("player_pass_yds", []),
+                                         market("player_pass_yds", [])])]),
+        }
+        for label, b in bad.items():
+            with self.subTest(label), self.assertRaises(OddsRejected):
+                parse_event_odds(b)
+        for b in (b"", b"[]", b"\xff", "x"):
+            with self.assertRaises(OddsRejected):
+                parse_event_odds(b)
+
+    def test_consensus(self):
+        d = Decimal
+        self.assertEqual(consensus({"a": d("1.5"), "b": d("1.5"), "c": d("2.5")}), d("1.5"))
+        self.assertIsNone(consensus({"a": d("1.5"), "b": d("2.5")}))
+        self.assertEqual(consensus({"a": d("0.5")}), d("0.5"))
+
+    def test_team_table_matches_schedule_codes(self):
+        self.assertEqual(len(oa.TEAMS), 32)
+        self.assertEqual(len(set(oa.TEAMS.values())), 32)
+
+
+class ImportTests(unittest.TestCase):
+    def setUp(self):
+        self.s = Store()
+        self.addCleanup(self.s.close)
+        self.s.save_session(Session("s", "t", frozenset(), True))
+        self.a = ArtifactAdmission(self.s, clock=lambda: NOW)
+        self.approve("sched", ns.SOURCE_ID, ns.PURPOSE, SCHEDULE, "CC-BY-4.0")
+        ns.store_schedule(self.s, ns.import_schedule(self.a, "t", "s", "sched", SCHEDULE, as_of=NOW))
+        self.approve("ros", nr.SOURCE_ID, nr.PURPOSE, ROSTER, "CC-BY-4.0", NOW - timedelta(hours=2))
+        nr.import_rosters(self.a, self.s, "t", "s", "ros", ROSTER, as_of=NOW)
+
+    def approve(self, gid, source, purpose, data, lic="odds-api-terms", acquired=ACQ):
+        self.a.approve(ArtifactGrant(
+            gid, "t", "s", source, "v4", f"{gid}.json", purpose, hashlib.sha256(data).hexdigest(),
+            1 << 20, lic, "decision #97", "reviewer", acquired,
+            datetime(2026, 9, 1, tzinfo=timezone.utc), acquired, NOW + timedelta(days=1), True))
+
+    def run_import(self, data, gid="odds", acquired=ACQ):
+        self.approve(gid, oa.SOURCE_ID, oa.PURPOSE, data, acquired=acquired)
+        return import_event_odds(self.a, self.s, "t", "s", gid, data, as_of=NOW)
+
+    def test_consensus_lines_recorded_at_acquisition(self):
+        r = self.run_import(event([
+            ("dk", [market("player_pass_yds", ou("Test Passer", 245.5) + ou("Same Name", 3.5)),
+                    market("player_receptions", ou("JOSÉ  catcher", 5.5) + ou("Nobody", 1.5))]),
+            ("fd", [market("player_pass_yds", ou("Test Passer", 245.5)),
+                    market("player_receptions", ou("José Catcher", 4.5))]),
+            ("mgm", [market("player_pass_yds", ou("Test Passer", 249.5))])]))
+        self.assertEqual(r.game_id, GAME)
+        self.assertEqual(r.recorded, 1)
+        self.assertEqual(r.no_consensus, ())
+        # Two spellings of one player are refused; ambiguous and unknown names too.
+        self.assertEqual(r.unmatched_players, ("JOSÉ  catcher", "José Catcher", "Nobody", "Same Name"))
+        self.assertEqual(self.s.latest_line("nflverse:nfl:player:00-0000001", GAME, "passing_yards", NOW),
+                         (Decimal("245.5"), ACQ, r.fetch_id))
+        self.assertIsNone(self.s.latest_line("nflverse:nfl:player:00-0000001", GAME, "passing_yards",
+                                             ACQ - timedelta(seconds=1)))
+
+    def test_tie_not_recorded(self):
+        r = self.run_import(event([("dk", [market("player_receptions", ou("José Catcher", 4.5))]),
+                                   ("fd", [market("player_receptions", ou("José Catcher", 5.5))])]))
+        self.assertEqual((r.recorded, r.fetch_id, r.no_consensus),
+                         (0, None, (("José Catcher", "player_receptions"),)))
+
+    def test_refusals_record_nothing(self):
+        before = self.s.db.execute("SELECT count(*) FROM fetches").fetchone()
+        ok = [("dk", [market("player_pass_yds", ou("Test Passer", 245.5))])]
+        cases = {
+            "no stored game": event(ok, home="Buffalo Bills"),
+            "home/away swapped": event(ok, home="Philadelphia Eagles", away="Kansas City Chiefs"),
+            "kickoff too far": event(ok, commence="2026-12-14T21:30:00Z"),
+            "updated after acquisition": event([("dk", [market(
+                "player_pass_yds", ou("Test Passer", 245.5), "2026-12-06T11:30:00Z")])]),
+        }
+        for i, (label, data) in enumerate(cases.items()):
+            with self.subTest(label), self.assertRaises(OddsRejected):
+                self.run_import(data, f"g{i}")
+        with self.assertRaises(OddsRejected):   # game already played at acquisition
+            self.run_import(event(ok, home="Philadelphia Eagles", away="Dallas Cowboys",
+                                  commence="2026-12-04T01:20:00Z"), "late")
+        data = event(ok)
+        self.approve("wrong", ns.SOURCE_ID, oa.PURPOSE, data)
+        with self.assertRaises(OddsRejected):
+            import_event_odds(self.a, self.s, "t", "s", "wrong", data, as_of=NOW)
+        self.assertEqual(self.s.db.execute("SELECT count(*) FROM fetches").fetchone(), before)
+
+    def test_record_core_for_live_responses(self):
+        data = event([("dk", [market("player_pass_yds", ou("Test Passer", 245.5))])])
+        r = oa.record_event_odds(self.s, data, ACQ, "https://api.the-odds-api.com/x#rid")
+        self.assertEqual((r.grant_id, r.recorded), ("", 1))
+        for when, ref in ((ACQ.replace(tzinfo=None), "ref"), (ACQ, "")):
+            with self.assertRaises(OddsRejected):
+                oa.record_event_odds(self.s, data, when, ref)
+
+    def test_snapshot_imported_once(self):
+        data = event([("dk", [market("player_pass_yds", ou("Test Passer", 245.5))])])
+        self.run_import(data)
+        with self.assertRaises(OddsRejected):
+            import_event_odds(self.a, self.s, "t", "s", "odds", data, as_of=NOW)
+
+
+if __name__ == "__main__":
+    unittest.main()
