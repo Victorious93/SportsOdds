@@ -171,5 +171,36 @@ class ImportTests(unittest.TestCase):
             import_event_odds(self.a, self.s, "t", "s", "odds", data, as_of=NOW)
 
 
+def events(*items):
+    return json.dumps([{"id": i, "sport_key": "americanfootball_nfl", "sport_title": "NFL",
+                        "commence_time": t, "home_team": h, "away_team": a}
+                       for i, t, h, a in items]).encode()
+
+
+class EventListTests(unittest.TestCase):
+    setUp, approve = ImportTests.setUp, ImportTests.approve   # fixtures only, not tests
+
+    def test_match_events(self):
+        m = oa.match_events(self.s, events(
+            ("e1", "2026-12-13T21:30:00Z", "Kansas City Chiefs", "Philadelphia Eagles"),
+            ("e2", "2026-12-14T01:20:00Z", "Buffalo Bills", "Miami Dolphins"),
+            ("e3", "2027-02-07T23:30:00Z", "AFC", "NFC")))
+        self.assertEqual(m.matched, (("e1", GAME, datetime(2026, 12, 13, 21, 25, tzinfo=timezone.utc)),))
+        self.assertEqual((m.unmatched, m.quarantined),
+                         (("e2",), (("e3", "unknown or identical team names"),)))
+        self.assertEqual(oa.match_events(self.s, b"[]").matched, ())
+
+    def test_rejects_malformed(self):
+        ok = ("e1", "2026-12-13T21:30:00Z", "Kansas City Chiefs", "Philadelphia Eagles")
+        for b in (events(ok, ok), b"{}", events(("bad id!", *ok[1:])),
+                  events(ok).replace(b"americanfootball_nfl", b"basketball_nba"),
+                  events(("e1", "soon", *ok[2:]))):
+            with self.assertRaises(OddsRejected):
+                oa.match_events(self.s, b)
+        twice = events(ok, ("e9", "2026-12-13T21:40:00Z", *ok[2:]))
+        with self.assertRaises(OddsRejected):
+            oa.match_events(self.s, twice)
+
+
 if __name__ == "__main__":
     unittest.main()

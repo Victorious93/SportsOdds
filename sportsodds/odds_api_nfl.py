@@ -211,6 +211,17 @@ class OddsImport:
     quarantined: tuple[tuple[str, str, str], ...]
 
 
+def _match_game(db, home: str, away: str, commence: datetime):
+    """(game_id, kickoff) of the one stored nflverse game with these home and
+    away codes and a kickoff within KICKOFF_TOLERANCE of ``commence``; else None."""
+    lo, hi = commence - KICKOFF_TOLERANCE, commence + KICKOFF_TOLERANCE
+    games = [(gid, datetime.fromisoformat(at)) for gid, at in db.execute(
+        "SELECT game_id, scheduled_at FROM games WHERE sport = ? AND home_team_id = ? "
+        "AND away_team_id = ?", (Sport.NFL.value, scoped_team_id(home), scoped_team_id(away)))]
+    games = [g for g in games if lo <= g[1] <= hi]
+    return games[0] if len(games) == 1 else None
+
+
 def _roster_names(db, game_id: str, known_by: str) -> dict:
     """normalized name -> [player_id] for the game's latest nflverse roster known by then."""
     rows = db.execute(
@@ -244,15 +255,10 @@ def record_event_odds(store, body: bytes, acquired_at: datetime, source_ref: str
         if db.execute("SELECT 1 FROM fetches WHERE provider_id = ? AND source_ref = ?",
                       (PROVIDER_ID, source_ref)).fetchone():
             raise OddsRejected("snapshot already imported")
-        lo, hi = parsed.commence_time - KICKOFF_TOLERANCE, parsed.commence_time + KICKOFF_TOLERANCE
-        games = [r for r in db.execute(
-            "SELECT game_id, scheduled_at FROM games WHERE sport = ? AND home_team_id = ? "
-            "AND away_team_id = ?", (Sport.NFL.value, scoped_team_id(parsed.home_team),
-                                     scoped_team_id(parsed.away_team)))
-            if lo <= datetime.fromisoformat(r[1]) <= hi]
-        if len(games) != 1:
+        game = _match_game(db, parsed.home_team, parsed.away_team, parsed.commence_time)
+        if game is None:
             raise OddsRejected("no unique stored game for the event")
-        game_id, kickoff = games[0][0], datetime.fromisoformat(games[0][1])
+        game_id, kickoff = game
         if kickoff <= acquired_at or parsed.commence_time <= acquired_at:
             raise OddsRejected("game had started by acquisition; lines are pre-game only")
         roster = _roster_names(db, game_id, _ts(acquired_at))
@@ -290,3 +296,65 @@ def import_event_odds(admission: ArtifactAdmission, store, tenant_id: str, sessi
     source_ref = f"{g.source_id}:{g.revision}:{g.asset_id}:{g.grant_id}"
     r = record_event_odds(store, result.body, g.acquired_at, source_ref)
     return replace(r, grant_id=g.grant_id, audit_id=result.audit_id)
+
+
+@dataclass(frozen=True)
+class EventRef:
+    event_id: str
+    commence_time: datetime
+    home_team: str            # nflverse code
+    away_team: str
+
+
+@dataclass(frozen=True)
+class EventMatch:
+    matched: tuple[tuple[str, str, datetime], ...]   # (event_id, game_id, kickoff), by kickoff
+    unmatched: tuple[str, ...]                        # event IDs with no unique stored game
+    quarantined: tuple[tuple[str, str], ...]          # (event_id, reason) from parsing
+
+
+def parse_events(body: bytes) -> tuple[tuple[EventRef, ...], tuple[tuple[str, str], ...]]:
+    """Parse ``GET /v4/sports/americanfootball_nfl/events`` (documented as using
+    no quota). Malformed structure rejects the whole response; an event whose
+    team names are not in ``TEAMS`` is quarantined, not guessed."""
+    if type(body) is not bytes or not 1 <= len(body) <= MAX_BYTES:
+        raise OddsRejected("body must be 1 byte to 4 MiB")
+    try:
+        doc = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise OddsRejected("not UTF-8 JSON") from None
+    if not isinstance(doc, list):
+        raise OddsRejected("expected a list of events")
+    events, quarantined, seen = [], [], set()
+    for item in doc:
+        if not isinstance(item, dict) or item.get("sport_key") != SPORT_KEY:
+            raise OddsRejected("not an NFL event")
+        event_id = item.get("id")
+        if not isinstance(event_id, str) or not _KEY.fullmatch(event_id) or event_id in seen:
+            raise OddsRejected("invalid or duplicate event id")
+        seen.add(event_id)
+        commence = _time(item.get("commence_time"), "commence_time")
+        home, away = item.get("home_team"), item.get("away_team")
+        if home not in TEAMS or away not in TEAMS or home == away:
+            quarantined.append((event_id, "unknown or identical team names"))
+            continue
+        events.append(EventRef(event_id, commence, TEAMS[home], TEAMS[away]))
+    return tuple(events), tuple(quarantined)
+
+
+def match_events(store, body: bytes) -> EventMatch:
+    """Map an events list to stored nflverse games (read-only). Used to pick
+    which event IDs an event-odds fetch should request."""
+    events, quarantined = parse_events(body)
+    matched, unmatched = [], []
+    for e in events:
+        game = _match_game(store.db, e.home_team, e.away_team, e.commence_time)
+        if game is None:
+            unmatched.append(e.event_id)
+        else:
+            matched.append((e.event_id, *game))
+    ids = [m[1] for m in matched]
+    if len(set(ids)) != len(ids):
+        raise OddsRejected("two events map to one stored game")
+    return EventMatch(tuple(sorted(matched, key=lambda m: (m[2], m[0]))), tuple(unmatched),
+                      quarantined)
