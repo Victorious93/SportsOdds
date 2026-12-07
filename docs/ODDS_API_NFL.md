@@ -81,3 +81,20 @@ Matching is exact, never fuzzy.
 - A snapshot can be imported once.
 
 `record_event_odds(store, body, acquired_at, source_ref)` is the shared core. The admitted-file path uses it, and so can a future live fetch, which would pass its own retrieval time and source reference.
+
+## Choosing which events to fetch
+
+The docs say `GET /v4/sports/americanfootball_nfl/events` uses no quota. It returns each event's `id`, `commence_time`, `home_team` and `away_team`.
+
+`match_events(store, body)` maps a saved events list to stored nflverse games using the same rules as odds import: exact team names, same home and away, kickoff within 12 hours. It writes nothing.
+
+| Result field | What it holds |
+|---|---|
+| `matched` | (event ID, game ID, kickoff) for each event, sorted by kickoff |
+| `unmatched` | Events with no unique stored game |
+| `quarantined` | Events with unknown team names, such as Pro Bowl entries |
+
+The whole list is refused when:
+- its structure is malformed;
+- an event ID is invalid or repeated;
+- two events map to the same game.
