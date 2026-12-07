@@ -1,5 +1,7 @@
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from hashlib import sha256
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -7,8 +9,12 @@ from unittest import TestCase
 
 from fastapi.testclient import TestClient
 
+from sportsodds.artifacts import ArtifactAdmission, ArtifactGrant
 from sportsodds.history import Sport
+from sportsodds.manifest_import import ManifestPublisher, PURPOSE
+from sportsodds.manifest_store import ManifestArchive
 from sportsodds.mobile_api import create_app
+from sportsodds.session_policy import Session
 from sportsodds.store import Store
 
 
@@ -18,6 +24,7 @@ class MobileResearchTest(TestCase):
         self.addCleanup(tmp.cleanup)
         self.db = Path(tmp.name) / "fixture.sqlite"
         self.catalog = Path(tmp.name) / "trusted-example.json"
+        self.archive = Path(tmp.name) / "coverage.sqlite"
         self.cutoff = datetime(2026, 12, 5, 12, tzinfo=timezone.utc)
         self.now = lambda: self.cutoff + timedelta(minutes=1)
         self.headers = {"Authorization": "Bearer " + "a" * 43}
@@ -33,9 +40,10 @@ class MobileResearchTest(TestCase):
         self.publish()
         self.client = self.app()
 
-    def app(self, *, catalog=True):
+    def app(self, *, catalog=True, archive=False):
         return TestClient(create_app(self.db, "a" * 43, clock=self.now,
-                                      research_catalog=self.catalog if catalog else None))
+                                      research_catalog=self.catalog if catalog else None,
+                                      research_archive=self.archive if archive else None))
 
     def publish(self):
         self.catalog.write_text(json.dumps({"version": 1, "reports": {"target": self.report}}))
@@ -147,3 +155,83 @@ class MobileResearchTest(TestCase):
         self.report["season"] = "2025"
         self.publish()
         self.assertEqual(self.response().status_code, 503)
+
+    def select_archive(self, **changes):
+        fields = ("cutoff", "sport", "scope", "season", "player_id", "metric", "direction")
+        selector = {k: self.report[k] for k in fields} | changes
+        self.catalog.write_text(json.dumps({"version": 2, "reports": {"target": selector}}))
+        self.client = self.app(archive=True)
+
+    def publish_through_admission(self, *, late=False):
+        known = self.cutoff + timedelta(seconds=1) if late else self.cutoff - timedelta(minutes=1)
+        reviewed = self.cutoff - timedelta(minutes=2)
+        body = json.dumps({k: v for k, v in self.report.items() if k not in ("metric", "direction")} |
+                          {"version": 1, "verified_at": reviewed.isoformat()}).encode()
+        store = Store(self.db)
+        try:
+            store.save_session(Session("fixture", "owner", frozenset(), True))
+            admission = ArtifactAdmission(store, clock=lambda: known)
+            admission.approve(ArtifactGrant(
+                "grant", "owner", "fixture", "synthetic", "rev", "evidence", PURPOSE,
+                sha256(body).hexdigest(), 100_000, "synthetic", "review", "owner", reviewed,
+                self.cutoff - timedelta(days=18), self.cutoff - timedelta(days=1),
+                self.cutoff + timedelta(days=1), True,
+            ))
+            with ManifestArchive(self.archive) as archive:
+                publisher = ManifestPublisher(admission, archive, tenant_id="owner",
+                                               trusted_source_ids=frozenset({"synthetic"}))
+                return publisher.publish("fixture", "grant", body)
+        finally:
+            store.close()
+
+    def test_admitted_artifact_to_authenticated_archive_report(self):
+        receipt = self.publish_through_admission()
+        before = (self.db.read_bytes(), self.archive.read_bytes())
+        self.select_archive()
+        r = self.response()
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.headers["Cache-Control"], "no-store")
+        d = r.json()
+        self.assertEqual(d["status"], "qualified_at_cutoff")
+        self.assertEqual(d["qualification"]["hits"], 13)
+        self.assertFalse(d["live_verified"])
+        self.assertEqual(d["provenance"]["coverage_revision_id"], receipt.revision_id)
+        self.assertEqual(d["provenance"]["coverage_known_at"], receipt.known_at.isoformat())
+        self.assertNotIn("fixture:", r.text)
+        self.assertNotIn("synthetic", r.text)
+        self.assertEqual((self.db.read_bytes(), self.archive.read_bytes()), before)
+        self.assertEqual(self.client.get(self.url).status_code, 401)
+
+    def test_late_publication_and_cutoff_substitution_never_used(self):
+        self.publish_through_admission(late=True)
+        self.select_archive()
+        self.assertEqual(self.response().status_code, 503)
+        self.select_archive(cutoff=(self.cutoff + timedelta(seconds=15)).isoformat())
+        self.assertEqual(self.response().status_code, 503)
+
+    def test_archive_mode_refuses_inline_fallback_and_missing_config(self):
+        self.client = self.app(archive=True)  # legacy v1 JSON must not override archive
+        self.assertEqual(self.response().status_code, 503)
+        self.select_archive()
+        self.assertEqual(self.response().status_code, 503)
+        self.assertFalse(self.archive.exists())
+        self.client = self.app()  # v2 is invalid without archive mode configured
+        self.assertEqual(self.response().status_code, 503)
+        self.select_archive(events=self.events)  # extra, inline evidence is never accepted
+        self.assertEqual(self.response().status_code, 503)
+
+    def test_later_correction_and_corrupted_exact_revision_fail_closed(self):
+        first = self.publish_through_admission()
+        self.select_archive()
+        with ManifestArchive(self.archive) as archive:
+            m = archive.manifest_at("p", "2026", self.cutoff)
+            archive.record_trusted(replace(m, universe_complete=False),
+                                   known_at=self.cutoff + timedelta(seconds=1), source_ref="fixture:late")
+        self.assertEqual(self.response().json()["provenance"]["coverage_revision_id"], first.revision_id)
+        with ManifestArchive(self.archive) as archive:
+            archive._db.execute("DROP TRIGGER coverage_manifest_no_update")
+            archive._db.execute("UPDATE coverage_manifest_revisions SET body='{}' WHERE revision_id=?",
+                                (first.revision_id,))
+        r = self.response()
+        self.assertEqual(r.status_code, 503)
+        self.assertNotIn(self.archive.name, r.text)
