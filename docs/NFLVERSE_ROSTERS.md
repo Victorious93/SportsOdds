@@ -33,6 +33,6 @@
 - Every active row matched exactly one scheduled game.
 - 29 rows with no player ID were set aside. They were also the file's only duplicates.
 
-## Limit
+## Availability
 
-This gives the `matchup` check only. The `injury` and `availability` checks still need an availability report for that player and game. NFL injury reports list only injured players, so a healthy player has no such report. See the open owner question in [HANDOFF.md](HANDOFF.md).
+On their own, rosters still give only the `matchup` check. Under owner decision #94, an injury snapshot imported *after* the roster derives `available` for `ACT` players not listed on their team's captured report. See [NFLVERSE_INJURIES.md](NFLVERSE_INJURIES.md).

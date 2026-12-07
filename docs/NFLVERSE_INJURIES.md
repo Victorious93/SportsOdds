@@ -38,6 +38,24 @@
 - 3,283 practice-only rows were skipped.
 - Every row matched exactly one scheduled game.
 
+## Derived `available` (owner decision #94)
+
+Official reports list only injured players. When an injury snapshot is imported, it also records `available` for a player in a game only when all four conditions hold:
+
+1. The player's latest nflverse **weekly roster** participation for the game is `ACT` on that team, and that roster was **retrieved by this snapshot's acquisition time**. Rosters must be imported first; participation from other sources is not used.
+2. The snapshot has **at least one row** for that team and week, meaning the team's report was captured.
+3. The player is **not listed** there as Out, Doubtful or Questionable. A practice-only listing still counts as not designated.
+4. The game has **not started** at the acquisition time.
+
+**Recording:** the derived rows get their own fetch. Its `source_ref` is the snapshot's plus `:derived-available`, and its reason is `derived: active roster, not on captured injury report`. Rows are timestamped at the acquisition time.
+
+**Fail closed:**
+- A team-week is skipped whenever any game-status row in it has an unreadable player ID.
+- Anything missing leaves the check unmet.
+- A later snapshot that lists the player overrides the derived status, because the latest report wins.
+
+**Real-data check (out of repo):** 2025 rosters were acquired on 2025-12-29 and injuries on 2025-12-30. The import recorded 306 listed statuses plus 2,792 derived `available`.
+
 ## Limits
 
 - Historical backtests only benefit from snapshots that were actually acquired before each game. A season file downloaded afterwards adds no pre-game evidence for past games, by design.
