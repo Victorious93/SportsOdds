@@ -75,11 +75,11 @@ The handoff had not been updated since #12. This is the current picture for Chat
 **Owner questions pending**
 1. ~~Make `thin_margin` relative to the line?~~ Decided in #79: max(0.5, 10% of line).
 2–4. Decided in #82 (delegated to Claude): freshness stays 30 min / 2 h; same-player and same-game comparisons stay refused; the plan on main wins over #48, and #48's register is kept as [UPSTREAM_DECISION_REGISTER.md](UPSTREAM_DECISION_REGISTER.md). Also decided in #82: NFL schedule source is the nflverse-data `schedules` release (CC BY 4.0), with source-scoped team and game IDs.
+5. **NFL availability for healthy players.** The `injury` and `availability` checks need a report for that player and game. Official NFL injury reports list only injured players, so an unlisted healthy player can never pass and NFL candidates almost never qualify. Decided in #94 and built in `nflverse_injuries`: a player who is `ACT` on a pre-game weekly roster and absent from that team's captured pre-game injury report counts as `available`.
 
 ## Update — SportsOdds coverage publication (ChatGPT)
 
 [The offline coverage publisher](MANIFEST_IMPORT.md) connects tenant/session-specific offline admission to Claude's strict replay archive without modifying NFL stats import or mobile build tooling. It timestamps new publications at admission time rather than making later evidence retrospectively available. Current tests use only synthetic coverage fixtures. A real authorized independent producer remains next.
-5. **NFL availability for healthy players.** The `injury` and `availability` checks need a report for that player and game. Official NFL injury reports list only injured players, so an unlisted healthy player can never pass and NFL candidates almost never qualify. Decided in #94 and built in `nflverse_injuries`: a player who is `ACT` on a pre-game weekly roster and absent from that team's captured pre-game injury report counts as `available`.
 
 ## Update — archived mobile research (ChatGPT)
 
