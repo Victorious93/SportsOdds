@@ -17,6 +17,16 @@ Checked on 2026-12-07 against the provider's own pages.
 
 With all 11 mapped markets, one game snapshot costs about 11 credits. That is about 45 snapshots a month on the free plan. No paid plan is used without owner approval.
 
+**Free-plan budget against the real schedule.** Qualification needs a line under 30 minutes old, so each game needs its own snapshot just before kickoff. The 2025 regular season had 58–71 games a month (nflverse schedule). One snapshot per game therefore costs:
+
+| Markets per snapshot | Credits in the busiest month (71 games) | Fits in 500? |
+|---|---|---|
+| 11 (all mapped) | 781 | No: about 45 games a month |
+| 7 | 497 | Only just, with no retries |
+| 6 | 426 | Yes, with some headroom |
+
+This is an owner decision, recorded in #101: either fewer markets for every game, or all markets for about two thirds of games, or a paid plan. The figures are upper bounds, because the docs charge only for markets actually returned.
+
 ## Admission
 
 | Field | Value |

@@ -2,7 +2,9 @@
 
 nflverse schedule import -> nflverse weekly stats import -> admitted coverage
 manifest (ChatGPT's publisher/archive) -> strict ``run_universe`` replay.
-Checks that the pieces agree on scoped IDs, seasons and timing.
+Checks that the pieces agree on scoped IDs, seasons and timing. The second
+test adds every other source built so far (pre-game roster, injury report,
+The Odds API lines) to show what an NFL candidate still lacks: the news check.
 """
 import hashlib
 import json
@@ -10,10 +12,16 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
 
+from sportsodds import nflverse_injuries as ni
+from sportsodds import nflverse_rosters as nr
 from sportsodds import nflverse_schedule as ns
 from sportsodds import nflverse_stats as st
+from sportsodds import odds_api_nfl as oa
 from sportsodds.artifacts import ArtifactAdmission, ArtifactGrant
 from sportsodds.backtest import COVERAGE_VERIFIED, run_universe
+from sportsodds.context import context_checks
+from sportsodds.precision import Direction
+from sportsodds.report import candidate_report
 from sportsodds.history import Sport
 from sportsodds.manifest_import import PURPOSE as COVERAGE_PURPOSE, ManifestPublisher
 from sportsodds.manifest_store import ManifestArchive
@@ -27,6 +35,7 @@ TARGET = datetime(2026, 1, 4, 18, tzinfo=timezone.utc)      # week 17, 13:00 EST
 CUTOFF = TARGET - timedelta(hours=1)
 PLAYER = "00-0000042"
 H = timedelta(hours=1)
+M = timedelta(minutes=1)
 
 
 def games():
@@ -84,7 +93,8 @@ class NflPipelineTests(unittest.TestCase):
         self.now = t
         return t
 
-    def test_schedule_stats_manifest_replay(self):
+    def history_and_coverage(self):
+        """Steps 1-3: schedule, weeks 1..16 stats and a published coverage manifest."""
         played = games()[:16]
         # 1. schedule snapshot after week 16, before week 17
         acquired = played[-1][2] + 6 * H
@@ -117,10 +127,10 @@ class NflPipelineTests(unittest.TestCase):
                           trusted_source_ids=frozenset({"fixture-coverage"})).publish(
             "s", "cov", manifest)
 
-        # 4. a line known shortly before the cutoff; result recorded after the game
-        target = ns.game_id(games()[16][0])
-        self.s.record_lines("fixture", "line", CUTOFF - timedelta(minutes=10),
-                            [(pid, target, "receiving_yards", D("59.5"))])
+        return pid, ns.game_id(games()[16][0])
+
+    def results_and_replay(self):
+        """Week 17 result after the game, then a strict replay at the cutoff."""
         late = self.at(TARGET + 8 * H)
         body = schedule_csv(17)
         self.admit("sched2", ns.SOURCE_ID, ns.PURPOSE, body, TARGET + 6 * H, WEEK1, TARGET + 6 * H)
@@ -136,6 +146,14 @@ class NflPipelineTests(unittest.TestCase):
             run = run_universe(self.s, "nfl", Sport.NFL, "receiving_yards", TARGET - H,
                                TARGET + H, H, late, manifest_at=manifest_at)
         self.assertEqual(run.evaluated, 2)
+
+    def test_schedule_stats_manifest_replay(self):
+        pid, target = self.history_and_coverage()
+
+        # 4. a line known shortly before the cutoff; result recorded after the game
+        self.s.record_lines("fixture", "line", CUTOFF - timedelta(minutes=10),
+                            [(pid, target, "receiving_yards", D("59.5"))])
+        self.results_and_replay()
         recs = {r["direction"]: r for r in self.s.evaluations("nfl")}
         over = recs["over"]
         self.assertEqual((over["passed"], over["tier"], over["hits"], over["result"],
@@ -143,6 +161,55 @@ class NflPipelineTests(unittest.TestCase):
                          (1, "preferred", 15, "hit", COVERAGE_VERIFIED, ""))
         self.assertEqual((recs["under"]["passed"], recs["under"]["result"]), (0, "miss"))
 
+    def test_all_sources_leave_only_news_missing(self):
+        pid, target = self.history_and_coverage()
+        week17 = games()[16]
+        self.assertEqual((week17[3], week17[4]), ("KC", "LV"))
+        # Pre-game roster, injury report (another KC player listed) and odds.
+        roster = ("season,team,position,status,full_name,gsis_id,week,game_type\n"
+                  f"{SEASON},KC,WR,ACT,Test WR,{PLAYER},17,REG\n"
+                  f"{SEASON},KC,RB,ACT,Other RB,00-0000043,17,REG\n").encode()
+        injuries = ("season,season_type,game_type,team,week,gsis_id,position,full_name,"
+                    "report_primary_injury,report_status,practice_status\n"
+                    f"{SEASON},REG,REG,KC,17,00-0000043,RB,Other RB,Knee,Out,DNP\n").encode()
+
+        def ou(name, point):
+            return [{"name": side, "description": name, "price": -110, "point": point}
+                    for side in ("Over", "Under")]
+        odds = json.dumps({
+            "id": "ev17", "sport_key": "americanfootball_nfl", "sport_title": "NFL",
+            "commence_time": TARGET.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "home_team": "Las Vegas Raiders", "away_team": "Kansas City Chiefs",
+            "bookmakers": [{"key": k, "title": k, "markets": [{
+                "key": "player_reception_yds",
+                "last_update": (CUTOFF - timedelta(minutes=12)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "outcomes": ou("Test WR", point)}]}
+                for k, point in (("dk", 59.5), ("fd", 59.5), ("mgm", 60.5))]}).encode()
+        self.at(CUTOFF)
+        for gid, source, purpose, body, when in (
+                ("ros17", nr.SOURCE_ID, nr.PURPOSE, roster, CUTOFF - 90 * M),
+                ("inj17", ni.SOURCE_ID, ni.PURPOSE, injuries, CUTOFF - 60 * M),
+                ("odds17", oa.SOURCE_ID, oa.PURPOSE, odds, CUTOFF - 10 * M)):
+            self.admit(gid, source, purpose, body, when, WEEK1, when)
+        nr.import_rosters(self.a, self.s, "t", "s", "ros17", roster, as_of=CUTOFF)
+        inj = ni.import_injuries(self.a, self.s, "t", "s", "inj17", injuries, as_of=CUTOFF)
+        self.assertEqual((inj.recorded, inj.derived_available), (1, 1))
+        lines = oa.import_event_odds(self.a, self.s, "t", "s", "odds17", odds, as_of=CUTOFF)
+        self.assertEqual((lines.game_id, lines.recorded), (target, 1))
+
+        ev = context_checks(self.s, pid, target, CUTOFF)
+        self.assertEqual(set(ev.checks_verified_at), {"injury", "availability", "matchup"})
+        self.assertEqual(ev.availability_status, "available")
+        live = candidate_report(self.s, pid, target, "receiving_yards", Direction.OVER, CUTOFF)
+        self.assertEqual((live.line, live.reasons), (D("59.5"), ("news check missing or stale",)))
+
+        self.results_and_replay()
+        recs = {r["direction"]: r for r in self.s.evaluations("nfl")}
+        over = recs["over"]
+        self.assertEqual((over["line"], over["line_fetch_id"], over["passed"], over["result"]),
+                         ("59.5", lines.fetch_id, 1, "hit"))
+        self.assertEqual(set(over["context_checks"].removeprefix("partial:").split(",")),
+                         {"injury", "availability", "matchup"})  # news is the gap
 
 if __name__ == "__main__":
     unittest.main()
