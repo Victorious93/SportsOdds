@@ -1,9 +1,11 @@
 """GDELT DOC 2.0 news discovery. No network I/O, persistence or qualification."""
+import argparse
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import ipaddress
 import json
 import re
+import sys
 import unicodedata
 from urllib.parse import urlencode, urlsplit
 
@@ -103,3 +105,46 @@ def parse_discovery(body: bytes, *, retrieved_at: datetime) -> tuple[NewsLink, .
         if previous is None or seen < previous.first_seen_at:
             links[url] = NewsLink(url, host, seen, retrieved_at)
     return tuple(sorted(links.values(), key=lambda link: (-link.first_seen_at.timestamp(), link.url)))
+
+
+def main(argv=None) -> int:
+    """Preview an already acquired response without any dispatch or store write."""
+    parser = argparse.ArgumentParser(description=main.__doc__)
+    parser.add_argument("response", help="path to the saved GDELT JSON response")
+    parser.add_argument("--retrieved-at", required=True,
+                        help="actual acquisition time in ISO 8601, with UTC offset")
+    args = parser.parse_args(argv)
+    try:
+        retrieved_at = datetime.fromisoformat(args.retrieved_at)
+        if retrieved_at.utcoffset() is None:
+            raise ValueError
+        retrieved_at = retrieved_at.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        print("GDELT preview refused: retrieval time must have a valid UTC offset", file=sys.stderr)
+        return 2
+    try:
+        with open(args.response, "rb") as source:
+            payload = source.read(MAX_BYTES + 1)
+        links = parse_discovery(payload, retrieved_at=retrieved_at)
+    except OSError:
+        print("GDELT preview refused: could not read response file", file=sys.stderr)
+        return 2
+    except ValueError:
+        print("GDELT preview refused: invalid response, size or seen time", file=sys.stderr)
+        return 2
+    print(json.dumps({
+        "source": "The GDELT Project",
+        "attribution_url": ATTRIBUTION,
+        "retrieved_at": retrieved_at.isoformat(),
+        "discovery_only": True,
+        "links": [{
+            "url": link.url,
+            "publisher_host": link.publisher_host,
+            "gdelt_seen_at": link.first_seen_at.isoformat(),
+        } for link in links],
+    }, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
