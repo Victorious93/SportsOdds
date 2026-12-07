@@ -10,11 +10,13 @@ import sqlite3
 from .covered_research import covered_research
 from .eligibility import CoverageManifest, Eligibility, Event, Scope
 from .history import Sport
+from .manifest_store import ManifestArchive, ManifestIntegrityError, ManifestRevision
 from .precision import BASE_WINDOW, Direction
 from .store import Store
 
 GAME_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
 MAX_BYTES = 2_000_000
+_SELECTOR_FIELDS = {"cutoff", "sport", "scope", "season", "player_id", "metric", "direction"}
 
 
 class ResearchUnavailable(RuntimeError):
@@ -67,14 +69,14 @@ def _text(data, key, limit=128):
     return value
 
 
-def _entry(catalog: Path, game_id: str):
+def _entry(catalog: Path, game_id: str, expected_version: int):
     with catalog.open("rb") as stream:
         raw = stream.read(MAX_BYTES + 1)
     if len(raw) > MAX_BYTES:
         raise ValueError("catalog too large")
     data = json.loads(raw, object_pairs_hook=_unique)
     if (not isinstance(data, dict) or set(data) != {"version", "reports"}
-            or type(data["version"]) is not int or data["version"] != 1):
+            or type(data["version"]) is not int or data["version"] != expected_version):
         raise ValueError("invalid catalog")
     reports = data["reports"]
     if not isinstance(reports, dict) or len(reports) > 128:
@@ -84,28 +86,49 @@ def _entry(catalog: Path, game_id: str):
     return reports[game_id]
 
 
-def read_research(db: str | Path, catalog: Path | None, game_id: str, now: datetime) -> dict:
-    """Evaluate one registered pre-game snapshot, with no current or live claim."""
+def _catalog_manifest(raw, player, sport, season, scope, as_of):
+    if (not isinstance(raw["events"], list) or len(raw["events"]) > 512
+            or type(raw["universe_complete"]) is not bool):
+        raise ValueError("invalid report inputs")
+    events = tuple(
+        Event(_text(e, "game_id"), sport, season, _time(e["scheduled_at"]),
+              Eligibility(e["status"]), _text(e, "reason", 1024),
+              _text(e, "source_ref", 1024), _time(e["known_at"]))
+        for e in raw["events"]
+    )
+    return CoverageManifest(player, sport, season, scope, as_of, events,
+                            _text(raw, "universe_source", 1024),
+                            _time(raw["verified_at"]), raw["universe_complete"])
+
+
+def read_research(db: str | Path, catalog: Path | None, game_id: str, now: datetime, *,
+                  archive_path: Path | None = None) -> dict:
+    """Evaluate one registered pre-game snapshot, with no current or live claim.
+
+    When an archive is configured, the server catalog is selector-only. It
+    cannot provide fallback evidence or change what was known by the cutoff.
+    """
     if catalog is None or now.utcoffset() is None:
         raise ResearchUnavailable("Stored research unavailable")
+    revision: ManifestRevision | None = None
     try:
-        raw = _entry(catalog, game_id)
+        raw = _entry(catalog, game_id, 2 if archive_path is not None else 1)
+        if archive_path is not None and (type(raw) is not dict or set(raw) != _SELECTOR_FIELDS):
+            raise ValueError("invalid archive selector")
         as_of = _time(raw["cutoff"])
-        if (as_of > now or not isinstance(raw["events"], list) or len(raw["events"]) > 512
-                or type(raw["universe_complete"]) is not bool):
-            raise ValueError("invalid report inputs")
+        if as_of > now:
+            raise ValueError("future report")
         sport, scope = Sport(raw["sport"]), Scope(raw["scope"])
         season, player = _text(raw, "season"), _text(raw, "player_id")
         metric, direction = _text(raw, "metric"), Direction(raw["direction"])
-        events = tuple(
-            Event(_text(e, "game_id"), sport, season, _time(e["scheduled_at"]),
-                  Eligibility(e["status"]), _text(e, "reason", 1024),
-                  _text(e, "source_ref", 1024), _time(e["known_at"]))
-            for e in raw["events"]
-        )
-        manifest = CoverageManifest(player, sport, season, scope, as_of, events,
-                                    _text(raw, "universe_source", 1024),
-                                    _time(raw["verified_at"]), raw["universe_complete"])
+        if archive_path is not None:
+            with ManifestArchive(archive_path, read_only=True) as archive:
+                revision = archive.read_revision(player, season, as_of, known_by=as_of, scope=scope)
+            if revision is None or revision.manifest.sport is not sport:
+                raise ResearchUnavailable("Stored research unavailable")
+            manifest = revision.manifest
+        else:
+            manifest = _catalog_manifest(raw, player, sport, season, scope, as_of)
         snapshot = ReadSnapshot(db)
         try:
             result = covered_research(snapshot, player, game_id, metric, direction,
@@ -113,7 +136,7 @@ def read_research(db: str | Path, catalog: Path | None, game_id: str, now: datet
         finally:
             snapshot.close()
     except (OSError, sqlite3.Error, KeyError, ValueError, TypeError, AttributeError,
-            OverflowError, RecursionError, DecimalException):
+            OverflowError, RecursionError, DecimalException, ManifestIntegrityError):
         raise ResearchUnavailable("Stored research unavailable") from None
     q = result.qualification
     return {
@@ -138,6 +161,8 @@ def read_research(db: str | Path, catalog: Path | None, game_id: str, now: datet
         "provenance": {
             "line_and_stat_fetch_ids": list(result.source_fetch_ids),
             "coverage_verified_at": manifest.verified_at.isoformat(),
+            **({"coverage_revision_id": revision.revision_id,
+                "coverage_known_at": revision.known_at.isoformat()} if revision is not None else {}),
             "context_checked_at": {
                 name: at.isoformat() for name, at in result.context.checks_verified_at.items()
             },
