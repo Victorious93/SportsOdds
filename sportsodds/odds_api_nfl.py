@@ -1,0 +1,281 @@
+"""Admission-gated import of NFL player-prop lines from The Odds API (issue #97).
+
+Source: The Odds API v4 event-odds response
+(``GET /v4/sports/americanfootball_nfl/events/{eventId}/odds``), saved as one
+JSON document and admitted like the nflverse files. Format from the official
+v4 docs and market list; the provider's terms permit storing and deriving
+values but not redistributing the raw feed.
+
+Owner decision #97 ("the most accurate lines we can access"): no single book
+is verifiably most accurate, so the recorded line is the consensus, the point
+offered by the most bookmakers in the snapshot. A tie between points is not
+recorded. Within one bookmaker, a player's market counts only when it has
+exactly one Over and one Under at the same point.
+
+Mapping is exact, never fuzzy: the event's team names must be in ``TEAMS``
+(nflverse ``teams_colors_logos.csv`` names for the current codes) and match
+one stored nflverse game with the same home and away teams whose kickoff is
+within ``KICKOFF_TOLERANCE`` of ``commence_time`` (the docs say it can differ
+from the official start). Each outcome's ``description`` must equal, after
+NFKC, casefold and whitespace collapsing, the name of exactly one player on
+that game's pre-game nflverse roster known at acquisition; anything else is
+quarantined. Lines are pre-game evidence recorded at the acquisition time.
+"""
+import json
+import re
+import unicodedata
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from decimal import Decimal
+
+from .artifacts import ArtifactAdmission
+from .history import Sport
+from .nflverse_schedule import team_id as scoped_team_id
+from .nflverse_stats import PROVIDER_ID as NFLVERSE_PROVIDER
+from .store import _ts
+
+SOURCE_ID = "the-odds-api-event-odds"
+PURPOSE = "nfl-player-prop-lines"
+PROVIDER_ID = "the_odds_api"
+SPORT_KEY = "americanfootball_nfl"
+MAX_BYTES = 4 * 1024 * 1024
+KICKOFF_TOLERANCE = timedelta(hours=12)
+ROSTER_SOURCE_PREFIX = "nflverse-weekly-rosters:"
+
+# The Odds API market key -> nflverse_stats metric. ``targets`` has no market.
+MARKETS = {
+    "player_pass_attempts": "attempts",
+    "player_pass_completions": "completions",
+    "player_pass_interceptions": "passing_interceptions",
+    "player_pass_tds": "passing_tds",
+    "player_pass_yds": "passing_yards",
+    "player_receptions": "receptions",
+    "player_reception_tds": "receiving_tds",
+    "player_reception_yds": "receiving_yards",
+    "player_rush_attempts": "carries",
+    "player_rush_tds": "rushing_tds",
+    "player_rush_yds": "rushing_yards",
+}
+
+# Full names from nflverse teams_colors_logos.csv for the 32 codes used by
+# the 2025-2026 nflverse schedules.
+TEAMS = {
+    "Arizona Cardinals": "ARI", "Atlanta Falcons": "ATL", "Baltimore Ravens": "BAL",
+    "Buffalo Bills": "BUF", "Carolina Panthers": "CAR", "Chicago Bears": "CHI",
+    "Cincinnati Bengals": "CIN", "Cleveland Browns": "CLE", "Dallas Cowboys": "DAL",
+    "Denver Broncos": "DEN", "Detroit Lions": "DET", "Green Bay Packers": "GB",
+    "Houston Texans": "HOU", "Indianapolis Colts": "IND", "Jacksonville Jaguars": "JAX",
+    "Kansas City Chiefs": "KC", "Los Angeles Rams": "LA", "Los Angeles Chargers": "LAC",
+    "Las Vegas Raiders": "LV", "Miami Dolphins": "MIA", "Minnesota Vikings": "MIN",
+    "New England Patriots": "NE", "New Orleans Saints": "NO", "New York Giants": "NYG",
+    "New York Jets": "NYJ", "Philadelphia Eagles": "PHI", "Pittsburgh Steelers": "PIT",
+    "Seattle Seahawks": "SEA", "San Francisco 49ers": "SF", "Tampa Bay Buccaneers": "TB",
+    "Tennessee Titans": "TEN", "Washington Commanders": "WAS",
+}
+
+_KEY = re.compile(r"[a-z0-9_]{1,64}")
+
+
+class OddsRejected(ValueError):
+    """The whole response or import was refused."""
+
+
+def normalize_name(name: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", name).casefold().split())
+
+
+def _time(value, field: str) -> datetime:
+    if not isinstance(value, str) or not value.endswith("Z") or len(value) > 30:
+        raise OddsRejected(f"{field}: expected an ISO 8601 UTC time")
+    try:
+        t = datetime.fromisoformat(value)
+    except ValueError:
+        raise OddsRejected(f"{field}: expected an ISO 8601 UTC time") from None
+    return t
+
+
+def _text(value, field: str, limit: int = 128) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > limit or any(
+            ord(c) < 32 for c in value):
+        raise OddsRejected(f"invalid {field}")
+    return value
+
+
+@dataclass(frozen=True)
+class ParsedOdds:
+    event_id: str
+    commence_time: datetime
+    home_team: str                                   # nflverse code
+    away_team: str
+    # (market key, player name as given) -> {bookmaker key: point}
+    offers: dict
+    last_update: datetime | None                     # latest market last_update
+    skipped_markets: tuple[tuple[str, int], ...]     # unmapped market keys, sorted
+    quarantined: tuple[tuple[str, str, str], ...]    # (bookmaker, market, reason)
+
+
+def parse_event_odds(body: bytes) -> ParsedOdds:
+    if type(body) is not bytes or not 1 <= len(body) <= MAX_BYTES:
+        raise OddsRejected("body must be 1 byte to 4 MiB")
+    try:
+        doc = json.loads(body.decode("utf-8"), parse_float=Decimal, parse_int=Decimal)
+    except (UnicodeDecodeError, ValueError):
+        raise OddsRejected("not UTF-8 JSON") from None
+    if not isinstance(doc, dict):
+        raise OddsRejected("expected one event object")
+    if doc.get("sport_key") != SPORT_KEY:
+        raise OddsRejected("not an NFL event")
+    event_id = doc.get("id")
+    if not isinstance(event_id, str) or not _KEY.fullmatch(event_id):
+        raise OddsRejected("invalid event id")
+    commence = _time(doc.get("commence_time"), "commence_time")
+    teams = []
+    for side in ("home_team", "away_team"):
+        name = doc.get(side)
+        if name not in TEAMS:
+            raise OddsRejected(f"{side}: unknown team name")
+        teams.append(TEAMS[name])
+    if teams[0] == teams[1]:
+        raise OddsRejected("home and away teams are the same")
+    books = doc.get("bookmakers")
+    if not isinstance(books, list):
+        raise OddsRejected("bookmakers must be a list")
+    offers, skipped, quarantined, latest, seen_books = defaultdict(dict), Counter(), [], None, set()
+    for book in books:
+        if not isinstance(book, dict) or not isinstance(book.get("key"), str) or not _KEY.fullmatch(book["key"]):
+            raise OddsRejected("invalid bookmaker")
+        bkey = book["key"]
+        if bkey in seen_books:
+            raise OddsRejected(f"duplicate bookmaker {bkey}")
+        seen_books.add(bkey)
+        markets = book.get("markets")
+        if not isinstance(markets, list):
+            raise OddsRejected(f"{bkey}: markets must be a list")
+        seen_markets = set()
+        for market in markets:
+            if not isinstance(market, dict) or not isinstance(market.get("key"), str) \
+                    or not _KEY.fullmatch(market["key"]):
+                raise OddsRejected(f"{bkey}: invalid market")
+            mkey = market["key"]
+            if mkey in seen_markets:
+                raise OddsRejected(f"{bkey}: duplicate market {mkey}")
+            seen_markets.add(mkey)
+            updated = _time(market.get("last_update"), f"{bkey} {mkey} last_update")
+            latest = updated if latest is None or updated > latest else latest
+            if mkey not in MARKETS:
+                skipped[mkey] += 1
+                continue
+            outcomes = market.get("outcomes")
+            if not isinstance(outcomes, list):
+                raise OddsRejected(f"{bkey} {mkey}: outcomes must be a list")
+            sides = defaultdict(list)   # player -> [(side, point)]
+            for o in outcomes:
+                if not isinstance(o, dict) or o.get("name") not in ("Over", "Under"):
+                    raise OddsRejected(f"{bkey} {mkey}: outcome is not Over/Under")
+                player = _text(o.get("description"), "player description")
+                point = o.get("point")
+                if not isinstance(point, Decimal) or not point.is_finite() or point < 0:
+                    raise OddsRejected(f"{bkey} {mkey}: invalid point")
+                if not isinstance(o.get("price"), Decimal):
+                    raise OddsRejected(f"{bkey} {mkey}: invalid price")
+                sides[player].append((o["name"], point))
+            for player, got in sides.items():
+                if len(got) != 2 or {s for s, _ in got} != {"Over", "Under"} \
+                        or got[0][1] != got[1][1]:
+                    quarantined.append((bkey, mkey, f"{player}: not one Over/Under pair at one point"))
+                    continue
+                offers[(mkey, player)][bkey] = got[0][1]
+    return ParsedOdds(event_id, commence, teams[0], teams[1], dict(offers), latest,
+                      tuple(sorted(skipped.items())), tuple(quarantined))
+
+
+def consensus(points: dict) -> Decimal | None:
+    """The point offered by the most bookmakers; None on a tie."""
+    ranked = Counter(points.values()).most_common()
+    if len(ranked) > 1 and ranked[0][1] == ranked[1][1]:
+        return None
+    return ranked[0][0]
+
+
+@dataclass(frozen=True)
+class OddsImport:
+    grant_id: str
+    audit_id: int
+    game_id: str
+    fetch_id: int | None          # None when no line was recordable
+    recorded: int                 # (player, metric) lines recorded
+    no_consensus: tuple[tuple[str, str], ...]        # (player name, market), sorted
+    unmatched_players: tuple[str, ...]               # names not exactly one roster player
+    skipped_markets: tuple[tuple[str, int], ...]
+    quarantined: tuple[tuple[str, str, str], ...]
+
+
+def _roster_names(db, game_id: str, known_by: str) -> dict:
+    """normalized name -> [player_id] for the game's latest nflverse roster known by then."""
+    rows = db.execute(
+        "SELECT p.player_id, p.team_id FROM participations p JOIN fetches f USING (fetch_id) "
+        "WHERE p.game_id = ? AND f.provider_id = ? AND substr(f.source_ref, 1, ?) = ? "
+        "AND f.retrieved_at <= ? ORDER BY f.retrieved_at, f.fetch_id",
+        (game_id, NFLVERSE_PROVIDER, len(ROSTER_SOURCE_PREFIX), ROSTER_SOURCE_PREFIX,
+         known_by)).fetchall()
+    latest = {}
+    for pid, team in rows:
+        latest[pid] = team
+    names = defaultdict(list)
+    for pid in latest:
+        (name,) = db.execute("SELECT name FROM players WHERE player_id = ?", (pid,)).fetchone()
+        names[normalize_name(name)].append(pid)
+    return names
+
+
+def import_event_odds(admission: ArtifactAdmission, store, tenant_id: str, session_id: str,
+                      grant_id: str, body: bytes, *, as_of: datetime) -> OddsImport:
+    """Admit, parse, map to the stored game and roster, record consensus lines."""
+    result = admission.admit(tenant_id, session_id, grant_id, PURPOSE, body, as_of=as_of)
+    if not result.allowed or result.grant is None or result.body is None:
+        raise OddsRejected(f"admission refused: {result.reason}")
+    g = result.grant
+    if g.source_id != SOURCE_ID:
+        raise OddsRejected("unexpected source")
+    parsed = parse_event_odds(result.body)
+    if parsed.last_update is not None and parsed.last_update > g.acquired_at:
+        raise OddsRejected("market updated after acquisition")
+    source_ref = f"{g.source_id}:{g.revision}:{g.asset_id}:{g.grant_id}"
+    with store._tx():
+        db = store.db
+        if db.execute("SELECT 1 FROM fetches WHERE provider_id = ? AND source_ref = ?",
+                      (PROVIDER_ID, source_ref)).fetchone():
+            raise OddsRejected("snapshot already imported")
+        lo, hi = parsed.commence_time - KICKOFF_TOLERANCE, parsed.commence_time + KICKOFF_TOLERANCE
+        games = [r for r in db.execute(
+            "SELECT game_id, scheduled_at FROM games WHERE sport = ? AND home_team_id = ? "
+            "AND away_team_id = ?", (Sport.NFL.value, scoped_team_id(parsed.home_team),
+                                     scoped_team_id(parsed.away_team)))
+            if lo <= datetime.fromisoformat(r[1]) <= hi]
+        if len(games) != 1:
+            raise OddsRejected("no unique stored game for the event")
+        game_id, kickoff = games[0][0], datetime.fromisoformat(games[0][1])
+        if kickoff <= g.acquired_at or parsed.commence_time <= g.acquired_at:
+            raise OddsRejected("game had started by acquisition; lines are pre-game only")
+        roster = _roster_names(db, game_id, _ts(g.acquired_at))
+        lines, names, tied, unmatched = {}, defaultdict(set), [], set()
+        for (mkey, name), points in sorted(parsed.offers.items()):
+            ids = roster.get(normalize_name(name), [])
+            if len(ids) != 1:
+                unmatched.add(name)
+                continue
+            names[ids[0]].add(name)
+            line = consensus(points)
+            if line is None:
+                tied.append((name, mkey))
+                continue
+            lines[(ids[0], MARKETS[mkey])] = line
+        for pid, given in names.items():
+            if len(given) > 1:   # two spellings resolved to one player: refuse both
+                unmatched.update(given)
+                lines = {k: v for k, v in lines.items() if k[0] != pid}
+        rows = [(pid, game_id, metric, line) for (pid, metric), line in sorted(lines.items())]
+        fetch_id = store.record_lines(PROVIDER_ID, source_ref, g.acquired_at, rows) if rows else None
+    return OddsImport(g.grant_id, result.audit_id, game_id, fetch_id, len(rows), tuple(tied),
+                      tuple(sorted(unmatched)), parsed.skipped_markets, parsed.quarantined)

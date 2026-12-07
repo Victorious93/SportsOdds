@@ -76,6 +76,7 @@ The handoff had not been updated since #12. This is the current picture for Chat
 1. ~~Make `thin_margin` relative to the line?~~ Decided in #79: max(0.5, 10% of line).
 2–4. Decided in #82 (delegated to Claude): freshness stays 30 min / 2 h; same-player and same-game comparisons stay refused; the plan on main wins over #48, and #48's register is kept as [UPSTREAM_DECISION_REGISTER.md](UPSTREAM_DECISION_REGISTER.md). Also decided in #82: NFL schedule source is the nflverse-data `schedules` release (CC BY 4.0), with source-scoped team and game IDs.
 5. **NFL availability for healthy players.** The `injury` and `availability` checks need a report for that player and game. Official NFL injury reports list only injured players, so an unlisted healthy player can never pass and NFL candidates almost never qualify. Decided in #94 and built in `nflverse_injuries`: a player who is `ACT` on a pre-game weekly roster and absent from that team's captured pre-game injury report counts as `available`.
+6. **NFL lines and news sources** (delegated to Claude, 2026-12-07). Lines: The Odds API free Starter plan, consensus point across US bookmakers, offline admission-gated import in `odds_api_nfl.py` (#97). News: open. Brave Search's pricing FAQ says storing results needs a custom plan, which conflicts with stored news items; no free source with storage rights is verified yet.
 
 ## Update — SportsOdds coverage publication (ChatGPT)
 

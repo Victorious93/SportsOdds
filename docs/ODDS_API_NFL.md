@@ -1,0 +1,71 @@
+# NFL player-prop lines from The Odds API (issue #97)
+
+`sportsodds/odds_api_nfl.py` imports one saved event-odds response into `line_snapshots`. It needs no network access and no key. Fetching the response is a later step through the existing ingest and transport gates.
+
+## Source and terms
+
+Checked on 2026-12-07 against the provider's own pages.
+
+| Item | What the docs say |
+|---|---|
+| Endpoint | `GET https://api.the-odds-api.com/v4/sports/americanfootball_nfl/events/{eventId}/odds?regions=us&markets=...&oddsFormat=american` |
+| Event list | `GET /v4/sports/americanfootball_nfl/events`, which uses no quota |
+| Key | `apiKey` query parameter or `x-api-key` header. We use the header, because the transport refuses credential-like query parameters. |
+| Cost | Unique markets returned x regions. No events returned means no cost. The quota headers are `x-requests-remaining`, `x-requests-used` and `x-requests-last`. |
+| Free plan | Starter: 500 credits a month. Historical player props are on paid plans only. |
+| Terms | Storing, displaying, research and derived values are permitted. Reselling or redistributing the raw feed is prohibited. Attribution is not required. |
+
+With all 11 mapped markets, one game snapshot costs about 11 credits. That is about 45 snapshots a month on the free plan. No paid plan is used without owner approval.
+
+## Admission
+
+| Field | Value |
+|---|---|
+| `source_id` | `the-odds-api-event-odds` |
+| `purpose` | `nfl-player-prop-lines` |
+| `provider_id` | `the_odds_api` |
+
+Body: the response JSON, up to 4 MiB.
+
+## Market map
+
+| Market key | nflverse metric |
+|---|---|
+| `player_pass_attempts` | `attempts` |
+| `player_pass_completions` | `completions` |
+| `player_pass_interceptions` | `passing_interceptions` |
+| `player_pass_tds` | `passing_tds` |
+| `player_pass_yds` | `passing_yards` |
+| `player_receptions` | `receptions` |
+| `player_reception_tds` | `receiving_tds` |
+| `player_reception_yds` | `receiving_yards` |
+| `player_rush_attempts` | `carries` |
+| `player_rush_tds` | `rushing_tds` |
+| `player_rush_yds` | `rushing_yards` |
+
+`targets` has no market. Other market keys, including alternates and Yes/No markets, are counted and skipped.
+
+## Which line is recorded
+
+No single bookmaker is verifiably the most accurate, so the importer records the consensus: the point offered by the most bookmakers in the snapshot.
+
+- A bookmaker counts for a player and market only if it offers exactly one Over and one Under, at the same point. Otherwise that entry is quarantined.
+- If two points are tied for most bookmakers, no line is recorded. The tie is reported in `no_consensus`.
+- Prices are checked to be numbers but are not stored. The store keeps lines only.
+
+## Mapping rules
+
+Matching is exact, never fuzzy.
+
+- **Teams.** Full names must be in `TEAMS`, which holds the nflverse `teams_colors_logos.csv` names for the 32 codes used in 2025–2026. Anything else rejects the response.
+- **Game.** Exactly one stored nflverse game must have the same home and away teams, with a kickoff within 12 hours of `commence_time`. The docs say `commence_time` can differ from the official start.
+- **Player.** The outcome `description` must equal the name of exactly one player on that game's nflverse roster known at acquisition, after NFKC normalisation, casefolding and whitespace collapsing. Otherwise the name is listed in `unmatched_players` and no line is recorded for it.
+  - The same applies when two spellings resolve to one player.
+  - Suffix or nickname differences, such as "Jr.", are therefore not matched. A verified alias table would be a separate change.
+
+## Timing
+
+- Lines are recorded at the grant's acquisition time.
+- A market `last_update` later than the acquisition time rejects the response.
+- A game that had started by acquisition rejects the response, so lines are pre-game only.
+- A snapshot can be imported once.
