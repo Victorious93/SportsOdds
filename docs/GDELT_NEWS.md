@@ -7,3 +7,13 @@ GDELT is a candidate for the free news-discovery gap noted in Claude's #98 hando
 - **Timing:** `seendate` is GDELT's index/seen timestamp, not independently verified publication time. For any future archival use, actual retrieval is the evidence cutoff. Links are discovery leads, not eligibility evidence.
 - **Current status:** no app autoload, provider activation, credential, store write, background fetch or Android work. A bounded public API probe returned HTTP 503 from this environment; fixture tests exercise the published response shape, not live success. No retries or production traffic.
 - **Next:** confirm a live response, documented operating limits and rights for the exact metadata, then route any enablement through the existing server-owned per-session authorization, budget and pacing gates. Require independent evidence review before creating any news check. Keep all publishers' URLs out of automatic fetch paths.
+
+## Preview a saved response offline
+
+If an authorized environment already captured a response, inspect the links without turning the provider on:
+
+```sh
+python -m sportsodds.gdelt_news ./doc-response.json --retrieved-at '<actual-acquisition-time-with-offset>'
+```
+
+Use the capture time recorded at download, not the time the preview is run. The command reads at most 256 KiB plus one byte, prints only attributable discovery metadata, and exits nonzero without JSON on invalid input. It does not fetch anything, create a news check, or write to the database.
