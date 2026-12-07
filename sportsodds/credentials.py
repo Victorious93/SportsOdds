@@ -29,6 +29,19 @@ class Binding:
     environment_name: str
     bearer: bool = False
 
+_ID_SEGMENT = "[a-z0-9]{1,64}"
+
+
+def _path_matches(bound: str, actual: str) -> bool:
+    """Exact match, except that a whole ``{id}`` segment in the bound path
+    matches one lowercase alphanumeric segment of 1-64 characters."""
+    if "{id}" not in bound:
+        return actual == bound
+    pattern = "/".join(_ID_SEGMENT if seg == "{id}" else re.escape(seg)
+                       for seg in bound.split("/"))
+    return re.fullmatch(pattern, actual) is not None
+
+
 class EnvironmentCredentials:
     def __init__(self, bindings: list[Binding], environment: Mapping[str, str] | None = None):
         by_key = {}
@@ -36,7 +49,7 @@ class EnvironmentCredentials:
             key = (b.tenant_id, b.profile_id, b.operation)
             if (key in by_key or not all((*key, b.provider_id, b.credential_ref))
                     or not re.fullmatch(r"[a-z0-9]+(?:[.-][a-z0-9]+)*", b.host)
-                    or not re.fullmatch(r"/[A-Za-z0-9/_-]+", b.path)
+                    or not re.fullmatch(r"(?:/(?:[A-Za-z0-9_-]+|\{id\}))+", b.path)
                     or not re.fullmatch(r"[A-Za-z0-9-]+", b.header)
                     or b.header.lower() in {"host","content-length","transfer-encoding","connection",
                                              "cookie","proxy-authorization","x-request-id","user-agent","accept"}
@@ -54,7 +67,7 @@ class EnvironmentCredentials:
             raise CredentialError("credential binding unavailable")
         try:
             p = urlsplit(request.url)
-            valid = (p.scheme == "https" and p.netloc == b.host and p.path == b.path
+            valid = (p.scheme == "https" and p.netloc == b.host and _path_matches(b.path, p.path)
                      and not p.fragment and not p.username and not p.password)
         except ValueError:
             valid = False
