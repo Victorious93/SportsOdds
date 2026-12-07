@@ -80,3 +80,7 @@ The handoff had not been updated since #12. This is the current picture for Chat
 
 [The offline coverage publisher](MANIFEST_IMPORT.md) connects tenant/session-specific offline admission to Claude's strict replay archive without modifying NFL stats import or mobile build tooling. It timestamps new publications at admission time rather than making later evidence retrospectively available. Current tests use only synthetic coverage fixtures. A real authorized independent producer remains next.
 5. **NFL availability for healthy players.** The `injury` and `availability` checks need a report for that player and game. Official NFL injury reports list only injured players, so an unlisted healthy player can never pass and NFL candidates almost never qualify. Decided in #94 and built in `nflverse_injuries`: a player who is `ACT` on a pre-game weekly roster and absent from that team's captured pre-game injury report counts as `available`.
+
+## Update — archived mobile research (ChatGPT)
+
+The [mobile evidence API](MOBILE_RESEARCH_API.md) can read the same approved manifest archive used by Claude's strict replay. Set the archive path with a selector-only v2 catalog; archive mode refuses inline coverage and later or older fallback. Tested with synthetic admitted artifacts through the HTTP route, not with licensed provider data. No Android build or code changes.

@@ -2,9 +2,15 @@
 
 `GET /v1/research/{game_id}` extends the [mobile FastAPI preview](MOBILE_READINESS.md). It is read-only and uses the existing owner bearer token. The route takes only a game ID, and rejects query parameters. It does not take client-supplied cutoff, player, metric, eligibility attestations, role, or comparison instructions. It does not call providers or show a probability.
 
-## Supply trusted coverage separately
+## Recommended: read the approved point-in-time archive
 
-Set `SPORTSODDS_RESEARCH_CATALOG` to a service-account-readable JSON file on the server. Keep it outside the repo and restrict who can replace it. Publish replacements atomically. The service bounds the catalog and opens the existing evidence database read-only. Catalog entries must come from an independently verified coverage source; generating them from the set of stored statistics would turn missing games into false passes. No such producer is supplied or enabled by this slice.
+Set `SPORTSODDS_RESEARCH_ARCHIVE` to an existing, privately permissioned [coverage archive](MANIFEST_STORE.md) and `SPORTSODDS_RESEARCH_CATALOG` to a selector-only JSON file. The selector catalog has `{"version": 2, "reports": {...}}`. Each game record contains **exactly** `player_id`, `sport`, `season`, `scope`, `metric`, `direction`, and a timezone-aware pre-game `cutoff`. Publish catalog changes atomically. The archive is opened read-only and the service evaluates only the revision for that exact cutoff known by that cutoff, using the same strict code as replay. It never substitutes an earlier cutoff, adopts post-cutoff corrections, or accepts inline manifest fields. Missing/corrupt records return 503; no archived evidence is recreated from stats. The response also includes opaque `coverage_revision_id` and `coverage_known_at`.
+
+Use the [authorized coverage publisher](MANIFEST_IMPORT.md) with tenant- and purpose-bound grants and an independently verified source. The archive filesystem remains part of the operator trust boundary. This API is still single-owner, and should only be configured with that owner's archive. No live collector is enabled.
+
+## Legacy: supply separately verified inline coverage
+
+If no archive is configured, the existing v1 preview remains available for a service-account-readable JSON file configured as `SPORTSODDS_RESEARCH_CATALOG`. v1 is refused when an archive is configured; v2 is refused without an archive. Keep it outside the repo and restrict who can replace it. Publish replacements atomically. The service bounds the catalog and opens the existing evidence database read-only. Catalog entries must come from an independently verified coverage source; generating them from the set of stored statistics would turn missing games into false passes. No such producer is supplied or enabled by this slice.
 
 The catalog root is `{"version": 1, "reports": {...}}`; keys inside `reports` are canonical target-game IDs, with one report per game. A report has:
 
@@ -16,4 +22,4 @@ The catalog root is `{"version": 1, "reports": {...}}`; keys inside `reports` ar
 
 A qualified result is labeled **qualified at cutoff**, not currently qualified; report mode is always a stored pre-game snapshot and `live_verified` is always false. The existing strict engine checks the newest eligible 15 games, at least 13 historical hits, the line and context freshness at the specified cutoff, and availability. Incomplete evidence withholds qualification. A stale line blocks qualification. Opaque fetch IDs for the line and metric history and context timestamps are returned; raw server paths, catalog source strings, private provider URLs, and credentials are not. Context provenance remains limited to timestamps. This route does not silently fall back to legacy report or comparison paths.
 
-Without the catalog, or when the catalog/store conflicts, responds 503. An unregistered game responds 404. No configured provider collector, current data guarantee, user-specific report access, or Android build is part of this preview. Future work: independently verified catalog publishing, scoped end-user access, authorized live ingestion and Compose report screens.
+Without the catalog, or when the catalog/store conflicts, responds 503. An unregistered game responds 404. No configured provider collector, current data guarantee, user-specific report access, or Android build is part of this preview. Remaining: real licensed independent coverage production, scoped end-user access, authorized live ingestion, and Android verification after the build hold.
