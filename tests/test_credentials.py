@@ -55,3 +55,18 @@ class CredentialTests(unittest.TestCase):
                 EnvironmentCredentials([b],self.env)
         with self.assertRaises(CredentialError):
             EnvironmentCredentials([self.b,self.b],self.env)
+
+    def test_id_segment_binding(self):
+        b = replace(self.b, path="/v4/sports/americanfootball_nfl/events/{id}/odds",
+                    header="x-api-key", bearer=False)
+        v = EnvironmentCredentials([b], self.env)
+        base = "https://api.example.test/v4/sports/americanfootball_nfl/events/"
+        r = v.prepare(self.p, "stats", replace(self.r, url=base + "a512a48a58c4/odds?regions=us"))
+        self.assertEqual((r.credential_header, r.credential), ("x-api-key", "synthetic-secret"))
+        for tail in ("/odds", "A512/odds", "a5/b6/odds", "a512/odds/x", "a512/oddsx",
+                     "../odds", "a512%2Fx/odds", "x" * 65 + "/odds"):
+            with self.subTest(tail), self.assertRaises(CredentialError):
+                v.prepare(self.p, "stats", replace(self.r, url=base + tail))
+        for path in ("/v4/{id}x", "/v4/{ID}", "/v4/{id/x"):
+            with self.assertRaises(CredentialError):
+                EnvironmentCredentials([replace(b, path=path)], self.env)

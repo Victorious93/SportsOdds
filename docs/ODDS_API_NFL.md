@@ -98,3 +98,34 @@ The whole list is refused when:
 - its structure is malformed;
 - an event ID is invalid or repeated;
 - two events map to the same game.
+
+## Live fetch (#101)
+
+`fetch_events(...)` and `fetch_props(...)` run through the shared dispatch gate (`ingest._dispatch`). That gate checks, in order:
+1. session and profile access, including the operation being on the profile;
+2. provider preflight;
+3. a credential bound to the exact host and path;
+4. pacing;
+5. atomic quota reservation.
+
+No request runs unless all five pass. There is no fallback to another account.
+
+**Profile:** only free-tier `the_odds_api` profiles are accepted.
+
+**Operations and credential binding paths:**
+
+| Operation | Binding path | Units reserved |
+|---|---|---|
+| `odds.nfl.events` | `/v4/sports/americanfootball_nfl/events` | 1 (the docs say the call is free; 1 is a conservative reservation) |
+| `odds.nfl.player_props` | `/v4/sports/americanfootball_nfl/events/{id}/odds` | markets × regions, the documented upper bound |
+
+**Credential bindings:** a binding path may contain whole `{id}` segments. Each matches one segment of 1–64 lowercase letters or digits, and every other part must match exactly. The key is sent in the `x-api-key` header from a `SPORTSODDS_SECRET_*` server environment variable, never in the URL or the repository.
+
+**Request:** `regions=us`, only markets from the mapped table, `oddsFormat=american`.
+
+**Recording:** lines are recorded by `record_event_odds` at the retrieval time. A response for a different event, or one the importer refuses, records nothing. Its reserved units stay spent.
+
+**Live use still needs:**
+- an operator-provisioned profile, binding, quota scope and pacing scope;
+- the owner's market choice (see the budget table);
+- the API key, saved by the owner in the environment's secure credential form.

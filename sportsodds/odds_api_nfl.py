@@ -29,7 +29,11 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 
+from . import transport
 from .artifacts import ArtifactAdmission
+from .ingest import Outcome, Result, _dispatch, _utcnow
+from .providers import Kind
+from .session_policy import AccessTier, Result as Access
 from .history import Sport
 from .nflverse_schedule import team_id as scoped_team_id
 from .nflverse_stats import PROVIDER_ID as NFLVERSE_PROVIDER
@@ -358,3 +362,93 @@ def match_events(store, body: bytes) -> EventMatch:
         raise OddsRejected("two events map to one stored game")
     return EventMatch(tuple(sorted(matched, key=lambda m: (m[2], m[0]))), tuple(unmatched),
                       quarantined)
+
+
+# --- Live fetch (issue #101) ------------------------------------------------
+# Requests are built here from typed inputs only; the shared dispatch gate
+# (session/profile access, provider preflight, credentials bound to the exact
+# host and path, pacing, atomic quota reservation) decides whether one runs.
+HOST = "api.the-odds-api.com"
+EVENTS_OPERATION = "odds.nfl.events"
+PROPS_OPERATION = "odds.nfl.player_props"
+EVENTS_PATH = f"/v4/sports/{SPORT_KEY}/events"
+PROPS_PATH = f"/v4/sports/{SPORT_KEY}/events/{{id}}/odds"   # credential binding path
+REGIONS = ("us",)
+_EVENT_ID = re.compile(r"[a-z0-9]{1,64}")
+
+
+def events_request() -> transport.Request:
+    """No-cost events list (per the docs); reserved as 1 unit, conservatively."""
+    return transport.Request(f"https://{HOST}{EVENTS_PATH}?dateFormat=iso",
+                             frozenset({HOST}), max_bytes=MAX_BYTES)
+
+
+def props_request(event_id: str, markets: tuple[str, ...]) -> transport.Request:
+    if not isinstance(event_id, str) or not _EVENT_ID.fullmatch(event_id):
+        raise ValueError("invalid event id")
+    if (not isinstance(markets, tuple) or not markets or len(set(markets)) != len(markets)
+            or any(m not in MARKETS for m in markets)):
+        raise ValueError("markets must be distinct mapped market keys")
+    query = (f"regions={','.join(REGIONS)}&markets={','.join(markets)}"
+             "&oddsFormat=american&dateFormat=iso")
+    return transport.Request(f"https://{HOST}/v4/sports/{SPORT_KEY}/events/{event_id}/odds?{query}",
+                             frozenset({HOST}), max_bytes=MAX_BYTES)
+
+
+def props_units(markets: tuple[str, ...]) -> int:
+    """Documented cost: unique markets returned x regions. Reserved as the
+    upper bound (every requested market returned)."""
+    return len(markets) * len(REGIONS)
+
+
+def _checked_profile(store, profile_id):
+    profile = store.load_profile(profile_id)
+    if profile is None or profile.provider_id != PROVIDER_ID or profile.tier is not AccessTier.FREE:
+        return None
+    return profile
+
+
+def fetch_events(store, session_id: str, profile_id: str, period: str, *, credentials, pacer,
+                 get=transport.get, clock=_utcnow):
+    """Fetch the events list and map it to stored games. Returns
+    (dispatch Result, EventMatch or None). Free-tier profiles only."""
+    profile = _checked_profile(store, profile_id)
+    if profile is None:
+        return Result(Outcome.ACCESS_DENIED, Access.DENIED), None
+    found = {}
+
+    def persist(body, retrieved_at, source_ref, provider_id):
+        if provider_id != PROVIDER_ID:
+            raise ValueError("provider mismatch")
+        found["match"] = match_events(store, body)
+        return None, len(found["match"].matched)
+
+    result = _dispatch(store, session_id, profile_id, EVENTS_OPERATION, Kind.PROJECTIONS, period,
+                       1, events_request(), persist, credentials=credentials, pacer=pacer,
+                       expected_profile=profile, get=get, clock=clock)
+    return result, found.get("match")
+
+
+def fetch_props(store, session_id: str, profile_id: str, period: str, event_id: str,
+                markets: tuple[str, ...], *, credentials, pacer, get=transport.get, clock=_utcnow):
+    """Fetch one event's player props and record consensus lines at the
+    retrieval time. Returns (dispatch Result, OddsImport or None)."""
+    profile = _checked_profile(store, profile_id)
+    if profile is None:
+        return Result(Outcome.ACCESS_DENIED, Access.DENIED), None
+    request = props_request(event_id, markets)
+    found = {}
+
+    def persist(body, retrieved_at, source_ref, provider_id):
+        if provider_id != PROVIDER_ID:
+            raise ValueError("provider mismatch")
+        parsed = parse_event_odds(body)
+        if parsed.event_id != event_id:
+            raise ValueError("response is for another event")
+        found["import"] = record_event_odds(store, body, retrieved_at, source_ref)
+        return found["import"].fetch_id, found["import"].recorded
+
+    result = _dispatch(store, session_id, profile_id, PROPS_OPERATION, Kind.PROJECTIONS, period,
+                       props_units(markets), request, persist, credentials=credentials,
+                       pacer=pacer, expected_profile=profile, get=get, clock=clock)
+    return result, found.get("import")

@@ -1,4 +1,5 @@
 import hashlib
+from dataclasses import replace
 import json
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -11,6 +12,11 @@ from sportsodds.artifacts import ArtifactAdmission, ArtifactGrant
 from sportsodds.odds_api_nfl import OddsRejected, consensus, import_event_odds, parse_event_odds
 from sportsodds.session_policy import Session
 from sportsodds.store import Store
+from sportsodds.credentials import Binding, EnvironmentCredentials
+from sportsodds.ingest import Outcome
+from sportsodds.pacing import RequestPacer
+from sportsodds.session_policy import AccessTier, ConnectionType, Profile
+from sportsodds.transport import Response
 
 NOW = datetime(2026, 12, 6, 12, tzinfo=timezone.utc)
 ACQ = NOW - timedelta(hours=1)
@@ -200,6 +206,81 @@ class EventListTests(unittest.TestCase):
         twice = events(ok, ("e9", "2026-12-13T21:40:00Z", *ok[2:]))
         with self.assertRaises(OddsRejected):
             oa.match_events(self.s, twice)
+
+
+class LiveFetchTests(unittest.TestCase):
+    setUp_fixture, approve = ImportTests.setUp, ImportTests.approve   # fixtures only
+    MARKETS = ("player_pass_yds", "player_receptions")
+
+    def setUp(self):
+        self.setUp_fixture()
+        self.pacer = RequestPacer(clock=lambda: NOW)
+        self.addCleanup(self.pacer.close)
+        self.profile = Profile("p", "t", "the_odds_api", ConnectionType.API, AccessTier.FREE,
+                               "ref", "acct", True, True,
+                               frozenset({oa.EVENTS_OPERATION, oa.PROPS_OPERATION}))
+        self.s.save_profile(self.profile)
+        self.s.save_session(Session("s", "t", frozenset({"p"}), True))
+        self.s.configure_quota("the_odds_api", "acct", True, True, 500)
+        self.pacer.configure("the_odds_api", "acct", 30)
+        self.creds = EnvironmentCredentials(
+            [Binding("t", "p", "the_odds_api", "ref", op, oa.HOST, path, "x-api-key",
+                     "SPORTSODDS_SECRET_ODDS")
+             for op, path in ((oa.EVENTS_OPERATION, oa.EVENTS_PATH),
+                              (oa.PROPS_OPERATION, oa.PROPS_PATH))],
+            {"SPORTSODDS_SECRET_ODDS": "fixture-key"})
+        self.calls, self.reply = [], b""
+
+    def get(self, req):
+        self.calls.append(req)
+        return Response(req.request_id, req.url, 200, self.reply)
+
+    def used(self):
+        return self.s.used("the_odds_api", "acct", "2026-12")
+
+    def props(self, event_id="e1", markets=MARKETS):
+        return oa.fetch_props(self.s, "s", "p", "2026-12", event_id, markets,
+                              credentials=self.creds, pacer=self.pacer, get=self.get,
+                              clock=lambda: NOW)
+
+    def test_events_then_props(self):
+        self.reply = events(("e1", "2026-12-13T21:30:00Z", "Kansas City Chiefs",
+                             "Philadelphia Eagles"))
+        r, m = oa.fetch_events(self.s, "s", "p", "2026-12", credentials=self.creds,
+                               pacer=self.pacer, get=self.get, clock=lambda: NOW)
+        self.assertEqual((r.outcome, [x[0] for x in m.matched], self.used()),
+                         (Outcome.RECORDED, ["e1"], 1))
+        self.reply = event([("dk", [market("player_pass_yds", ou("Test Passer", 245.5))]),
+                            ("fd", [market("player_pass_yds", ou("Test Passer", 245.5))])])
+        r, imp = self.props()
+        self.assertEqual((r.outcome, imp.recorded, self.used()), (Outcome.RECORDED, 1, 3))
+        req = self.calls[-1]
+        self.assertEqual((req.credential_header, req.credential), ("x-api-key", "fixture-key"))
+        self.assertEqual(req.url, "https://api.the-odds-api.com/v4/sports/americanfootball_nfl/"
+                         "events/e1/odds?regions=us&markets=player_pass_yds,player_receptions"
+                         "&oddsFormat=american&dateFormat=iso")
+        self.assertEqual(self.s.latest_line("nflverse:nfl:player:00-0000001", GAME,
+                                            "passing_yards", NOW)[:2], (Decimal("245.5"), NOW))
+
+    def test_denials_and_failures(self):
+        self.reply = event([("dk", [market("player_pass_yds", ou("Test Passer", 245.5))])])
+        r, imp = self.props(event_id="e2")          # response names another event
+        self.assertEqual((r.outcome, imp, self.used()), (Outcome.PARSE_ERROR, None, 2))
+        self.assertIsNone(self.s.latest_line("nflverse:nfl:player:00-0000001", GAME,
+                                             "passing_yards", NOW))
+        calls = len(self.calls)
+        for profile in (replace(self.profile, tier=AccessTier.PAID),
+                        replace(self.profile, operations=frozenset({oa.EVENTS_OPERATION}))):
+            self.s.save_profile(profile)
+            self.assertEqual(self.props()[0].outcome, Outcome.ACCESS_DENIED)
+        self.s.save_profile(self.profile)
+        self.s.configure_quota("the_odds_api", "acct", True, True, 3)
+        self.assertNotEqual(self.props()[0].outcome, Outcome.RECORDED)   # 2 + 2 > 3
+        self.assertEqual(len(self.calls), calls)
+        for bad in (("E1", self.MARKETS), ("e1", ()), ("e1", ("player_anytime_td",)),
+                    ("e1", ("player_pass_yds", "player_pass_yds"))):
+            with self.assertRaises(ValueError):
+                oa.props_request(*bad)
 
 
 if __name__ == "__main__":
