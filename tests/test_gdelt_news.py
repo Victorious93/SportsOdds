@@ -1,4 +1,8 @@
 import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
 import unittest
 from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlsplit
@@ -63,3 +67,30 @@ class GdeltDiscoveryTest(unittest.TestCase):
                     "https://a.example.com\\@fake.example.com", "javascript:alert(1)"):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 parse_discovery(body(sample(url=url)), retrieved_at=NOW)
+
+    def test_offline_preview_outputs_only_attributed_links_and_actual_acquisition_time(self):
+        def run_preview(path, timestamp):
+            return subprocess.run([
+                sys.executable, "-m", "sportsodds.gdelt_news", str(path), "--retrieved-at", timestamp,
+            ], capture_output=True, text=True, timeout=5, check=False)
+
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "sample.json"
+            path.write_bytes(body(sample()))
+            good = run_preview(path, "2026-12-07T11:00:00-05:00")
+            self.assertEqual(0, good.returncode, good.stderr)
+            result = json.loads(good.stdout)
+            self.assertTrue(result["discovery_only"])
+            self.assertEqual("https://www.gdeltproject.org/", result["attribution_url"])
+            self.assertEqual(NOW.isoformat(), result["retrieved_at"])
+            self.assertEqual("https://sports.example.com/story", result["links"][0]["url"])
+            self.assertNotIn("Not retained", good.stdout)
+            for wrong_time in ("2026-12-07T16:00:00", "2026-12-07T11:00:00Z"):
+                result = run_preview(path, wrong_time)
+                self.assertNotEqual(0, result.returncode)
+                self.assertEqual("", result.stdout)
+            path.write_bytes(b"sensitive untrusted payload")
+            bad = run_preview(path, NOW.isoformat())
+            self.assertNotEqual(0, bad.returncode)
+            self.assertEqual("", bad.stdout)
+            self.assertNotIn("sensitive", bad.stderr)
