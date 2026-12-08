@@ -1,6 +1,8 @@
 import hashlib
 from dataclasses import replace
 import json
+import sqlite3
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -11,7 +13,9 @@ from sportsodds import odds_api_nfl as oa
 from sportsodds.artifacts import ArtifactAdmission, ArtifactGrant
 from sportsodds.odds_api_nfl import OddsRejected, consensus, import_event_odds, parse_event_odds
 from sportsodds.session_policy import Session
-from sportsodds.store import Store
+from sportsodds.store import SCHEMA, Store
+from sportsodds.precision import Direction
+from sportsodds.report import candidate_report
 from sportsodds.credentials import Binding, EnvironmentCredentials
 from sportsodds.ingest import Outcome
 from sportsodds.pacing import RequestPacer
@@ -117,7 +121,7 @@ class ImportTests(unittest.TestCase):
         self.approve(gid, oa.SOURCE_ID, oa.PURPOSE, data, acquired=acquired)
         return import_event_odds(self.a, self.s, "t", "s", gid, data, as_of=NOW)
 
-    def test_consensus_lines_recorded_at_acquisition(self):
+    def test_consensus_lines_visible_at_acquisition(self):
         r = self.run_import(event([
             ("dk", [market("player_pass_yds", ou("Test Passer", 245.5) + ou("Same Name", 3.5)),
                     market("player_receptions", ou("JOSÉ  catcher", 5.5) + ou("Nobody", 1.5))]),
@@ -130,9 +134,65 @@ class ImportTests(unittest.TestCase):
         # Two spellings of one player are refused; ambiguous and unknown names too.
         self.assertEqual(r.unmatched_players, ("JOSÉ  catcher", "José Catcher", "Nobody", "Same Name"))
         self.assertEqual(self.s.latest_line("nflverse:nfl:player:00-0000001", GAME, "passing_yards", NOW),
-                         (Decimal("245.5"), ACQ, r.fetch_id))
+                         (Decimal("245.5"), ACQ - timedelta(minutes=30), r.fetch_id))
         self.assertIsNone(self.s.latest_line("nflverse:nfl:player:00-0000001", GAME, "passing_yards",
                                              ACQ - timedelta(seconds=1)))
+
+    def test_latest_download_does_not_make_old_consensus_fresh(self):
+        # Two votes at the winning line. A fresh vote and an unrelated fresh
+        # receptions market cannot hide the old passing yards input.
+        self.run_import(event([
+            ("dk", [market("player_pass_yds", ou("Test Passer", 245.5),
+                           "2026-12-06T10:00:00Z"),
+                    market("player_receptions", ou("José Catcher", 4.5),
+                           "2026-12-06T10:59:00Z")]),
+            ("fd", [market("player_pass_yds", ou("Test Passer", 245.5),
+                           "2026-12-06T10:59:00Z")]),
+        ]))
+        p = "nflverse:nfl:player:00-0000001"
+        self.assertIsNone(self.s.latest_line(p, GAME, "passing_yards", ACQ - timedelta(seconds=1)))
+        report = candidate_report(self.s, p, GAME, "passing_yards", Direction.OVER, ACQ)
+        self.assertIn("stale or future line", report.reasons)
+        self.assertEqual(self.s.latest_line(p, GAME, "passing_yards", ACQ)[1], ACQ - timedelta(hours=1))
+        self.assertEqual(self.s.latest_line("nflverse:nfl:player:00-0000002", GAME, "receptions",
+                                            ACQ)[1], ACQ - timedelta(minutes=1))
+
+    def test_line_ages_from_provider_time_after_download(self):
+        self.run_import(event([("dk", [market("player_pass_yds", ou("Test Passer", 245.5))])]))
+        p = "nflverse:nfl:player:00-0000001"
+        at_limit = candidate_report(self.s, p, GAME, "passing_yards", Direction.OVER, ACQ)
+        after_limit = candidate_report(self.s, p, GAME, "passing_yards", Direction.OVER,
+                                       ACQ + timedelta(seconds=1))
+        self.assertNotIn("stale or future line", at_limit.reasons)
+        self.assertIn("stale or future line", after_limit.reasons)
+
+    def test_legacy_odds_snapshot_is_not_assumed_fresh(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = directory + "/legacy.sqlite"
+            prefix = "    observed_at TEXT,  -- provider time"
+            with sqlite3.connect(path) as db:
+                db.executescript("\n".join(line for line in SCHEMA.splitlines()
+                                            if not line.startswith(prefix)))
+                p = "nflverse:nfl:player:00-0000001"
+                for table in ("teams", "players", "games"):
+                    rows = self.s.db.execute(f"SELECT * FROM {table}").fetchall()
+                    db.executemany(f"INSERT INTO {table} VALUES ({','.join('?' for _ in rows[0])})",
+                                   rows)
+                for ident, provider, metric in ((1, "the_odds_api", "passing_yards"),
+                                               (2, "legacy_fixture", "receptions")):
+                    db.execute("INSERT INTO fetches (fetch_id, provider_id, source_ref, retrieved_at) "
+                               "VALUES (?, ?, 'legacy', ?)", (ident, provider, ACQ.isoformat()))
+                    db.execute("INSERT INTO line_snapshots VALUES (?, ?, ?, '4.5', ?)",
+                               (p, GAME, metric, ident))
+            db.close()
+            for _ in range(2):  # reopening the upgraded store is idempotent
+                store = Store(path)
+                try:
+                    self.assertIsNone(store.latest_line(p, GAME, "passing_yards", NOW))
+                    self.assertEqual(store.latest_line(p, GAME, "receptions", NOW),
+                                     (Decimal("4.5"), ACQ, 2))
+                finally:
+                    store.close()
 
     def test_tie_not_recorded(self):
         r = self.run_import(event([("dk", [market("player_receptions", ou("José Catcher", 4.5))]),
@@ -260,7 +320,7 @@ class LiveFetchTests(unittest.TestCase):
                          "events/e1/odds?regions=us&markets=player_pass_yds,player_receptions"
                          "&oddsFormat=american&dateFormat=iso")
         self.assertEqual(self.s.latest_line("nflverse:nfl:player:00-0000001", GAME,
-                                            "passing_yards", NOW)[:2], (Decimal("245.5"), NOW))
+                                            "passing_yards", NOW)[:2], (Decimal("245.5"), ACQ - timedelta(minutes=30)))
 
     def test_denials_and_failures(self):
         self.reply = event([("dk", [market("player_pass_yds", ou("Test Passer", 245.5))])])
