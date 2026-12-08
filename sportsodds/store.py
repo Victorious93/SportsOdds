@@ -14,6 +14,8 @@ from .history import Observation, Sport
 from .policy import ProviderBudget
 from .session_policy import AccessTier, ConnectionType, Profile, Session
 
+ODDS_API_PROVIDER_ID = "the_odds_api"
+
 SCHEMA = """
 -- One row per provider billing/account quota scope (canonical quota_subject
 -- assigned by trusted administrators), shared by every session and profile
@@ -185,8 +187,9 @@ CREATE TABLE IF NOT EXISTS line_snapshots (
     player_id TEXT NOT NULL REFERENCES players(player_id),
     game_id TEXT NOT NULL REFERENCES games(game_id),
     metric TEXT NOT NULL CHECK (metric <> ''),
-    line TEXT NOT NULL,  -- exact decimal text; observed at the fetch's retrieved_at
+    line TEXT NOT NULL,  -- exact decimal text
     fetch_id INTEGER NOT NULL REFERENCES fetches(fetch_id),
+    observed_at TEXT,  -- provider time, distinct from when we acquired the line
     PRIMARY KEY (player_id, game_id, metric, fetch_id)
 );
 CREATE TABLE IF NOT EXISTS evaluations (
@@ -247,6 +250,12 @@ class Store:
         self.db = sqlite3.connect(path, isolation_level=None, timeout=10)
         self.db.execute("PRAGMA foreign_keys = ON")
         self.db.executescript(SCHEMA)
+        # Upgrade in place without rewriting append-only rows. Serialize the
+        # column check and addition across concurrent opens.
+        with self._tx():
+            if not any(col[1] == "observed_at"
+                       for col in self.db.execute("PRAGMA table_info(line_snapshots)")):
+                self.db.execute("ALTER TABLE line_snapshots ADD COLUMN observed_at TEXT")
 
     def close(self) -> None:
         self.db.close()
@@ -417,7 +426,7 @@ class Store:
 
     # Ingestion -----------------------------------------------------------
     def _record(self, table: str, provider_id: str, source_ref: str, retrieved_at: datetime,
-                rows: list, allow_none: bool) -> int:
+                rows: list, allow_none: bool, line_times: dict | None = None) -> int:
         if not source_ref:
             raise ValueError("source_ref required for provenance")
         for _, _, metric, value in rows:
@@ -435,9 +444,15 @@ class Store:
                     "WHERE p.player_id = ? AND g.game_id = ?", (player_id, game_id)).fetchone()
                 if not ok:
                     raise ValueError(f"unknown or cross-sport player/game {player_id}/{game_id}")
-                self.db.execute(f"INSERT INTO {table} VALUES (?, ?, ?, ?, ?)",
-                                (player_id, game_id, metric,
-                                 None if value is None else str(value), fetch_id))
+                values = (player_id, game_id, metric, None if value is None else str(value), fetch_id)
+                if table == "line_snapshots":
+                    key = (player_id, game_id, metric)
+                    self.db.execute("INSERT INTO line_snapshots "
+                                    "(player_id, game_id, metric, line, fetch_id, observed_at) "
+                                    "VALUES (?, ?, ?, ?, ?, ?)",
+                                    (*values, line_times[key] if line_times is not None else None))
+                else:
+                    self.db.execute(f"INSERT INTO {table} VALUES (?, ?, ?, ?, ?)", values)
             return fetch_id
 
     def record_fetch(self, provider_id: str, source_ref: str, retrieved_at: datetime,
@@ -446,12 +461,24 @@ class Store:
         return self._record("observations", provider_id, source_ref, retrieved_at, rows, True)
 
     def record_lines(self, provider_id: str, source_ref: str, retrieved_at: datetime,
-                     rows: list[tuple[str, str, str, Decimal]]) -> int:
-        """Record one line snapshot response: (player, game, metric, line) rows.
+                     rows: list[tuple[str, str, str, Decimal]], *,
+                     observed_at: dict[tuple[str, str, str], datetime] | None = None) -> int:
+        """Record lines atomically; optional provider timestamps are keyed by player/game/metric.
 
-        Each line is treated as observed at ``retrieved_at``.
+        Adapters with explicit market timestamps must supply them. Other
+        adapters retain retrieval time as their observation time.
         """
-        return self._record("line_snapshots", provider_id, source_ref, retrieved_at, rows, False)
+        if observed_at is None and provider_id == ODDS_API_PROVIDER_ID and rows:
+            raise ValueError("provider observation time required for each Odds API line")
+        times = None
+        if observed_at is not None:
+            if observed_at.keys() != {row[:3] for row in rows}:
+                raise ValueError("provider observation times must match line rows")
+            retrieved = _ts(retrieved_at)
+            times = {key: _ts(at) for key, at in observed_at.items()}
+            if any(at > retrieved for at in times.values()):
+                raise ValueError("line observed after retrieval")
+        return self._record("line_snapshots", provider_id, source_ref, retrieved_at, rows, False, times)
 
     def _latest(self, table: str, column: str, player_id: str, game_id: str, metric: str,
                 as_of: datetime):
@@ -465,8 +492,20 @@ class Store:
     def latest_line(self, player_id: str, game_id: str, metric: str,
                     as_of: datetime) -> tuple[Decimal, datetime, int] | None:
         """Most recent line known at ``as_of``: (line, observed_at, fetch_id)."""
-        row = self._latest("line_snapshots", "line", player_id, game_id, metric, as_of)
-        return None if row is None else (Decimal(row[0]), datetime.fromisoformat(row[1]), row[2])
+        row = self.db.execute(
+            "SELECT l.line, l.observed_at, f.retrieved_at, l.fetch_id, f.provider_id "
+            "FROM line_snapshots l JOIN fetches f USING (fetch_id) "
+            "WHERE l.player_id = ? AND l.game_id = ? AND l.metric = ? AND f.retrieved_at <= ? "
+            "ORDER BY f.retrieved_at DESC, l.fetch_id DESC LIMIT 1",
+            (player_id, game_id, metric, _ts(as_of))).fetchone()
+        if row is None:
+            return None
+        line, observed, retrieved, fetch_id, provider_id = row
+        # Legacy Odds API captures dropped market time. Do not revive an
+        # earlier offer or invent freshness for the most recent capture.
+        if observed is None and provider_id == ODDS_API_PROVIDER_ID:
+            return None
+        return Decimal(line), datetime.fromisoformat(observed or retrieved), fetch_id
 
     def latest_value(self, player_id: str, game_id: str, metric: str,
                      as_of: datetime) -> tuple[Decimal | None, int] | None:
