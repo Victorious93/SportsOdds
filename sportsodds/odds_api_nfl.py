@@ -37,11 +37,11 @@ from .session_policy import AccessTier, Result as Access
 from .history import Sport
 from .nflverse_schedule import team_id as scoped_team_id
 from .nflverse_stats import PROVIDER_ID as NFLVERSE_PROVIDER
-from .store import _ts
+from .store import ODDS_API_PROVIDER_ID, _ts
 
 SOURCE_ID = "the-odds-api-event-odds"
 PURPOSE = "nfl-player-prop-lines"
-PROVIDER_ID = "the_odds_api"
+PROVIDER_ID = ODDS_API_PROVIDER_ID
 SPORT_KEY = "americanfootball_nfl"
 MAX_BYTES = 4 * 1024 * 1024
 KICKOFF_TOLERANCE = timedelta(hours=12)
@@ -114,6 +114,7 @@ class ParsedOdds:
     away_team: str
     # (market key, player name as given) -> {bookmaker key: point}
     offers: dict
+    offer_times: dict                                # (market, player) -> bookmaker -> provider time
     last_update: datetime | None                     # latest market last_update
     skipped_markets: tuple[tuple[str, int], ...]     # unmapped market keys, sorted
     quarantined: tuple[tuple[str, str, str], ...]    # (bookmaker, market, reason)
@@ -145,7 +146,8 @@ def parse_event_odds(body: bytes) -> ParsedOdds:
     books = doc.get("bookmakers")
     if not isinstance(books, list):
         raise OddsRejected("bookmakers must be a list")
-    offers, skipped, quarantined, latest, seen_books = defaultdict(dict), Counter(), [], None, set()
+    offers, offer_times = defaultdict(dict), defaultdict(dict)
+    skipped, quarantined, latest, seen_books = Counter(), [], None, set()
     for book in books:
         if not isinstance(book, dict) or not isinstance(book.get("key"), str) or not _KEY.fullmatch(book["key"]):
             raise OddsRejected("invalid bookmaker")
@@ -190,7 +192,8 @@ def parse_event_odds(body: bytes) -> ParsedOdds:
                     quarantined.append((bkey, mkey, f"{player}: not one Over/Under pair at one point"))
                     continue
                 offers[(mkey, player)][bkey] = got[0][1]
-    return ParsedOdds(event_id, commence, teams[0], teams[1], dict(offers), latest,
+                offer_times[(mkey, player)][bkey] = updated
+    return ParsedOdds(event_id, commence, teams[0], teams[1], dict(offers), dict(offer_times), latest,
                       tuple(sorted(skipped.items())), tuple(quarantined))
 
 
@@ -247,7 +250,7 @@ def _roster_names(db, game_id: str, known_by: str) -> dict:
 def record_event_odds(store, body: bytes, acquired_at: datetime, source_ref: str) -> OddsImport:
     """Parse one event-odds response known at ``acquired_at`` and record its
     consensus lines under ``source_ref``. All or nothing; shared by the
-    admitted-file path below and a future live fetch. ``grant_id`` and
+    admitted-file path and live fetch. ``grant_id`` and
     ``audit_id`` in the result are left empty and 0."""
     if acquired_at.utcoffset() is None or not source_ref:
         raise OddsRejected("aware acquisition time and source_ref required")
@@ -277,13 +280,20 @@ def record_event_odds(store, body: bytes, acquired_at: datetime, source_ref: str
             if line is None:
                 tied.append((name, mkey))
                 continue
-            lines[(ids[0], MARKETS[mkey])] = line
+            # All votes affect the consensus, even those at a losing point.
+            # A new response or unrelated market must not refresh an old vote.
+            observed = min(parsed.offer_times[(mkey, name)].values())
+            lines[(ids[0], MARKETS[mkey])] = (line, observed)
         for pid, given in names.items():
             if len(given) > 1:   # two spellings resolved to one player: refuse both
                 unmatched.update(given)
                 lines = {k: v for k, v in lines.items() if k[0] != pid}
-        rows = [(pid, game_id, metric, line) for (pid, metric), line in sorted(lines.items())]
-        fetch_id = store.record_lines(PROVIDER_ID, source_ref, acquired_at, rows) if rows else None
+        rows = [(pid, game_id, metric, line)
+                for (pid, metric), (line, _) in sorted(lines.items())]
+        observed_at = {(pid, game_id, metric): observed
+                       for (pid, metric), (_, observed) in lines.items()}
+        fetch_id = store.record_lines(PROVIDER_ID, source_ref, acquired_at, rows,
+                                      observed_at=observed_at) if rows else None
     return OddsImport("", 0, game_id, fetch_id, len(rows), tuple(tied),
                       tuple(sorted(unmatched)), parsed.skipped_markets, parsed.quarantined)
 
