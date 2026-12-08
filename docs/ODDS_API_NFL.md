@@ -1,6 +1,6 @@
 # NFL player-prop lines from The Odds API (issue #97)
 
-`sportsodds/odds_api_nfl.py` imports one saved event-odds response into `line_snapshots`. It needs no network access and no key. Fetching the response is a later step through the existing ingest and transport gates.
+`sportsodds/odds_api_nfl.py` imports one saved event-odds response into `line_snapshots`. It needs no network access and no key. Live fetch helpers also exist but require separately provisioned access through the ingest and transport gates.
 
 ## Source and terms
 
@@ -19,13 +19,15 @@ With all 11 mapped markets, one game snapshot costs about 11 credits. That is ab
 
 **Free-plan budget against the real schedule.** Qualification needs a line under 30 minutes old, so each game needs its own snapshot just before kickoff. The 2025 regular season had 58–71 games a month (nflverse schedule). One snapshot per game therefore costs:
 
-| Markets per snapshot | Credits in the busiest month (71 games) | Fits in 500? |
+| Markets per snapshot | Props-only reservation in the 71-game example | Fits in 500 before discovery, retries and holdback? |
 |---|---|---|
 | 11 (all mapped) | 781 | No: about 45 games a month |
 | 7 | 497 | Only just, with no retries |
 | 6 | 426 | Yes, with some headroom |
 
-This is an owner decision, recorded in #101: either fewer markets for every game, or all markets for about two thirds of games, or a paid plan. The figures are upper bounds, because the docs charge only for markets actually returned.
+This is an owner decision, recorded in #101. The figures are upper bounds for props requests; the provider charges only for markets actually returned. SportsOdds also reserves one local unit per events-list call, and reserves the full request cost again for each retry. Six markets for 71 games use 426 units before overhead. If discovery runs separately per game, the local bound is 497, or 503 with one retry. A reusable discovery result can reduce that overhead where its event mappings still apply.
+
+`plan_free_pilot` is an offline planning helper, not a schedule or authorization. For example, with 71 games, six approved markets, five discovery calls, three retry attempts, 500 units remaining and 25 held back, the plan reserves at most 449 units and leaves 26 usable units. Pass the lower remaining balance if local and provider quotas differ, and retain the dispatch gate for actual calls. No live calls or defaults are enabled by the planner.
 
 ## Admission
 

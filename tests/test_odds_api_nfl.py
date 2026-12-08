@@ -268,6 +268,41 @@ class EventListTests(unittest.TestCase):
             oa.match_events(self.s, twice)
 
 
+class PilotBudgetTests(unittest.TestCase):
+    def test_discovery_and_retry_reservations_cannot_disappear(self):
+        markets = tuple(oa.MARKETS)[:6]
+        individually = oa.plan_free_pilot(markets, games=71, discovery_calls=71,
+                                          retry_attempts=1, remaining_units=500)
+        self.assertEqual((individually.scheduled_units, individually.headroom_units,
+                          individually.max_games, individually.fits), (503, -3, 70, False))
+        shared = oa.plan_free_pilot(markets, games=71, discovery_calls=5,
+                                    retry_attempts=3, remaining_units=500, holdback_units=25)
+        self.assertEqual((shared.units_per_snapshot, shared.discovery_units, shared.retry_units,
+                          shared.scheduled_units, shared.headroom_units, shared.max_games,
+                          shared.fits), (6, 5, 18, 449, 26, 75, True))
+
+    def test_exact_cap_and_empty_plan_under_holdback(self):
+        markets = ("player_pass_yds",)
+        args = dict(games=2, discovery_calls=1, retry_attempts=1, remaining_units=4)
+        self.assertTrue(oa.plan_free_pilot(markets, **args).fits)
+        self.assertFalse(oa.plan_free_pilot(markets, holdback_units=1, **args).fits)
+        self.assertFalse(oa.plan_free_pilot(markets, games=0, discovery_calls=0,
+                                          retry_attempts=0, remaining_units=0,
+                                          holdback_units=1).fits)
+
+    def test_invalid_inputs_refused(self):
+        args = dict(games=2, discovery_calls=1, retry_attempts=0, remaining_units=5)
+        markets = ("player_pass_yds",)
+        for key, value in (("games", True), ("discovery_calls", -1),
+                           ("retry_attempts", 0.5), ("remaining_units", "5"),
+                           ("holdback_units", -1)):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                oa.plan_free_pilot(markets, **(args | {key: value}))
+        for bad in ((), ("unknown",), markets * 2, [markets[0]], ([],)):
+            with self.subTest(markets=bad), self.assertRaises(ValueError):
+                oa.plan_free_pilot(bad, **args)
+
+
 class LiveFetchTests(unittest.TestCase):
     setUp_fixture, approve = ImportTests.setUp, ImportTests.approve   # fixtures only
     MARKETS = ("player_pass_yds", "player_receptions")
