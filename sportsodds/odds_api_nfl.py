@@ -384,6 +384,7 @@ PROPS_OPERATION = "odds.nfl.player_props"
 EVENTS_PATH = f"/v4/sports/{SPORT_KEY}/events"
 PROPS_PATH = f"/v4/sports/{SPORT_KEY}/events/{{id}}/odds"   # credential binding path
 REGIONS = ("us",)
+EVENTS_RESERVATION_UNITS = 1  # local reservation, even though the provider does not charge
 _EVENT_ID = re.compile(r"[a-z0-9]{1,64}")
 
 
@@ -393,12 +394,17 @@ def events_request() -> transport.Request:
                              frozenset({HOST}), max_bytes=MAX_BYTES)
 
 
+def _validate_markets(markets: tuple[str, ...]) -> None:
+    if (not isinstance(markets, tuple) or not markets
+            or any(not isinstance(m, str) or m not in MARKETS for m in markets)
+            or len(set(markets)) != len(markets)):
+        raise ValueError("markets must be distinct mapped market keys")
+
+
 def props_request(event_id: str, markets: tuple[str, ...]) -> transport.Request:
     if not isinstance(event_id, str) or not _EVENT_ID.fullmatch(event_id):
         raise ValueError("invalid event id")
-    if (not isinstance(markets, tuple) or not markets or len(set(markets)) != len(markets)
-            or any(m not in MARKETS for m in markets)):
-        raise ValueError("markets must be distinct mapped market keys")
+    _validate_markets(markets)
     query = (f"regions={','.join(REGIONS)}&markets={','.join(markets)}"
              "&oddsFormat=american&dateFormat=iso")
     return transport.Request(f"https://{HOST}/v4/sports/{SPORT_KEY}/events/{event_id}/odds?{query}",
@@ -409,6 +415,43 @@ def props_units(markets: tuple[str, ...]) -> int:
     """Documented cost: unique markets returned x regions. Reserved as the
     upper bound (every requested market returned)."""
     return len(markets) * len(REGIONS)
+
+
+@dataclass(frozen=True)
+class FreePilotBudget:
+    units_per_snapshot: int
+    discovery_units: int
+    retry_units: int
+    scheduled_units: int
+    headroom_units: int
+    max_games: int
+
+    @property
+    def fits(self) -> bool:
+        return self.headroom_units >= 0
+
+
+def plan_free_pilot(markets: tuple[str, ...], *, games: int, discovery_calls: int,
+                    retry_attempts: int, remaining_units: int,
+                    holdback_units: int = 0) -> FreePilotBudget:
+    """Calculate a local reservation bound, without fetching or reserving.
+
+    Budget one snapshot per requested game and each additional retry at the
+    full requested-market rate. The caller supplies remaining quota for
+    the same account and period, using the lower remaining balance if
+    local and provider quotas differ. Holdback is unavailable to the pilot.
+    """
+    _validate_markets(markets)
+    for n in (games, discovery_calls, retry_attempts, remaining_units, holdback_units):
+        if type(n) is not int or n < 0:
+            raise ValueError("budget inputs must be non-negative integers")
+    rate = props_units(markets)
+    discovery = discovery_calls * EVENTS_RESERVATION_UNITS
+    retries = retry_attempts * rate
+    scheduled = games * rate + discovery + retries
+    available = remaining_units - holdback_units
+    return FreePilotBudget(rate, discovery, retries, scheduled, available - scheduled,
+                           max(0, available - discovery - retries) // rate)
 
 
 def _checked_profile(store, profile_id):
@@ -434,7 +477,8 @@ def fetch_events(store, session_id: str, profile_id: str, period: str, *, creden
         return None, len(found["match"].matched)
 
     result = _dispatch(store, session_id, profile_id, EVENTS_OPERATION, Kind.PROJECTIONS, period,
-                       1, events_request(), persist, credentials=credentials, pacer=pacer,
+                       EVENTS_RESERVATION_UNITS, events_request(), persist,
+                       credentials=credentials, pacer=pacer,
                        expected_profile=profile, get=get, clock=clock)
     return result, found.get("match")
 
