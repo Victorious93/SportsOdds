@@ -75,12 +75,14 @@ Matching is exact, never fuzzy.
 
 ## Timing
 
-- Lines are recorded at the grant's acquisition time.
+- A line becomes visible to replay only at acquisition (the grant time or live retrieval time).
+- Freshness uses the oldest market `last_update` among the bookmakers whose valid offers were tallied for that player and market, not the download time. Another market cannot refresh the line. An old line remains recorded for provenance but does not pass the 30-minute qualification gate.
+- Older Odds API snapshots without a stored market time are not treated as known usable lines; their original audit and fetch provenance are unchanged.
 - A market `last_update` later than the acquisition time rejects the response.
 - A game that had started by acquisition rejects the response, so lines are pre-game only.
 - A snapshot can be imported once.
 
-`record_event_odds(store, body, acquired_at, source_ref)` is the shared core. The admitted-file path uses it, and so can a future live fetch, which would pass its own retrieval time and source reference.
+`record_event_odds(store, body, acquired_at, source_ref)` is the shared core. The admitted-file path and live fetch share it; each passes its own acquisition time and source reference.
 
 ## Choosing which events to fetch
 
