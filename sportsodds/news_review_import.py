@@ -95,6 +95,19 @@ class NewsReviewPublisher:
                 known_at = self._admission.clock()
                 if not requested_at <= known_at < grant.expires_at:
                     raise ValueError("publication time outside admission window")
+                # Byte admission is audited separately. Publishing evidence is
+                # a new side effect and must use consent current at commit.
+                if store.db.execute("""
+                    SELECT 1 FROM artifact_grants AS grant
+                    JOIN sessions AS session ON session.session_id = grant.session_id
+                        AND session.tenant_id = grant.tenant_id
+                    WHERE grant.grant_id = ? AND grant.tenant_id = ?
+                      AND grant.session_id = ? AND grant.purpose = ?
+                      AND grant.source_id = ? AND grant.digest = ?
+                      AND grant.revoked_at IS NULL AND session.enabled = 1
+                """, (grant.grant_id, self._tenant, session_id, PURPOSE,
+                      SOURCE_ID, grant.sha256)).fetchone() is None:
+                    raise ValueError("news review approval no longer current")
                 ref = f"admitted:sha256:{grant.sha256}"
                 if store.db.execute("SELECT 1 FROM fetches WHERE provider_id = ? AND source_ref = ? LIMIT 1",
                                     (SOURCE_ID, ref)).fetchone():
