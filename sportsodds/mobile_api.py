@@ -10,7 +10,7 @@ from fastapi import Depends, FastAPI, HTTPException, Path as RoutePath, Query, R
 from fastapi.encoders import jsonable_encoder
 
 from .history import Sport
-from .mobile_research import GAME_ID, ResearchNotFound, ResearchUnavailable, read_research
+from .mobile_research import GAME_ID, ResearchNotFound, ResearchUnavailable, list_registered_research, read_research
 from .mobile_schedule import ScheduleUnavailable, read_schedule
 
 _TOKEN = re.compile(r"[a-zA-Z0-9_-]{43,128}")
@@ -62,6 +62,19 @@ def create_app(db: str | Path, token: str, *, clock=None,
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         return jsonable_encoder(result)
+
+    @app.get("/v1/research", dependencies=[Depends(authorize)])
+    def research_index(request: Request, response: Response):
+        no_store = {"Cache-Control": "no-store"}
+        if request.url.query:
+            raise HTTPException(400, "Invalid research query", headers=no_store)
+        try:
+            index = list_registered_research(catalog, now(), archive_path=archive)
+        except ResearchUnavailable:
+            raise HTTPException(503, "Stored research index unavailable", headers=no_store) from None
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return index
 
     @app.get("/v1/research/{game_id}", dependencies=[Depends(authorize)])
     def research(request: Request, response: Response,
