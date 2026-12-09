@@ -156,6 +156,15 @@ class StrictComparisonTests(Fixture):
         self.assertIsNone(result.comparison)
         self.assertEqual(result.reasons, ("P3/gC/pts: stored context changed; rerun strict report",))
 
+    def test_strict_refuses_a_matchup_correction_at_the_same_timestamp(self):
+        pair = [self.covered("P1"), self.covered("P3")]
+        self.assertEqual(strict_compare(self.s, pair, True).evidence[0].links, ("same_opponent",))
+        self.s.record_participations("prov", "corrected team", AS_OF - H, [("P3", "gC", "BOS")])
+        self.assertEqual(self.covered("P3").context, pair[1].context)
+        result = strict_compare(self.s, pair, True)
+        self.assertIsNone(result.comparison)
+        self.assertEqual(result.reasons, ("P3/gC/pts: stored matchup changed; rerun strict report",))
+
     def test_strict_and_legacy_inputs_do_not_mix(self):
         with self.assertRaises(ValueError):
             strict_compare(self.s, [self.covered("P1"), self.report("P3")], True)
