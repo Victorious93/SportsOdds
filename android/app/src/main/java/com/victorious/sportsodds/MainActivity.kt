@@ -145,6 +145,22 @@ private fun ScheduleScreen() {
             ) {
                 item { Text("SportsOddsAIPlus", style = MaterialTheme.typography.headlineMedium) }
                 item { Text("Schedule notebook · source preview") }
+                if (origin.isNotEmpty() || token.isNotEmpty() || slate != null || notebook != null || error != null) {
+                    item {
+                        TextButton(enabled = !busy, onClick = {
+                            if (!busy) {
+                                closeReport()
+                                origin = ""
+                                token = ""
+                                league = null
+                                slate = null
+                                notebook = null
+                                error = null
+                            }
+                        }) { Text("Clear this session") }
+                        Text("Clears this screen’s token and data. It does not revoke the server token.")
+                    }
+                }
                 item {
                     OutlinedTextField(
                         value = origin, onValueChange = { origin = it.take(512); slate = null; notebook = null; error = null },
