@@ -133,3 +133,26 @@ No request runs unless all five pass. There is no fallback to another account.
 - an operator-provisioned profile, binding, quota scope and pacing scope;
 - the owner's market choice (see the budget table);
 - the API key, saved by the owner in the environment's secure credential form.
+
+## Offline qualification pilot
+
+Run the synthetic integration fixture without a key, network, or Android:
+
+```sh
+python -m unittest discover -s tests -p test_nfl_pipeline.py
+```
+
+It imports a schedule, 16 weekly stat rows, an independent coverage
+manifest, a roster, an injury report and saved consensus lines. The
+strict pre-game report refuses the candidate without qualifying news,
+then accepts it after a separately granted and timely offline review.
+It still refuses a review only published after cutoff or a stale market
+timestamp even when that line was downloaded recently. The fixture uses
+the same strict eligibility gates as stored mobile research, not the
+historical outcome-only backtest.
+
+This proves the synthetic pipeline, not NFL coverage or live data.
+Before a free live pilot, independently verify the eligible-game universe
+and data rights, choose the agreed market subset and quota holdback, and
+provision only the approved session, profile and key described above.
+No live-provider approval or Android build is implied.
