@@ -18,3 +18,14 @@ event, a short window, absent archive evidence, or a selected game without an
 exact BALLDONTLIE ID refuses the batch. The helper does not synthesize a
 coverage list from stats rows, resolve names, build provider requests,
 reserve quota, or authorize a paid endpoint. It has no live configuration.
+
+The server-internal `import_approved_batch` accepts only saved response
+bytes approved through `ArtifactAdmission` for the tenant and session.
+The operator binds the grant to `batch_asset_id(plan, metric)`, the exact
+saved bytes, their verified rights and the covered period. The importer
+recomputes the plan from the private archive, requires the full single
+page, and rejects mismatched or revoked grants and contradictory MLB
+pitching roles. The existing store timestamp records server publication
+so later imports do not appear in earlier replays. A missing metric value
+is still missing, not zero. This path has no endpoint, provider activation,
+or live-data approval; independent participation evidence remains required.
