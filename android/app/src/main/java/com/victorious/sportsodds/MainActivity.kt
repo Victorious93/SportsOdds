@@ -220,14 +220,26 @@ private fun ResearchDetails(report: StoredReport) {
         "not_qualified_at_cutoff" -> "Did not meet the rule at cutoff"
         else -> "Qualification withheld"
     }
+    val formatter = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm XXX")
+    val provenance = report.provenance
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Text("Stored pre-game research", style = MaterialTheme.typography.titleLarge)
-        Text("Snapshot as of ${report.cutoff.format(DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm XXX"))}. Not live.")
+        Text("Snapshot as of ${report.cutoff.format(formatter)}. Not live.")
         Text("Player ID: ${report.player} · Metric: ${report.metric}")
         Text(status, style = MaterialTheme.typography.titleMedium)
         report.hits?.let { Text("$it of 15 historical hits. This is not a future probability.") }
         Text("Coverage complete: ${if (report.coverageComplete) "yes" else "no"}")
         Text("Stored line and statistic references: ${report.sourceCount}")
+        Text("Coverage checked: ${provenance.coverageVerifiedAt.format(formatter)}")
+        if (provenance.coverageRevisionId != null && provenance.coverageKnownAt != null) {
+            Text("Coverage archive #${provenance.coverageRevisionId} · known ${provenance.coverageKnownAt.format(formatter)}")
+        }
+        if (provenance.newsReviewedAt != null) {
+            Text("Stored news review: ${provenance.newsReviewedAt.format(formatter)}")
+            provenance.newsCheckFetchId?.let { Text("News evidence reference #$it") }
+        } else {
+            Text("No verified news review recorded at this cutoff.")
+        }
         report.reasons.forEach { Text(it) }
     }
 }
