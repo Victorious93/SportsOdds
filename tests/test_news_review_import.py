@@ -1,0 +1,94 @@
+import json
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+from unittest import TestCase
+
+from sportsodds.artifacts import ArtifactAdmission, ArtifactGrant
+from sportsodds.history import Sport
+from sportsodds.news_review_import import NewsReviewDenied, NewsReviewPublisher, PURPOSE, SOURCE_ID
+from sportsodds.session_policy import Session
+from sportsodds.store import Store
+
+NOW = datetime(2026, 12, 9, 7, 30, tzinfo=timezone.utc)
+REVIEWED = NOW - timedelta(minutes=12)
+
+
+class ReviewedNewsImportTest(TestCase):
+    def setUp(self):
+        self.store = Store()
+        self.addCleanup(self.store.close)
+        self.store.save_session(Session("operator", "tenant", frozenset(), True))
+        self.store.save_session(Session("other", "tenant", frozenset(), True))
+        self.store.add_player("p1", Sport.NFL, "Synthetic P1")
+        self.store.add_player("p2", Sport.NFL, "Synthetic P2")
+        self.now = NOW
+        self.admission = ArtifactAdmission(self.store, clock=lambda: self.now)
+        self.publisher = NewsReviewPublisher(self.admission, tenant_id="tenant")
+
+    def body(self, players=None, reviewed=REVIEWED):
+        return json.dumps({"version": 1, "reviewed_at": reviewed.isoformat(),
+                           "players": {"p1": "Private synthetic review"} if players is None else players}).encode()
+
+    def approve(self, body, grant_id="grant", source_id=SOURCE_ID, purpose=PURPOSE):
+        grant = ArtifactGrant(
+            grant_id, "tenant", "operator", source_id, "r1", grant_id, purpose,
+            sha256(body).hexdigest(), 65536, "fixture-license", "independent-fixture-review",
+            "reviewer", NOW - timedelta(minutes=2), NOW - timedelta(hours=2),
+            NOW - timedelta(minutes=3), NOW + timedelta(hours=1), True,
+        )
+        self.admission.approve(grant)
+
+    def test_independent_review_is_player_scoped_visible_only_at_publication_and_not_replayed(self):
+        body = self.body()
+        self.approve(body)
+        receipt = self.publisher.publish("operator", "grant", body)
+        self.assertEqual(receipt.known_at, NOW)
+        self.assertIsNone(self.store.latest_news_evidence("p1", NOW - timedelta(microseconds=1)))
+        self.assertEqual(self.store.latest_news_evidence("p1", NOW), (REVIEWED, receipt.fetch_id))
+        self.assertIsNone(self.store.latest_news_evidence("p2", NOW))
+        self.assertEqual(self.store.news_items("p1", NOW), [])
+        source_ref = self.store.db.execute("SELECT source_ref FROM fetches").fetchone()[0]
+        self.assertEqual(source_ref, "admitted:sha256:" + sha256(body).hexdigest())
+        self.assertEqual(self.store.db.execute(
+            "SELECT outcome FROM artifact_admission_audit WHERE audit_id=?", (receipt.admission_audit_id,),
+        ).fetchone(), ("allowed",))
+        self.now += timedelta(minutes=5)
+        self.approve(body, "grant2")
+        with self.assertRaises(NewsReviewDenied):
+            self.publisher.publish("operator", "grant2", body)
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM news_checks").fetchone(), (1,))
+
+    def test_no_grant_wrong_session_digest_purpose_source_or_revoked_are_denied(self):
+        body = self.body()
+        with self.assertRaises(NewsReviewDenied):
+            self.publisher.publish("operator", "grant", body)
+        self.approve(body)
+        self.approve(body, "discovery", source_id="gdelt-discovery")
+        self.approve(body, "coverage", purpose="coverage-manifest")
+        for session, grant, payload in (
+            ("other", "grant", body), ("operator", "grant", body + b" "),
+            ("operator", "discovery", body), ("operator", "coverage", body),
+        ):
+            with self.subTest(grant=grant, session=session), self.assertRaises(NewsReviewDenied):
+                self.publisher.publish(session, grant, payload)
+        self.admission.revoke("tenant", "grant")
+        with self.assertRaises(NewsReviewDenied):
+            self.publisher.publish("operator", "grant", body)
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM fetches").fetchone(), (0,))
+
+    def test_no_discovery_payload_duplicates_invalid_review_time_or_partial_write(self):
+        for ix, body in enumerate((
+            b'{"items":[]}',
+            b'{"version":1,"reviewed_at":"2026-12-09T07:18:00+00:00","players":{"p1":"x","p1":"y"}}',
+            self.body(players={}),
+            self.body(players={"p1": "Valid", "missing": "Must roll back both"}),
+            self.body(players={"p1": " "}),
+            self.body(reviewed=NOW),
+            self.body(reviewed=REVIEWED.replace(tzinfo=None)),
+        )):
+            grant = f"invalid-{ix}"
+            self.approve(body, grant)
+            with self.subTest(grant=grant), self.assertRaises(NewsReviewDenied) as caught:
+                self.publisher.publish("operator", grant, body)
+            self.assertNotIn("missing", str(caught.exception))
+            self.assertEqual(self.store.db.execute("SELECT count(*) FROM fetches").fetchone(), (0,))
