@@ -18,10 +18,16 @@ internal data class Slate(
     val truncated: Boolean = false, val demo: Boolean = false,
 )
 
+internal data class StoredProvenance(
+    val coverageVerifiedAt: OffsetDateTime,
+    val coverageRevisionId: Long?, val coverageKnownAt: OffsetDateTime?,
+    val newsReviewedAt: OffsetDateTime?, val newsCheckFetchId: Long?,
+)
+
 internal data class StoredReport(
     val cutoff: OffsetDateTime, val player: String, val metric: String,
     val status: String, val hits: Int?, val coverageComplete: Boolean,
-    val sourceCount: Int, val reasons: List<String>,
+    val sourceCount: Int, val reasons: List<String>, val provenance: StoredProvenance,
 )
 
 internal class ScheduleFailure(message: String) : Exception(message)
@@ -53,7 +59,8 @@ internal object ScheduleClient {
         }
         val result = JSONObject(request(origin, token, "/v1/research/$gameId", null))
         require(result.getString("mode") == "stored_pre_game_snapshot")
-        require(!result.getBoolean("live_verified") && result.getString("game_id") == gameId)
+        require(result.opt("live_verified") == false && result.getString("game_id") == gameId)
+        val cutoff = OffsetDateTime.parse(result.getString("as_of"))
         val status = result.getString("status")
         require(status in setOf("qualified_at_cutoff", "not_qualified_at_cutoff", "withheld"))
         val q = result.optJSONObject("qualification")
@@ -64,14 +71,44 @@ internal object ScheduleClient {
         }
         val coverage = result.getJSONObject("coverage").getBoolean("complete")
         require(status != "qualified_at_cutoff" || (coverage && hits != null && hits >= 13))
-        val sources = result.getJSONObject("provenance").getJSONArray("line_and_stat_fetch_ids")
+        val provenance = result.getJSONObject("provenance")
+        val sources = provenance.getJSONArray("line_and_stat_fetch_ids")
         val reasonRows = result.getJSONArray("reasons")
         require(sources.length() <= 16 && reasonRows.length() <= 25)
         return StoredReport(
-            OffsetDateTime.parse(result.getString("as_of")), result.getString("player_id").take(128),
+            cutoff, result.getString("player_id").take(128),
             result.getString("metric").take(128), status, hits, coverage, sources.length(),
             List(reasonRows.length()) { reasonRows.getString(it).take(200) },
+            verifiedProvenance(provenance, cutoff),
         )
+    }
+
+    private fun verifiedProvenance(row: JSONObject, cutoff: OffsetDateTime): StoredProvenance {
+        val verified = OffsetDateTime.parse(row.getString("coverage_verified_at"))
+        require(!verified.isAfter(cutoff))
+        val coverageId = optionalEvidenceId(row, "coverage_revision_id")
+        val coverageKnown = if (row.has("coverage_known_at")) {
+            OffsetDateTime.parse(row.getString("coverage_known_at"))
+        } else null
+        require((coverageId == null) == (coverageKnown == null))
+        require(coverageKnown == null || (!coverageKnown.isAfter(cutoff) && !coverageKnown.isBefore(verified)))
+        val checks = row.getJSONObject("context_checked_at")
+        val newsAt = if (checks.has("news")) OffsetDateTime.parse(checks.getString("news")) else null
+        val newsId = optionalEvidenceId(row, "news_check_fetch_id")
+        require(newsId == null || newsAt != null)
+        require(newsAt == null || !newsAt.isAfter(cutoff))
+        return StoredProvenance(verified, coverageId, coverageKnown, newsAt, newsId)
+    }
+
+    private fun optionalEvidenceId(row: JSONObject, key: String): Long? {
+        if (!row.has(key)) return null
+        val value = when (val wire = row.get(key)) {
+            is Int -> wire.toLong()
+            is Long -> wire
+            else -> throw ScheduleFailure("The stored evidence reference is invalid.")
+        }
+        require(value > 0)
+        return value
     }
 
     private fun request(origin: String, token: String, path: String, query: String?): String {
