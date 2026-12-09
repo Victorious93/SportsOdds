@@ -2,6 +2,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from unittest import TestCase
+from unittest.mock import patch
 
 from sportsodds.artifacts import ArtifactAdmission, ArtifactGrant
 from sportsodds.history import Sport
@@ -75,6 +76,35 @@ class ReviewedNewsImportTest(TestCase):
         with self.assertRaises(NewsReviewDenied):
             self.publisher.publish("operator", "grant", body)
         self.assertEqual(self.store.db.execute("SELECT count(*) FROM fetches").fetchone(), (0,))
+
+    def assert_late_consent_denial(self, change):
+        body = self.body()
+        self.approve(body)
+        admit = self.admission.admit
+
+        def admit_then_change(*args, **kwargs):
+            receipt = admit(*args, **kwargs)
+            self.assertTrue(receipt.allowed)
+            change()
+            return receipt
+
+        with patch.object(self.admission, "admit", side_effect=admit_then_change):
+            with self.assertRaises(NewsReviewDenied):
+                self.publisher.publish("operator", "grant", body)
+        self.assertIsNone(self.store.latest_news_evidence("p1", NOW))
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM fetches").fetchone(), (0,))
+        audit = self.store.db.execute("SELECT outcome FROM artifact_admission_audit").fetchone()
+        self.assertEqual(audit, ("allowed",))
+
+    def test_publication_refuses_grant_revoked_after_admission(self):
+        self.assert_late_consent_denial(
+            lambda: self.assertTrue(self.admission.revoke("tenant", "grant"))
+        )
+
+    def test_publication_refuses_session_disabled_after_admission(self):
+        self.assert_late_consent_denial(
+            lambda: self.store.save_session(Session("operator", "tenant", frozenset(), False))
+        )
 
     def test_no_discovery_payload_duplicates_invalid_review_time_or_partial_write(self):
         for ix, body in enumerate((
