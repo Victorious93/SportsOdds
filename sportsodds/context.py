@@ -6,7 +6,7 @@ known at the cutoff:
 - injury, availability: latest availability report for the player and game
 - matchup: latest recorded team for the player in that game (opponent and
   venue follow from the game record)
-- news: latest news check for the player (a check with no items counts)
+- news: latest check with reviewed evidence for the player (unreviewed empty results do not count)
 
 Missing evidence stays missing; nothing is filled in. Freshness limits are
 applied by the caller (``precision.qualify`` uses ``max_check_age``).

@@ -69,7 +69,8 @@ class MobileResearchTest(TestCase):
             store.record_availability("fixture", "fixture:injury", at,
                                       [("p", "target", "available", None)])
             store.record_participations("fixture", "fixture:matchup", at, [("p", "target", "a")])
-            store.record_news("fixture", "fixture:news", at, ["p"], [])
+            store.record_news("fixture", "fixture:news", at, ["p"], [],
+                              reviewed_empty={"p": "Synthetic review."})
             store.record_lines("fixture", "fixture:line", at,
                                [("p", "target", "metric", Decimal("5.0"))])
         finally:

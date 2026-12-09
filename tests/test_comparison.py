@@ -34,7 +34,8 @@ class Fixture(unittest.TestCase):
                            [(p, f"{p}h{i}", "pts", D(20)) for i in range(15)])
             s.record_participations("prov", "roster", AS_OF - H, [(p, game, team)])
             s.record_availability("prov", "inj", AS_OF - H, [(p, game, "available", None)])
-            s.record_news("brave", "news", AS_OF - H, [p], [])
+            s.record_news("fixture", "news", AS_OF - H, [p], [],
+                          reviewed_empty={p: "Synthetic review."})
             s.record_lines("prov", "lines", AS_OF - timedelta(minutes=5), [(p, game, "pts", D("10.5"))])
 
     def report(self, p, metric="pts", direction=Direction.OVER, as_of=AS_OF):

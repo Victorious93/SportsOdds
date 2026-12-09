@@ -118,11 +118,12 @@ CREATE TRIGGER IF NOT EXISTS availability_immutable_u BEFORE UPDATE ON availabil
 BEGIN SELECT RAISE(ABORT, 'availability_reports are append-only'); END;
 CREATE TRIGGER IF NOT EXISTS availability_immutable_d BEFORE DELETE ON availability_reports
 BEGIN SELECT RAISE(ABORT, 'availability_reports are append-only'); END;
--- A news check records that a source was checked for a player, even when it
--- returned no items; items are attributed headlines. All text is untrusted.
+-- Keep checked players for audit. No-item discovery is not evidence without
+-- an explicit review note from a trusted caller. All stored text is untrusted.
 CREATE TABLE IF NOT EXISTS news_checks (
     player_id TEXT NOT NULL REFERENCES players(player_id),
     fetch_id INTEGER NOT NULL REFERENCES fetches(fetch_id),
+    empty_review_note TEXT,
     PRIMARY KEY (player_id, fetch_id)
 );
 CREATE TABLE IF NOT EXISTS news_items (
@@ -133,6 +134,7 @@ CREATE TABLE IF NOT EXISTS news_items (
     published_at TEXT NOT NULL,
     fetch_id INTEGER NOT NULL REFERENCES fetches(fetch_id)
 );
+CREATE INDEX IF NOT EXISTS news_items_by_check ON news_items(player_id, fetch_id);
 CREATE TRIGGER IF NOT EXISTS news_checks_immutable_u BEFORE UPDATE ON news_checks
 BEGIN SELECT RAISE(ABORT, 'news_checks are append-only'); END;
 CREATE TRIGGER IF NOT EXISTS news_checks_immutable_d BEFORE DELETE ON news_checks
@@ -256,6 +258,9 @@ class Store:
             if not any(col[1] == "observed_at"
                        for col in self.db.execute("PRAGMA table_info(line_snapshots)")):
                 self.db.execute("ALTER TABLE line_snapshots ADD COLUMN observed_at TEXT")
+            if not any(col[1] == "empty_review_note"
+                       for col in self.db.execute("PRAGMA table_info(news_checks)")):
+                self.db.execute("ALTER TABLE news_checks ADD COLUMN empty_review_note TEXT")
 
     def close(self) -> None:
         self.db.close()
@@ -660,15 +665,27 @@ class Store:
 
     def record_news(self, provider_id: str, source_ref: str, retrieved_at: datetime,
                     checked_players: list[str],
-                    items: list[tuple[str, str, str, datetime]]) -> int:
-        """Record one news check: the players checked and any (player, headline,
-        https URL, published_at) items found. A check with no items still counts.
+                    items: list[tuple[str, str, str, datetime]], *,
+                    reviewed_empty: dict[str, str] | None = None) -> int:
+        """Record checked players and (player, headline, HTTPS URL, publication time) evidence.
 
-        Every item's player must be among ``checked_players``; items may not be
-        published after ``retrieved_at``. Headlines are single-line, <= 300 chars.
+        This is a trusted ingestion boundary, not a way to approve raw search
+        results. Only trusted callers completing independent review may supply
+        reviewed_empty, with a per-player audit note. Empty results without
+        that note remain audit-only and cannot satisfy qualification.
+        Items must be attributed to a checked player and not postdate retrieval.
         """
         if not source_ref or not checked_players or len(set(checked_players)) != len(checked_players):
             raise ValueError("source_ref and distinct checked players required")
+        if reviewed_empty is not None and not isinstance(reviewed_empty, dict):
+            raise ValueError("reviewed_empty must map player IDs to review notes")
+        notes = {} if reviewed_empty is None else reviewed_empty
+        with_items = {player for player, _, _, _ in items}
+        for player, note in notes.items():
+            if (player not in checked_players or player in with_items
+                    or not isinstance(note, str) or not note.strip() or not note.isprintable()
+                    or len(note) > 300):
+                raise ValueError("invalid no-material-news review")
         with self._tx():
             cur = self.db.execute(
                 "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
@@ -677,7 +694,8 @@ class Store:
             for player_id in checked_players:
                 if not self.db.execute("SELECT 1 FROM players WHERE player_id = ?", (player_id,)).fetchone():
                     raise ValueError(f"unknown player {player_id}")
-                self.db.execute("INSERT INTO news_checks VALUES (?, ?)", (player_id, fetch_id))
+                self.db.execute("INSERT INTO news_checks (player_id, fetch_id, empty_review_note) "
+                                "VALUES (?, ?, ?)", (player_id, fetch_id, notes.get(player_id)))
             for player_id, headline, url, published_at in items:
                 if (player_id not in checked_players or not isinstance(headline, str)
                         or not headline.strip() or len(headline) > 300 or "\n" in headline
@@ -693,7 +711,10 @@ class Store:
     def latest_news_check(self, player_id: str, as_of: datetime) -> datetime | None:
         row = self.db.execute(
             "SELECT MAX(f.retrieved_at) FROM news_checks n JOIN fetches f ON f.fetch_id = n.fetch_id "
-            "WHERE n.player_id = ? AND f.retrieved_at <= ?", (player_id, _ts(as_of))).fetchone()
+            "WHERE n.player_id = ? AND f.retrieved_at <= ? "
+            "AND (n.empty_review_note IS NOT NULL OR EXISTS (SELECT 1 FROM news_items i "
+            "WHERE i.player_id = n.player_id AND i.fetch_id = n.fetch_id))",
+            (player_id, _ts(as_of))).fetchone()
         return None if row[0] is None else datetime.fromisoformat(row[0])
 
     def news_items(self, player_id: str, as_of: datetime, retrieved_after: datetime | None = None

@@ -31,7 +31,8 @@ class NbaReportTests(unittest.TestCase):
     def evidence(self):
         self.s.record_availability("prov", "inj", AS_OF - H, [("P1", "gT", "available", None)])
         self.s.record_participations("prov", "roster", AS_OF - H, [("P1", "gT", "LAL")])
-        self.s.record_news("brave", "news", AS_OF - H, ["P1"], [])
+        self.s.record_news("fixture", "news", AS_OF - H, ["P1"], [],
+                           reviewed_empty={"P1": "Synthetic review."})
         return self.s.record_lines("prov", "lines", AS_OF - timedelta(minutes=5),
                                    [("P1", "gT", "pts", D("10.5"))])
 
