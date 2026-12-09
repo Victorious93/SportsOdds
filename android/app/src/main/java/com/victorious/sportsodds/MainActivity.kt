@@ -43,6 +43,9 @@ private fun ScheduleScreen() {
     var league by remember { mutableStateOf<String?>(null) }
     var slate by remember { mutableStateOf<Slate?>(null) }
     var selected by remember { mutableStateOf<ScheduleGame?>(null) }
+    var notebook by remember { mutableStateOf<List<RegisteredReport>?>(null) }
+    var registered by remember { mutableStateOf<RegisteredReport?>(null) }
+    var loadingNotebook by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var report by remember { mutableStateOf<StoredReport?>(null) }
@@ -60,24 +63,38 @@ private fun ScheduleScreen() {
         evidenceBusy = false
         report = null
         selected = null
+        registered = null
     }
 
-    BackHandler(enabled = selected != null) { closeReport() }
+    BackHandler(enabled = selected != null || registered != null) { closeReport() }
 
     Surface(modifier = Modifier.fillMaxSize()) {
         val game = selected
-        if (game != null) {
+        val registration = registered
+        if (game != null || registration != null) {
+            val gameId = game?.id ?: requireNotNull(registration).id
             LazyColumn(
                 modifier = Modifier.fillMaxSize().safeDrawingPadding(),
                 contentPadding = PaddingValues(20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                item { TextButton(onClick = { closeReport() }) { Text("Back to schedule") } }
-                item { Text(game.sport, style = MaterialTheme.typography.labelLarge) }
-                item { Text("${game.away} at ${game.home}", style = MaterialTheme.typography.headlineMedium) }
                 item {
-                    Text(if (slate?.demo == true) "Example game only. This is not a live matchup."
-                        else "Stored game. Schedule freshness has not been verified.")
+                    TextButton(onClick = { closeReport() }) {
+                        Text(if (registration != null) "Back to notebook" else "Back to schedule")
+                    }
+                }
+                if (registration != null) {
+                    item { Text(registration.sport, style = MaterialTheme.typography.labelLarge) }
+                    item { Text("Game ${registration.id}", style = MaterialTheme.typography.headlineMedium) }
+                    item { Text("Registered cutoff: ${registration.cutoff.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)}") }
+                    item { Text("The registration does not verify coverage or qualification.") }
+                } else if (game != null) {
+                    item { Text(game.sport, style = MaterialTheme.typography.labelLarge) }
+                    item { Text("${game.away} at ${game.home}", style = MaterialTheme.typography.headlineMedium) }
+                    item {
+                        Text(if (slate?.demo == true) "Example game only. This is not a live matchup."
+                            else "Stored game. Schedule freshness has not been verified.")
+                    }
                 }
                 if (slate?.demo == true) {
                     item {
@@ -94,7 +111,7 @@ private fun ScheduleScreen() {
                             reportJob = scope.launch {
                                 try {
                                     val received = withContext(Dispatchers.IO) {
-                                        ScheduleClient.research(server, secret, game.id)
+                                        ScheduleClient.research(server, secret, gameId, registration)
                                     }
                                     if (reportRevision == revision) report = received
                                 } catch (cancel: CancellationException) {
@@ -130,7 +147,7 @@ private fun ScheduleScreen() {
                 item { Text("Schedule notebook · source preview") }
                 item {
                     OutlinedTextField(
-                        value = origin, onValueChange = { origin = it.take(512); slate = null; error = null },
+                        value = origin, onValueChange = { origin = it.take(512); slate = null; notebook = null; error = null },
                         modifier = Modifier.fillMaxWidth(), enabled = !busy,
                         label = { Text("HTTPS server origin") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -138,7 +155,7 @@ private fun ScheduleScreen() {
                 }
                 item {
                     OutlinedTextField(
-                        value = token, onValueChange = { token = it.take(128); slate = null; error = null },
+                        value = token, onValueChange = { token = it.take(128); slate = null; notebook = null; error = null },
                         modifier = Modifier.fillMaxWidth(), enabled = !busy,
                         label = { Text("Mobile access token") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -162,7 +179,7 @@ private fun ScheduleScreen() {
                             val server = origin
                             val secret = token
                             val sport = league
-                            busy = true; error = null; slate = null
+                            busy = true; error = null; slate = null; notebook = null
                             scope.launch {
                                 try {
                                     slate = withContext(Dispatchers.IO) { ScheduleClient.fetch(server, secret, sport) }
@@ -179,12 +196,53 @@ private fun ScheduleScreen() {
                         }) { Text("Load today") }
                         TextButton(enabled = !busy, onClick = {
                             val demo = ScheduleClient.demo()
+                            notebook = null
                             slate = demo.copy(games = demo.games.filter { league == null || it.sport == league })
                             error = null
                         }) { Text("Offline demo") }
                     }
                 }
-                if (busy) item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()); Text("Loading schedule…") }
+                item {
+                    OutlinedButton(enabled = !busy, onClick = {
+                        val server = origin
+                        val secret = token
+                        busy = true; loadingNotebook = true; error = null; slate = null; notebook = null
+                        scope.launch {
+                            try {
+                                notebook = withContext(Dispatchers.IO) { ScheduleClient.notebook(server, secret) }
+                            } catch (cancel: CancellationException) {
+                                throw cancel
+                            } catch (failure: ScheduleFailure) {
+                                error = failure.message
+                            } catch (_: Exception) {
+                                error = "Could not read a valid notebook index."
+                            } finally {
+                                busy = false
+                                loadingNotebook = false
+                            }
+                        }
+                    }) { Text("Browse stored reports") }
+                }
+                if (busy) item {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Text(if (loadingNotebook) "Loading notebook…" else "Loading schedule…")
+                }
+                notebook?.let { rows ->
+                    val visible = rows.filter { league == null || it.sport == league }
+                    item {
+                        Text("Registered snapshots", style = MaterialTheme.typography.titleLarge)
+                        Text("This list is not live and does not verify any report.")
+                        if (visible.isEmpty()) Text("No stored reports registered for this selection.")
+                    }
+                    items(visible, key = { it.id }) { row ->
+                        OutlinedCard(onClick = { registered = row }, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text("${row.sport} · Game ${row.id}")
+                                Text(row.cutoff.format(DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm XXX")))
+                            }
+                        }
+                    }
+                }
                 error?.let { message ->
                     item { Text(message, color = MaterialTheme.colorScheme.error) }
                 }

@@ -18,6 +18,8 @@ internal data class Slate(
     val truncated: Boolean = false, val demo: Boolean = false,
 )
 
+internal data class RegisteredReport(val id: String, val sport: String, val cutoff: OffsetDateTime)
+
 internal data class StoredProvenance(
     val coverageVerifiedAt: OffsetDateTime,
     val coverageRevisionId: Long?, val coverageKnownAt: OffsetDateTime?,
@@ -37,6 +39,7 @@ internal object ScheduleClient {
     private const val MAX_BODY = 256 * 1024
     private val tokenPattern = Regex("[A-Za-z0-9_-]{43,128}")
     private val supportedSports = setOf("NBA", "NFL", "MLB")
+    private val researchGameId = Regex("[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
 
     fun demo() = Slate(null, null, listOf(
         ScheduleGame("demo-nba", "NBA", "Demo Owls", "Demo Bears", null),
@@ -54,14 +57,37 @@ internal object ScheduleClient {
         return decode(request(origin, token, "/v1/games", query), sport)
     }
 
-    fun research(origin: String, token: String, gameId: String): StoredReport {
-        if (!gameId.matches(Regex("[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}"))) {
+    fun notebook(origin: String, token: String): List<RegisteredReport> {
+        val result = JSONObject(request(origin, token, "/v1/research", null))
+        require(result.getString("mode") == "registered_stored_snapshots")
+        require(result.opt("live_verified") == false)
+        val reports = result.getJSONArray("reports")
+        require(reports.length() in 0..128)
+        val rows = List(reports.length()) { i ->
+            val row = reports.getJSONObject(i)
+            val id = row.getString("game_id")
+            val sport = row.getString("sport")
+            require(id.matches(researchGameId) && sport in supportedSports)
+            RegisteredReport(id, sport, OffsetDateTime.parse(row.getString("cutoff")))
+        }
+        require(rows.map(RegisteredReport::id).distinct().size == rows.size)
+        return rows
+    }
+
+    fun research(
+        origin: String, token: String, gameId: String, registration: RegisteredReport? = null,
+    ): StoredReport {
+        if (!gameId.matches(researchGameId)) {
             throw ScheduleFailure("This game ID is not supported by the evidence service.")
         }
         val result = JSONObject(request(origin, token, "/v1/research/$gameId", null))
         require(result.getString("mode") == "stored_pre_game_snapshot")
         require(result.opt("live_verified") == false && result.getString("game_id") == gameId)
         val cutoff = OffsetDateTime.parse(result.getString("as_of"))
+        if (registration != null && (registration.id != gameId ||
+                registration.sport != result.getString("sport") || !registration.cutoff.isEqual(cutoff))) {
+            throw ScheduleFailure("This registration changed. Reload the notebook and try again.")
+        }
         val status = result.getString("status")
         require(status in setOf("qualified_at_cutoff", "not_qualified_at_cutoff", "withheld"))
         val q = result.optJSONObject("qualification")
@@ -146,7 +172,7 @@ internal object ScheduleClient {
                 401 -> throw ScheduleFailure("The server rejected the mobile access token.")
                 404 -> throw ScheduleFailure("No stored record is registered.")
                 503 -> throw ScheduleFailure("Stored data is unavailable on this server.")
-                else -> throw ScheduleFailure("The server did not return a usable schedule.")
+                else -> throw ScheduleFailure("The server did not return usable stored data.")
             }
             val body = connection.inputStream.use { input ->
                 val output = ByteArrayOutputStream()
@@ -154,7 +180,7 @@ internal object ScheduleClient {
                 while (true) {
                     val n = input.read(buffer)
                     if (n < 0) break
-                    if (n > MAX_BODY - output.size()) throw ScheduleFailure("The schedule is too large.")
+                    if (n > MAX_BODY - output.size()) throw ScheduleFailure("The stored response is too large.")
                     output.write(buffer, 0, n)
                 }
                 output.toString(Charsets.UTF_8.name())
