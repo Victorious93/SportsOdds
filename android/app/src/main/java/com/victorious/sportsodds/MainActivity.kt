@@ -283,7 +283,17 @@ private fun ResearchDetails(report: StoredReport) {
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Text("Stored pre-game research", style = MaterialTheme.typography.titleLarge)
         Text("Snapshot as of ${report.cutoff.format(formatter)}. Not live.")
-        Text("Player ID: ${report.player} · Metric: ${report.metric}")
+        Text("${report.sport} · Player ID: ${report.player}")
+        Text("Statistic: ${report.metric}")
+        val role = when (report.scope) {
+            "starts" -> "Pitching starts only"
+            "relief" -> "Relief appearances only"
+            else -> "All eligible appearances"
+        }
+        Text(role)
+        val comparison = if (report.direction == "over") "Over" else "Under"
+        Text(report.line?.let { "Stored research line: $comparison $it" }
+            ?: "No usable stored line at this cutoff.")
         Text(status, style = MaterialTheme.typography.titleMedium)
         report.hits?.let { Text("$it of 15 historical hits. This is not a future probability.") }
         Text("Coverage complete: ${if (report.coverageComplete) "yes" else "no"}")

@@ -29,6 +29,7 @@ internal data class StoredProvenance(
 
 internal data class StoredReport(
     val cutoff: OffsetDateTime, val player: String, val metric: String,
+    val sport: String, val scope: String, val direction: String, val line: String?,
     val status: String, val hits: Int?, val coverageComplete: Boolean,
     val sourceCount: Int, val reasons: List<String>, val provenance: StoredProvenance,
 )
@@ -88,6 +89,16 @@ internal object ScheduleClient {
                 registration.sport != result.getString("sport") || !registration.cutoff.isEqual(cutoff))) {
             throw ScheduleFailure("This registration changed. Reload the notebook and try again.")
         }
+        val sport = result.getString("sport")
+        val scope = result.getString("scope")
+        val direction = result.getString("direction")
+        require(sport in supportedSports && direction in setOf("over", "under"))
+        require(scope == "all" || (sport == "MLB" && scope in setOf("starts", "relief")))
+        val line = when (val wire = result.get("line")) {
+            JSONObject.NULL -> null
+            is String -> wire.also { require(it.length in 1..80 && it.toBigDecimalOrNull() != null) }
+            else -> throw ScheduleFailure("The stored line was not in the expected format.")
+        }
         val status = result.getString("status")
         require(status in setOf("qualified_at_cutoff", "not_qualified_at_cutoff", "withheld"))
         val q = result.optJSONObject("qualification")
@@ -97,16 +108,17 @@ internal object ScheduleClient {
             it.optInt("hits", -1).takeIf { count -> count >= 0 }?.also { count -> require(count <= 15) }
         }
         val coverage = result.getJSONObject("coverage").getBoolean("complete")
-        require(status != "qualified_at_cutoff" || (coverage && hits != null && hits >= 13))
+        require(status != "qualified_at_cutoff" || (coverage && line != null && hits != null && hits >= 13))
         val provenance = result.getJSONObject("provenance")
         val sources = provenance.getJSONArray("line_and_stat_fetch_ids")
         val reasonRows = result.getJSONArray("reasons")
         require(sources.length() <= 16 && reasonRows.length() <= 25)
         return StoredReport(
             cutoff, result.getString("player_id").take(128),
-            result.getString("metric").take(128), status, hits, coverage, sources.length(),
+            result.getString("metric").take(128), sport, scope, direction, line,
+            status, hits, coverage, sources.length(),
             List(reasonRows.length()) { reasonRows.getString(it).take(200) },
-            verifiedProvenance(provenance, cutoff, !result.isNull("line")),
+            verifiedProvenance(provenance, cutoff, line != null),
         )
     }
 
