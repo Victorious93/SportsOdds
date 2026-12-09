@@ -22,6 +22,7 @@ internal data class StoredProvenance(
     val coverageVerifiedAt: OffsetDateTime,
     val coverageRevisionId: Long?, val coverageKnownAt: OffsetDateTime?,
     val newsReviewedAt: OffsetDateTime?, val newsCheckFetchId: Long?,
+    val lineFreshnessAt: OffsetDateTime?, val lineFetchId: Long?,
 )
 
 internal data class StoredReport(
@@ -79,11 +80,13 @@ internal object ScheduleClient {
             cutoff, result.getString("player_id").take(128),
             result.getString("metric").take(128), status, hits, coverage, sources.length(),
             List(reasonRows.length()) { reasonRows.getString(it).take(200) },
-            verifiedProvenance(provenance, cutoff),
+            verifiedProvenance(provenance, cutoff, !result.isNull("line")),
         )
     }
 
-    private fun verifiedProvenance(row: JSONObject, cutoff: OffsetDateTime): StoredProvenance {
+    private fun verifiedProvenance(
+        row: JSONObject, cutoff: OffsetDateTime, hasLine: Boolean,
+    ): StoredProvenance {
         val verified = OffsetDateTime.parse(row.getString("coverage_verified_at"))
         require(!verified.isAfter(cutoff))
         val coverageId = optionalEvidenceId(row, "coverage_revision_id")
@@ -97,7 +100,13 @@ internal object ScheduleClient {
         val newsId = optionalEvidenceId(row, "news_check_fetch_id")
         require(newsId == null || newsAt != null)
         require(newsAt == null || !newsAt.isAfter(cutoff))
-        return StoredProvenance(verified, coverageId, coverageKnown, newsAt, newsId)
+        val lineId = optionalEvidenceId(row, "line_fetch_id")
+        val lineAt = if (row.has("line_freshness_at")) {
+            OffsetDateTime.parse(row.getString("line_freshness_at"))
+        } else null
+        require((lineId == null) == (lineAt == null))
+        require(lineAt == null || (hasLine && !lineAt.isAfter(cutoff)))
+        return StoredProvenance(verified, coverageId, coverageKnown, newsAt, newsId, lineAt, lineId)
     }
 
     private fun optionalEvidenceId(row: JSONObject, key: String): Long? {

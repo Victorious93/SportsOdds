@@ -121,6 +121,30 @@ class MobileResearchTest(TestCase):
         for private in ("fixture:", "Private review note", "Other player's headline", "example.test"):
             self.assertNotIn(private, response.text)
 
+    def test_line_audit_uses_market_time_and_exact_cutoff_fetch(self):
+        key = ("p", "target", "metric")
+        market_time = self.cutoff - timedelta(minutes=31)
+        store = Store(self.db)
+        try:
+            at = self.cutoff - timedelta(minutes=1)
+            winner = store.record_lines("the_odds_api", "fixture:stale-capture", at,
+                                        [(*key, Decimal("5.0"))], observed_at={key: market_time})
+            future = self.cutoff + timedelta(minutes=1)
+            store.record_lines("the_odds_api", "fixture:future-capture", future,
+                               [(*key, Decimal("7.0"))], observed_at={key: future})
+        finally:
+            store.close()
+        response = self.response()
+        self.assertEqual(response.status_code, 200, response.text)
+        data = response.json()
+        provenance = data["provenance"]
+        self.assertEqual(provenance.get("line_fetch_id"), winner)
+        self.assertEqual(provenance.get("line_freshness_at"), market_time.isoformat())
+        self.assertIn(winner, provenance["line_and_stat_fetch_ids"])
+        self.assertIn("stale or future line", data["reasons"])
+        self.assertEqual(data["line"], "5.0")
+        self.assertNotIn("fixture:", response.text)
+
     def drop_recent_snapshot_columns(self):
         # Model an operator-owned replay created before the two migrations.
         db = sqlite3.connect(self.db)
@@ -160,6 +184,8 @@ class MobileResearchTest(TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         data = response.json()
         self.assertIsNone(data["line"])
+        self.assertNotIn("line_fetch_id", data["provenance"])
+        self.assertNotIn("line_freshness_at", data["provenance"])
         self.assertEqual(data["status"], "withheld")
         self.assertIn("news", data["provenance"]["context_checked_at"])
         self.assertEqual(data["provenance"].get("news_check_fetch_id"), news_id)

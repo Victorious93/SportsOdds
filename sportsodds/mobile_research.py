@@ -170,6 +170,8 @@ def read_research(db: str | Path, catalog: Path | None, game_id: str, now: datet
         },
         "provenance": {
             "line_and_stat_fetch_ids": list(result.source_fetch_ids),
+            **({"line_freshness_at": result.line_evidence[0].isoformat(),
+                "line_fetch_id": result.line_evidence[1]} if result.line_evidence is not None else {}),
             "coverage_verified_at": manifest.verified_at.isoformat(),
             **({"coverage_revision_id": revision.revision_id,
                 "coverage_known_at": revision.known_at.isoformat()} if revision is not None else {}),

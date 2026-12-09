@@ -28,6 +28,7 @@ class CoveredResearch:
     context: ContextEvidence
     source_fetch_ids: tuple[int, ...]
     reasons: tuple[str, ...]
+    line_evidence: tuple[datetime, int] | None = None  # freshness timestamp, fetch ID
 
 def covered_research(store: Store, player_id: str, game_id: str, metric: str,
                      direction: Direction, as_of: datetime, manifest: CoverageManifest,
@@ -96,4 +97,5 @@ def covered_research(store: Store, player_id: str, game_id: str, metric: str,
                 reasons.extend(q.reasons)
         return CoveredResearch(player_id,game_id,metric,direction,as_of,scope,
                                coverage,line,windows,q,context,
-                               tuple(sorted(fetch_ids)),tuple(reasons))
+                               tuple(sorted(fetch_ids)),tuple(reasons),
+                               None if line_row is None else (line_row[1], line_row[2]))
