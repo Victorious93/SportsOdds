@@ -60,6 +60,14 @@ class MobileApiTest(unittest.TestCase):
             self.assertEqual(self.client.get(url, headers=self.headers).status_code, code)
         self.assertEqual(self.client.post("/v1/games", headers=self.headers).status_code, 405)
 
+    def test_schedule_rejects_unknown_and_repeated_filters(self):
+        for query in ("league=MLB", "sport=MLB&sport=NBA", "limit=1&limit=1"):
+            with self.subTest(query=query):
+                result = self.client.get("/v1/games?" + query, headers=self.headers)
+                self.assertEqual(result.status_code, 400)
+                self.assertEqual(result.headers["Cache-Control"], "no-store")
+                self.assertNotIn("games", result.json())
+
     def test_fails_startup_without_token(self):
         with self.assertRaises(ValueError):
             create_app(self.path, "")
