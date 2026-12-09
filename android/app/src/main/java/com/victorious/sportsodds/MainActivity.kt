@@ -230,6 +230,10 @@ private fun ResearchDetails(report: StoredReport) {
         report.hits?.let { Text("$it of 15 historical hits. This is not a future probability.") }
         Text("Coverage complete: ${if (report.coverageComplete) "yes" else "no"}")
         Text("Stored line and statistic references: ${report.sourceCount}")
+        if (provenance.lineFreshnessAt != null && provenance.lineFetchId != null) {
+            Text("Line time used in this report: ${provenance.lineFreshnessAt.format(formatter)}")
+            Text("Line evidence reference #${provenance.lineFetchId}")
+        }
         Text("Coverage checked: ${provenance.coverageVerifiedAt.format(formatter)}")
         if (provenance.coverageRevisionId != null && provenance.coverageKnownAt != null) {
             Text("Coverage archive #${provenance.coverageRevisionId} · known ${provenance.coverageKnownAt.format(formatter)}")
