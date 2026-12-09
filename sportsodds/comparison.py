@@ -109,6 +109,11 @@ def _form(store: Store, results, correlation_reviewed: bool, size: int,
     candidates = []
     for r in results:
         line_row = store.latest_line(r.player_id, r.game_id, r.metric, as_of)
+        if isinstance(r, CoveredResearch) and (
+            line_row is None or line_row[0] != r.line or line_row[1:] != r.line_evidence
+        ):
+            label = f"{r.player_id}/{r.game_id}/{r.metric}"
+            return ComparisonResult(None, evidence, (f"{label}: stored line changed; rerun strict report",))
         if line_row is None or line_row[0] != r.line:
             raise ValueError("result line does not match the store at as_of")
         candidates.append(Candidate(r.qualification.candidate_id, store.game(r.game_id)[0],
@@ -141,9 +146,12 @@ def strict_compare(store: Store, results: list[CoveredResearch], correlation_rev
 
     Adds one requirement to ``compare``: every result's eligible-game coverage
     must be complete. Coverage reasons are passed through when it is not.
+    The line freshness time and fetch ID must still match the exact report,
+    even when a different capture has the same numerical line.
     """
     if any(not isinstance(r, CoveredResearch) for r in results):
         raise ValueError("strict_compare() takes covered_research results")
     extra = [f"{r.player_id}/{r.game_id}/{r.metric}: coverage incomplete ({'; '.join(r.coverage.reasons)})"
              for r in results if not r.coverage.complete]
-    return _form(store, results, correlation_reviewed, size, extra)
+    with store._tx():
+        return _form(store, results, correlation_reviewed, size, extra)
