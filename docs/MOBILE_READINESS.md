@@ -18,7 +18,13 @@ The saved API bootstrap ZIP is a standalone Python CLI for provider connectivity
 
 ## Remaining gates
 
-1. Move beyond the current single-owner schedule and stored-report preview before exposing private data to multiple users. Add per-user authorization and retain separation from provider credentials. Python API contract tests already run in CI independently of any future Android build.
-2. Connect authorized schedule ingestion and independently verified eligible-game manifests. Keep provider calls free-first, disabled until approved, and preserve the 15-game/13-hit checks, freshness rules and source provenance. Treat missing evidence as unavailable; never fabricate historical stats or classify stored snapshots as live.
-3. The source-only [Kotlin/Jetpack Compose module](../android/README.md) has a schedule slate, league filters, stored freshness warnings, and an explicitly synthetic offline demo. The source can also browse owner-registered snapshots. Its separate detail panel presents the stored comparison, league/role and evidence at the declared cutoff, or explains unavailability. Notebook writing/sync and the conversational assistant are not implemented. Complete their authorized backend and source, accessibility checks, and credential lifecycle before general availability.
-4. Complete the owner-approved source checklist and review; only then enable Android tooling at the owner's direction. Build a single APK, verify its signing and checksum, test emulator and physical-device install/startup, and check app behavior against both authorized and missing-data environments. Record exact source and test evidence. Do not call these checks complete before they run.
+### Before asking the owner to authorize the first Android build
+
+- **Evidence intake:** Document licensed sources for the supported league/role coverage. On independently approved saved inputs, verify the newest 15 eligible appearances can be established even when a stat row is missing. Check league and role separation, original timestamps, provenance, and unavailable/stale refusal. Live feeds remain off unless separately approved.
+- **Authorization and credentials:** Define the intended owner and user scopes, revocation behavior, and credential lifecycle with deny-by-default tests. Do not serve another user's evidence through the current single-owner token. Keep provider credentials separate from mobile authorization.
+- **Research experience:** Complete the agreed chatbot and notebook source. Answers must cite stored evidence, clearly distinguish synthetic from saved and live data, and say when a report is unavailable. The current Android source shows one stored candidate per registration, not a multi-player comparison or a conversational assistant. Finish source-level accessibility and error-state review.
+- **Review:** Verify source against the API contracts and link the exact passing Python CI revision. Record what can only be checked on a device. Request the owner's explicit go-ahead only after the source gates are met; do not turn on Android CI or generate an APK before that.
+
+### Only after the owner approves the build
+
+Verify the Android toolchain and dependencies, then compile the agreed APK from the reviewed revision. Record artifact signing and checksum. Test clean installs in an emulator and on a physical device, including offline or missing data, authorization failures, and screen-reader behavior. Python CI and an emulator run are not physical-device verification.
