@@ -4,8 +4,14 @@ The game-side team is distinct from a player's current roster. No role
 is guessed from batting stats, a roster, or a missing pitching field.
 """
 from datetime import datetime
+from hashlib import sha256
+import json
 from . import balldontlie as bdl
+from .artifacts import ArtifactAdmission
+from .eligibility import Scope
 from .history import Sport
+from .manifest_store import ManifestArchive
+from .stat_batch_plan import StatBatchPlan, plan_bdl_batch
 from .store import Store, _ts
 
 def _role(row):
@@ -26,7 +32,8 @@ def _role(row):
 
 def import_stats(store: Store, body: bytes, sport: Sport, player_id: int,
                  game_ids: tuple[int,...], metric: str, season: int,
-                 retrieved_at: datetime, source_ref: str) -> tuple[int,int]:
+                 retrieved_at: datetime, source_ref: str, *,
+                 expected_role: str | None = None) -> tuple[int,int]:
     """Import one complete requested page with one shared fetch ID.
 
     Caller must independently establish eligible completed games and authorize
@@ -48,6 +55,8 @@ def import_stats(store: Store, body: bytes, sport: Sport, player_id: int,
         else:
             raise ValueError("invalid game-side team")
         role = _role(raw) if sport is Sport.MLB else None
+        if expected_role is not None and role is not None and role != expected_role:
+            raise ValueError("reported pitching role conflicts with approved scope")
         contexts.append((pid,gid,team_id,role))
     at = _ts(retrieved_at)
     with store._tx():
@@ -70,3 +79,59 @@ def import_stats(store: Store, body: bytes, sport: Sport, player_id: int,
             if role is not None:
                 db.execute("INSERT INTO pitching_roles VALUES (?,?,?,?)",(pid,gid,role,fid))
     return fid,len(rows)
+
+
+BATCH_PURPOSE = "balldontlie-archived-stat-batch"
+
+
+def batch_asset_id(plan: StatBatchPlan, metric: str) -> str:
+    """Stable grant asset identifier for one exact internal plan and metric."""
+    if metric not in bdl.METRICS[plan.sport]:
+        raise ValueError("unsupported metric")
+    identity = (plan.sport.value, plan.player_id, plan.season, _ts(plan.cutoff),
+                plan.scope.value, plan.coverage_revision_id, plan.game_ids, metric)
+    digest = sha256(json.dumps(identity, separators=(",", ":")).encode("ascii")).hexdigest()
+    return f"bdl-plan-v1:{digest}"
+
+
+def import_approved_batch(admission: ArtifactAdmission, archive: ManifestArchive,
+                          tenant_id: str, session_id: str, grant_id: str, body: bytes,
+                          sport: Sport, player_id: int, season: int, cutoff: datetime,
+                          metric: str, *, scope: Scope = Scope.ALL) -> tuple[int, int]:
+    """Publish approved offline stats without trusting caller-supplied game IDs.
+
+    The private archive and store must be selected by the authenticated server.
+    A qualifying manifest does not approve any bytes or prove source rights.
+    Store publication time, not acquisition or the historical plan cutoff,
+    so a batch admitted later does not become visible to earlier replay.
+    """
+    plan = plan_bdl_batch(archive, sport, player_id, season, cutoff, scope=scope)
+    asset = batch_asset_id(plan, metric)
+    published_at = admission.clock()
+    if _ts(cutoff) > _ts(published_at):
+        raise ValueError("cannot import a future batch")
+    accepted = admission.admit(tenant_id, session_id, grant_id, BATCH_PURPOSE,
+                              body, as_of=published_at)
+    grant = accepted.grant
+    if not accepted.allowed or grant is None or accepted.body is None:
+        raise ValueError(f"admission refused: {accepted.reason}")
+    if grant.source_id != "balldontlie" or grant.asset_id != asset:
+        raise ValueError("grant does not match the exact batch")
+
+    store = admission.store
+    source_ref = f"approved:{asset}:{grant.grant_id}"
+    start, end = _ts(grant.coverage_start), _ts(grant.coverage_end)
+    role = {Scope.STARTS: "start", Scope.RELIEF: "relief"}.get(scope)
+    with store._tx():
+        if store.db.execute(
+            "SELECT 1 FROM fetches WHERE provider_id=? AND source_ref=?",
+            ("balldontlie", source_ref),
+        ).fetchone():
+            raise ValueError("approved batch already imported")
+        for game_id in plan.game_ids:
+            row = store.db.execute("SELECT scheduled_at FROM games WHERE game_id=?",
+                                   (bdl.scoped_id(sport, game_id),)).fetchone()
+            if row is None or not start <= row[0] <= end:
+                raise ValueError("approved coverage does not include every stored game")
+        return import_stats(store, accepted.body, sport, player_id, plan.game_ids,
+                            metric, season, published_at, source_ref, expected_role=role)
