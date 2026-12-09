@@ -247,6 +247,11 @@ def _ts(value: datetime) -> str:
 
 
 class Store:
+    # Writable stores migrate before reading. Read-only replay instances may
+    # carry an older schema; missing columns must not be taken as evidence.
+    _line_observation_time = True
+    _empty_news_review = True
+
     def __init__(self, path: str = ":memory:"):
         # Autocommit mode; transactions are explicit below.
         self.db = sqlite3.connect(path, isolation_level=None, timeout=10)
@@ -497,8 +502,9 @@ class Store:
     def latest_line(self, player_id: str, game_id: str, metric: str,
                     as_of: datetime) -> tuple[Decimal, datetime, int] | None:
         """Most recent line known at ``as_of``: (line, observed_at, fetch_id)."""
+        observation = "l.observed_at" if self._line_observation_time else "NULL"
         row = self.db.execute(
-            "SELECT l.line, l.observed_at, f.retrieved_at, l.fetch_id, f.provider_id "
+            f"SELECT l.line, {observation}, f.retrieved_at, l.fetch_id, f.provider_id "
             "FROM line_snapshots l JOIN fetches f USING (fetch_id) "
             "WHERE l.player_id = ? AND l.game_id = ? AND l.metric = ? AND f.retrieved_at <= ? "
             "ORDER BY f.retrieved_at DESC, l.fetch_id DESC LIMIT 1",
@@ -709,10 +715,11 @@ class Store:
             return fetch_id
 
     def latest_news_check(self, player_id: str, as_of: datetime) -> datetime | None:
+        reviewed = "n.empty_review_note IS NOT NULL OR " if self._empty_news_review else ""
         row = self.db.execute(
             "SELECT MAX(f.retrieved_at) FROM news_checks n JOIN fetches f ON f.fetch_id = n.fetch_id "
             "WHERE n.player_id = ? AND f.retrieved_at <= ? "
-            "AND (n.empty_review_note IS NOT NULL OR EXISTS (SELECT 1 FROM news_items i "
+            f"AND ({reviewed}EXISTS (SELECT 1 FROM news_items i "
             "WHERE i.player_id = n.player_id AND i.fetch_id = n.fetch_id))",
             (player_id, _ts(as_of))).fetchone()
         return None if row[0] is None else datetime.fromisoformat(row[0])
