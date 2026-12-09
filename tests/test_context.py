@@ -1,4 +1,5 @@
 import sqlite3
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
@@ -8,7 +9,7 @@ from sportsodds.backtest import CONTEXT_NOT_REPLAYED, CONTEXT_REPLAYED, evaluate
 from sportsodds.context import context_checks
 from sportsodds.history import Sport, summarize
 from sportsodds.precision import Candidate, Direction, qualify
-from sportsodds.store import Store
+from sportsodds.store import SCHEMA, Store
 
 START = datetime(2026, 12, 2, 0, tzinfo=timezone.utc)
 CUTOFF = START - timedelta(hours=1)
@@ -22,18 +23,60 @@ class NewsStoreTests(unittest.TestCase):
         s.add_player("P1", Sport.NBA, "P1")
         s.add_player("P2", Sport.NBA, "P2")
 
-    def test_check_without_items_counts(self):
+    def test_empty_discovery_does_not_refresh_news(self):
+        self.s.record_news("fixture", "empty query", CUTOFF - H, ["P1"], [])
         self.assertIsNone(self.s.latest_news_check("P1", CUTOFF))
-        self.s.record_news("brave", "q=P1", CUTOFF - H, ["P1"], [])
+
+    def test_reviewed_empty_result_is_player_scoped_and_point_in_time(self):
+        self.s.record_news("fixture", "review:001", CUTOFF - H, ["P1", "P2"], [],
+                           reviewed_empty={"P1": "Synthetic review completed under fixture policy."})
         self.assertEqual(self.s.latest_news_check("P1", CUTOFF), CUTOFF - H)
         self.assertIsNone(self.s.latest_news_check("P1", CUTOFF - 2 * H))
         self.assertIsNone(self.s.latest_news_check("P2", CUTOFF))
+        # A later empty query is audit-only and does not refresh the review.
+        self.s.record_news("fixture", "empty query", CUTOFF, ["P1"], [])
+        self.assertEqual(self.s.latest_news_check("P1", CUTOFF), CUTOFF - H)
+
+    def test_legacy_empty_checks_do_not_qualify_after_upgrade(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = directory + "/legacy.sqlite"
+            db = sqlite3.connect(path)
+            try:
+                db.executescript(SCHEMA.replace("    empty_review_note TEXT,\n", ""))
+                db.execute("INSERT INTO players VALUES ('P1', 'NBA', 'Fixture')")
+                db.execute("INSERT INTO fetches VALUES (1, 'fixture', 'legacy', ?)",
+                           ((CUTOFF - H).isoformat(),))
+                db.execute("INSERT INTO news_checks VALUES ('P1', 1)")
+                db.commit()
+            finally:
+                db.close()
+            store = Store(path)
+            try:
+                self.assertIsNone(store.latest_news_check("P1", CUTOFF))
+                self.assertEqual(store.db.execute("SELECT count(*) FROM news_checks").fetchone(),
+                                 (1,))
+            finally:
+                store.close()
+
+    def test_invalid_or_conflicting_review_notes_are_refused(self):
+        s = self.s
+        for note in ({"P2": "wrong player"}, {"P1": " "}, {"P1": "line\nbreak"},
+                     {"P1": "a" * 301}):
+            with self.subTest(note=note), self.assertRaises(ValueError):
+                s.record_news("fixture", "r", CUTOFF, ["P1"], [], reviewed_empty=note)
+        with self.assertRaises(ValueError):
+            s.record_news("fixture", "r", CUTOFF, ["P1"],
+                          [("P1", "Synthetic item", "https://example.test/x", CUTOFF)],
+                          reviewed_empty={"P1": "Synthetic review."})
+        self.assertEqual(s.db.execute("SELECT count(*) FROM news_checks").fetchone(), (0,))
 
     def test_items_point_in_time_and_order(self):
         self.s.record_news("brave", "a", CUTOFF - 3 * H, ["P1", "P2"],
                            [("P1", "Older item", "https://example.test/1", CUTOFF - 5 * H)])
         self.s.record_news("brave", "b", CUTOFF - H, ["P1"],
                            [("P1", "Newer item", "https://example.test/2", CUTOFF - 2 * H)])
+        self.assertIsNone(self.s.latest_news_check("P2", CUTOFF))
+        self.assertEqual(self.s.latest_news_check("P1", CUTOFF), CUTOFF - H)
         self.assertEqual([i[0] for i in self.s.news_items("P1", CUTOFF)], ["Newer item", "Older item"])
         self.assertEqual([i[0] for i in self.s.news_items("P1", CUTOFF - 2 * H)], ["Older item"])
         self.assertEqual([i[0] for i in self.s.news_items("P1", CUTOFF, CUTOFF - 2 * H)], ["Newer item"])
@@ -79,7 +122,8 @@ class ContextTests(unittest.TestCase):
     def all_evidence(self, at=CUTOFF - H):
         self.s.record_availability("prov", "inj", at, [("P1", "gT", "available", None)])
         self.s.record_participations("prov", "roster", at, [("P1", "gT", "LAL")])
-        self.s.record_news("brave", "news", at, ["P1"], [])
+        self.s.record_news("fixture", "news", at, ["P1"], [],
+                           reviewed_empty={"P1": "Synthetic review."})
 
     def test_all_four_checks_drive_live_qualification(self):
         self.assertEqual(context_checks(self.s, "P1", "gT", CUTOFF).checks_verified_at, {})
@@ -109,14 +153,16 @@ class ContextTests(unittest.TestCase):
         self.all_evidence()
         evaluate(self.s, "r2", "P1", "gT", "pts", Direction.OVER, CUTOFF, START + 6 * H)
         self.assertEqual(self.s.evaluations("r2")[0]["context_checks"], CONTEXT_REPLAYED)
-        self.s.record_news("brave", "late", CUTOFF + H, ["P1"], [])  # after cutoff: ignored
+        self.s.record_news("fixture", "late", CUTOFF + H, ["P1"], [],
+                           reviewed_empty={"P1": "Synthetic review."})  # after cutoff: ignored
         evaluate(self.s, "r3", "P1", "gT", "pts", Direction.OVER, CUTOFF, START + 6 * H,
                  max_check_age=timedelta(minutes=30))  # all evidence now too old
         self.assertEqual(self.s.evaluations("r3")[0]["context_checks"], CONTEXT_NOT_REPLAYED)
         self.assertTrue(e.passed)
 
     def test_partial_label_order(self):
-        self.s.record_news("brave", "news", CUTOFF - H, ["P1"], [])
+        self.s.record_news("fixture", "news", CUTOFF - H, ["P1"], [],
+                           reviewed_empty={"P1": "Synthetic review."})
         self.s.record_availability("prov", "inj", CUTOFF - H, [("P1", "gT", "questionable", None)])
         evaluate(self.s, "r", "P1", "gT", "pts", Direction.OVER, CUTOFF, CUTOFF)
         self.assertEqual(self.s.evaluations("r")[0]["context_checks"], "partial:injury,availability,news")
