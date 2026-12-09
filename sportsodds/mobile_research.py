@@ -36,8 +36,9 @@ class ReadSnapshot(Store):
         try:
             self._line_observation_time = any(
                 col[1] == "observed_at" for col in self.db.execute("PRAGMA table_info(line_snapshots)"))
-            self._empty_news_review = any(
-                col[1] == "empty_review_note" for col in self.db.execute("PRAGMA table_info(news_checks)"))
+            news_columns = {col[1] for col in self.db.execute("PRAGMA table_info(news_checks)")}
+            self._empty_news_review = "empty_review_note" in news_columns
+            self._news_review_time = "reviewed_at" in news_columns
         except sqlite3.Error:
             self.db.close()
             raise
