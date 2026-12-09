@@ -1,12 +1,12 @@
 """Derive the Precision Engine's context checks from stored evidence.
 
-Each check's timestamp is when the supporting evidence was retrieved, as
-known at the cutoff:
+Check timestamps follow supporting evidence known at the cutoff:
 
 - injury, availability: latest availability report for the player and game
 - matchup: latest recorded team for the player in that game (opponent and
   venue follow from the game record)
-- news: latest check with reviewed evidence for the player (unreviewed empty results do not count)
+- news: latest independent review time for the player, or retrieval time for
+  synchronous/legacy reviews; unreviewed empty results do not count
 
 Missing evidence stays missing; nothing is filled in. Freshness limits are
 applied by the caller (``precision.qualify`` uses ``max_check_age``).
