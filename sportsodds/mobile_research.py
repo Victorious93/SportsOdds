@@ -33,6 +33,15 @@ class ReadSnapshot(Store):
     def __init__(self, path: str | Path):
         uri = Path(path).resolve(strict=True).as_uri() + "?mode=ro"
         self.db = sqlite3.connect(uri, uri=True, isolation_level=None, timeout=2)
+        try:
+            self._line_observation_time = any(
+                col[1] == "observed_at" for col in self.db.execute("PRAGMA table_info(line_snapshots)"))
+            self._empty_news_review = any(
+                col[1] == "empty_review_note" for col in self.db.execute("PRAGMA table_info(news_checks)"))
+        except sqlite3.Error:
+            self.db.close()
+            raise
+
 
     @contextmanager
     def _tx(self):
