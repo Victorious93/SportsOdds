@@ -341,3 +341,40 @@ class MobileResearchTest(TestCase):
         r = self.response()
         self.assertEqual(r.status_code, 503)
         self.assertNotIn(self.archive.name, r.text)
+
+    def test_owner_can_list_only_registered_historical_report_metadata(self):
+        self.select_archive(player_id="private-selector-player")
+        catalog = json.loads(self.catalog.read_text())
+        selector = catalog["reports"]["target"]
+        catalog["reports"]["older"] = selector | {
+            "cutoff": (self.cutoff - timedelta(days=1)).isoformat(), "sport": "MLB"}
+        catalog["reports"]["future"] = selector | {
+            "cutoff": (self.cutoff + timedelta(days=1)).isoformat()}
+        self.catalog.write_text(json.dumps(catalog))
+        self.assertEqual(self.client.get("/v1/research").status_code, 401)
+        response = self.client.get("/v1/research", headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(response.json(), {
+            "mode": "registered_stored_snapshots", "live_verified": False,
+            "reports": [
+                {"game_id": "target", "sport": "NBA", "cutoff": self.cutoff.isoformat()},
+                {"game_id": "older", "sport": "MLB",
+                 "cutoff": (self.cutoff - timedelta(days=1)).isoformat()},
+            ],
+        })
+        self.assertNotIn("private-selector-player", response.text)
+        self.assertEqual(self.response().status_code, 503)  # listing is not detail verification
+        self.assertFalse(self.archive.exists())
+        self.assertEqual(self.client.get("/v1/research?player_id=p", headers=self.headers).status_code, 400)
+
+    def test_index_refuses_inline_invalid_or_unconfigured_catalogs(self):
+        self.assertEqual(self.client.get("/v1/research", headers=self.headers).status_code, 503)
+        self.client = self.app(archive=True)
+        self.assertEqual(self.client.get("/v1/research", headers=self.headers).status_code, 503)
+        self.select_archive(events=self.events)
+        self.assertEqual(self.client.get("/v1/research", headers=self.headers).status_code, 503)
+        self.catalog.write_text(json.dumps({"version": 2, "reports": {}}))
+        empty = self.client.get("/v1/research", headers=self.headers)
+        self.assertEqual(empty.status_code, 200, empty.text)
+        self.assertEqual(empty.json()["reports"], [])
