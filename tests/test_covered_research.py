@@ -33,7 +33,8 @@ class CoveredResearchTests(unittest.TestCase):
                               [("p","target","available",None)])
         s.record_participations("fixture","matchup",NOW-timedelta(minutes=10),
                                 [("p","target","a")])
-        s.record_news("fixture","news",NOW-timedelta(minutes=10),["p"],[])
+        s.record_news("fixture", "news", NOW-timedelta(minutes=10), ["p"], [],
+                      reviewed_empty={"p": "Synthetic review."})
         s.record_lines("fixture","line",NOW-timedelta(minutes=5),
                        [("p","target","metric",Decimal(5))])
         return CoverageManifest("p",sport,"2026",scope,NOW,tuple(events),
