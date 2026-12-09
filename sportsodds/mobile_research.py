@@ -79,7 +79,7 @@ def _text(data, key, limit=128):
     return value
 
 
-def _entry(catalog: Path, game_id: str, expected_version: int):
+def _reports(catalog: Path, expected_version: int):
     with catalog.open("rb") as stream:
         raw = stream.read(MAX_BYTES + 1)
     if len(raw) > MAX_BYTES:
@@ -91,9 +91,47 @@ def _entry(catalog: Path, game_id: str, expected_version: int):
     reports = data["reports"]
     if not isinstance(reports, dict) or len(reports) > 128:
         raise ValueError("invalid report set")
+    return reports
+
+
+def _entry(catalog: Path, game_id: str, expected_version: int):
+    reports = _reports(catalog, expected_version)
     if game_id not in reports:
         raise ResearchNotFound
     return reports[game_id]
+
+
+def list_registered_research(catalog: Path | None, now: datetime, *,
+                             archive_path: Path | None = None) -> dict:
+    """List only selector metadata, without evaluating or opening a report."""
+    if catalog is None or archive_path is None or now.utcoffset() is None:
+        raise ResearchUnavailable("Stored research index unavailable")
+    try:
+        entries = []
+        for game_id, raw in _reports(catalog, 2).items():
+            if (not GAME_ID.fullmatch(game_id) or type(raw) is not dict
+                    or set(raw) != _SELECTOR_FIELDS):
+                raise ValueError("invalid archive selector")
+            cutoff = _time(raw["cutoff"])
+            sport, scope = Sport(raw["sport"]), Scope(raw["scope"])
+            _text(raw, "player_id")
+            _text(raw, "season")
+            _text(raw, "metric")
+            Direction(raw["direction"])
+            if scope is not Scope.ALL and sport is not Sport.MLB:
+                raise ValueError("invalid archive selector scope")
+            if cutoff <= now:
+                entries.append((cutoff, game_id, sport))
+        entries.sort(key=lambda entry: entry[1])
+        entries.sort(key=lambda entry: entry[0], reverse=True)
+    except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
+        raise ResearchUnavailable("Stored research index unavailable") from None
+    return {
+        "mode": "registered_stored_snapshots",
+        "live_verified": False,
+        "reports": [{"game_id": game, "sport": sport.value, "cutoff": at.isoformat()}
+                    for at, game, sport in entries],
+    }
 
 
 def _catalog_manifest(raw, player, sport, season, scope, as_of):
