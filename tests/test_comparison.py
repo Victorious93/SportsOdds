@@ -119,6 +119,24 @@ class StrictComparisonTests(Fixture):
         self.assertEqual(res.reasons, ("P1/gA/pts: coverage incomplete (fewer than 15 eligible games)",
                                        "correlation review not attested"))
 
+    def test_same_price_does_not_hide_a_new_stale_line_revision(self):
+        pair = [self.covered("P1"), self.covered("P3")]
+        self.assertTrue(all(item.qualification.qualified for item in pair))
+        key = ("P3", "gC", "pts")
+        fresh_download = AS_OF - timedelta(minutes=1)
+        self.s.record_lines("prov", "later capture", fresh_download, [(*key, D("10.5"))],
+                            observed_at={key: AS_OF - timedelta(minutes=31)})
+        self.assertFalse(self.covered("P3").qualification.qualified)
+        result = strict_compare(self.s, pair, correlation_reviewed=True)
+        self.assertIsNone(result.comparison)
+        self.assertEqual(result.reasons, ("P3/gC/pts: stored line changed; rerun strict report",))
+
+    def test_post_cutoff_line_does_not_change_historical_comparison(self):
+        pair = [self.covered("P1"), self.covered("P3")]
+        self.s.record_lines("prov", "later capture", AS_OF + timedelta(minutes=1),
+                            [("P3", "gC", "pts", D("11.5"))])
+        self.assertIsNotNone(strict_compare(self.s, pair, True).comparison)
+
     def test_strict_and_legacy_inputs_do_not_mix(self):
         with self.assertRaises(ValueError):
             strict_compare(self.s, [self.covered("P1"), self.report("P3")], True)
