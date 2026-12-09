@@ -15,6 +15,7 @@ from .mobile_schedule import ScheduleUnavailable, read_schedule
 
 _TOKEN = re.compile(r"[a-zA-Z0-9_-]{43,128}")
 _ZONE = re.compile(r"[a-zA-Z0-9_+/-]{1,80}")
+_SCHEDULE_FILTERS = frozenset(("day", "zone", "sport", "limit"))
 
 
 def create_app(db: str | Path, token: str, *, clock=None,
@@ -39,9 +40,14 @@ def create_app(db: str | Path, token: str, *, clock=None,
                                 headers={"WWW-Authenticate": "Bearer", "Cache-Control": "no-store"})
 
     @app.get("/v1/games", dependencies=[Depends(authorize)])
-    def games(response: Response, day: date | None = None,
+    def games(request: Request, response: Response, day: date | None = None,
               zone: str = Query(default="UTC", max_length=80),
               sport: Sport | None = None, limit: int = Query(default=100, ge=1, le=200)):
+        pairs = request.query_params.multi_items()
+        names = {name for name, _ in pairs}
+        if len(pairs) != len(names) or not names <= _SCHEDULE_FILTERS:
+            raise HTTPException(400, "Invalid schedule query",
+                                headers={"Cache-Control": "no-store"})
         if not _ZONE.fullmatch(zone):
             raise HTTPException(400, "Unknown IANA timezone")
         try:
