@@ -124,6 +124,7 @@ CREATE TABLE IF NOT EXISTS news_checks (
     player_id TEXT NOT NULL REFERENCES players(player_id),
     fetch_id INTEGER NOT NULL REFERENCES fetches(fetch_id),
     empty_review_note TEXT,
+    reviewed_at TEXT,
     PRIMARY KEY (player_id, fetch_id)
 );
 CREATE TABLE IF NOT EXISTS news_items (
@@ -251,6 +252,7 @@ class Store:
     # carry an older schema; missing columns must not be taken as evidence.
     _line_observation_time = True
     _empty_news_review = True
+    _news_review_time = True
 
     def __init__(self, path: str = ":memory:"):
         # Autocommit mode; transactions are explicit below.
@@ -266,6 +268,9 @@ class Store:
             if not any(col[1] == "empty_review_note"
                        for col in self.db.execute("PRAGMA table_info(news_checks)")):
                 self.db.execute("ALTER TABLE news_checks ADD COLUMN empty_review_note TEXT")
+            if not any(col[1] == "reviewed_at"
+                       for col in self.db.execute("PRAGMA table_info(news_checks)")):
+                self.db.execute("ALTER TABLE news_checks ADD COLUMN reviewed_at TEXT")
 
     def close(self) -> None:
         self.db.close()
@@ -672,20 +677,30 @@ class Store:
     def record_news(self, provider_id: str, source_ref: str, retrieved_at: datetime,
                     checked_players: list[str],
                     items: list[tuple[str, str, str, datetime]], *,
-                    reviewed_empty: dict[str, str] | None = None) -> int:
+                    reviewed_empty: dict[str, str] | None = None,
+                    reviewed_at: datetime | None = None) -> int:
         """Record checked players and (player, headline, HTTPS URL, publication time) evidence.
 
         This is a trusted ingestion boundary, not a way to approve raw search
         results. Only trusted callers completing independent review may supply
         reviewed_empty, with a per-player audit note. Empty results without
         that note remain audit-only and cannot satisfy qualification.
-        Items must be attributed to a checked player and not postdate retrieval.
+        For late publication of an independent review, retrieved_at is when
+        the evidence becomes known to the service and reviewed_at sets its
+        freshness. Synchronous and legacy records use retrieval time for both.
+        An item cannot postdate the review that considered it.
         """
         if not source_ref or not checked_players or len(set(checked_players)) != len(checked_players):
             raise ValueError("source_ref and distinct checked players required")
         if reviewed_empty is not None and not isinstance(reviewed_empty, dict):
             raise ValueError("reviewed_empty must map player IDs to review notes")
         notes = {} if reviewed_empty is None else reviewed_empty
+        review_time = retrieved_at if reviewed_at is None else reviewed_at
+        if (not isinstance(review_time, datetime) or review_time.utcoffset() is None
+                or not isinstance(retrieved_at, datetime) or retrieved_at.utcoffset() is None
+                or review_time > retrieved_at):
+            raise ValueError("invalid news review chronology")
+        review_timestamp = None if reviewed_at is None else _ts(review_time)
         with_items = {player for player, _, _, _ in items}
         for player, note in notes.items():
             if (player not in checked_players or player in with_items
@@ -700,14 +715,15 @@ class Store:
             for player_id in checked_players:
                 if not self.db.execute("SELECT 1 FROM players WHERE player_id = ?", (player_id,)).fetchone():
                     raise ValueError(f"unknown player {player_id}")
-                self.db.execute("INSERT INTO news_checks (player_id, fetch_id, empty_review_note) "
-                                "VALUES (?, ?, ?)", (player_id, fetch_id, notes.get(player_id)))
+                self.db.execute(
+                    "INSERT INTO news_checks (player_id, fetch_id, empty_review_note, reviewed_at) VALUES (?, ?, ?, ?)",
+                    (player_id, fetch_id, notes.get(player_id), review_timestamp))
             for player_id, headline, url, published_at in items:
                 if (player_id not in checked_players or not isinstance(headline, str)
                         or not headline.strip() or len(headline) > 300 or "\n" in headline
                         or not isinstance(url, str) or not url.startswith("https://")
                         or len(url) > 2000 or any(c.isspace() for c in url)
-                        or published_at.utcoffset() is None or published_at > retrieved_at):
+                        or published_at.utcoffset() is None or published_at > review_time):
                     raise ValueError(f"invalid news item for {player_id}")
                 self.db.execute("INSERT INTO news_items (player_id, headline, url, published_at, "
                                 "fetch_id) VALUES (?, ?, ?, ?, ?)",
@@ -719,14 +735,16 @@ class Store:
         return None if row is None else row[0]
 
     def latest_news_evidence(self, player_id: str, as_of: datetime) -> tuple[datetime, int] | None:
-        """(retrieved_at, fetch_id) of the qualifying evidence known at the cutoff."""
+        """(review time, fetch_id) of the newest qualifying review known at the cutoff."""
         reviewed = "n.empty_review_note IS NOT NULL OR " if self._empty_news_review else ""
+        effective = "COALESCE(n.reviewed_at, f.retrieved_at)" if self._news_review_time else "f.retrieved_at"
         row = self.db.execute(
-            "SELECT f.retrieved_at, f.fetch_id FROM news_checks n JOIN fetches f ON f.fetch_id = n.fetch_id "
+            f"SELECT {effective} AS reviewed, f.fetch_id FROM news_checks n "
+            "JOIN fetches f ON f.fetch_id = n.fetch_id "
             "WHERE n.player_id = ? AND f.retrieved_at <= ? "
             f"AND ({reviewed}EXISTS (SELECT 1 FROM news_items i "
             "WHERE i.player_id = n.player_id AND i.fetch_id = n.fetch_id)) "
-            "ORDER BY f.retrieved_at DESC, f.fetch_id DESC LIMIT 1",
+            "ORDER BY reviewed DESC, f.fetch_id DESC LIMIT 1",
             (player_id, _ts(as_of))).fetchone()
         return None if row is None else (datetime.fromisoformat(row[0]), row[1])
 

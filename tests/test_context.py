@@ -37,12 +37,39 @@ class NewsStoreTests(unittest.TestCase):
         self.s.record_news("fixture", "empty query", CUTOFF, ["P1"], [])
         self.assertEqual(self.s.latest_news_check("P1", CUTOFF), CUTOFF - H)
 
+    def test_late_news_review_is_hidden_until_known_and_does_not_become_fresh(self):
+        known = CUTOFF
+        reviewed = CUTOFF - 3 * H
+        news = self.s.record_news("fixture", "review:late", known, ["P1"], [],
+                                  reviewed_at=reviewed, reviewed_empty={"P1": "Reviewed earlier."})
+        self.assertIsNone(self.s.latest_news_evidence("P1", known - timedelta(seconds=1)))
+        self.assertEqual(self.s.latest_news_evidence("P1", known), (reviewed, news))
+        evidence = context_checks(self.s, "P1", "game", known)
+        self.assertEqual(evidence.news_check_fetch_id, news)
+        self.assertNotIn("news", evidence.covered(known, 2 * H))
+
+        fresher = self.s.record_news("fixture", "review:fresh", known - H, ["P1"], [],
+                                     reviewed_empty={"P1": "Reviewed and known earlier."})
+        self.assertEqual(self.s.latest_news_evidence("P1", known), (known - H, fresher))
+
+    def test_news_review_chronology_refuses_impossible_review_or_item_times(self):
+        for reviewed in (CUTOFF + H, CUTOFF.replace(tzinfo=None)):
+            with self.subTest(reviewed=reviewed), self.assertRaises(ValueError):
+                self.s.record_news("fixture", "review:bad", CUTOFF, ["P1"], [],
+                                   reviewed_at=reviewed, reviewed_empty={"P1": "Invalid."})
+        with self.assertRaises(ValueError):
+            self.s.record_news("fixture", "item:after-review", CUTOFF, ["P1"],
+                               [("P1", "Synthetic item", "https://example.test/x", CUTOFF)],
+                               reviewed_at=CUTOFF - H)
+        self.assertEqual(self.s.db.execute("SELECT count(*) FROM fetches").fetchone(), (0,))
+
     def test_legacy_empty_checks_do_not_qualify_after_upgrade(self):
         with tempfile.TemporaryDirectory() as directory:
             path = directory + "/legacy.sqlite"
             db = sqlite3.connect(path)
             try:
-                db.executescript(SCHEMA.replace("    empty_review_note TEXT,\n", ""))
+                db.executescript(SCHEMA.replace("    empty_review_note TEXT,\n", "")
+                                 .replace("    reviewed_at TEXT,\n", ""))
                 db.execute("INSERT INTO players VALUES ('P1', 'NBA', 'Fixture')")
                 db.execute("INSERT INTO fetches VALUES (1, 'fixture', 'legacy', ?)",
                            ((CUTOFF - H).isoformat(),))
