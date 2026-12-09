@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from hashlib import sha256
 import json
+import sqlite3
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -93,6 +94,46 @@ class MobileResearchTest(TestCase):
         self.assertEqual(len(d["provenance"]["context_checked_at"]), 4)
         self.assertNotIn("fixture:", r.text)
         self.assertEqual(self.db.read_bytes(), before)
+
+    def drop_recent_snapshot_columns(self):
+        # Model an operator-owned replay created before the two migrations.
+        db = sqlite3.connect(self.db)
+        try:
+            db.execute("ALTER TABLE line_snapshots DROP COLUMN observed_at")
+            db.execute("ALTER TABLE news_checks DROP COLUMN empty_review_note")
+        finally:
+            db.close()
+
+    def test_legacy_snapshot_remains_readable_but_empty_news_does_not_qualify(self):
+        self.drop_recent_snapshot_columns()
+        before = self.db.read_bytes()
+        response = self.response()
+        self.assertEqual(response.status_code, 200, response.text)
+        data = response.json()
+        self.assertEqual(data["line"], "5.0")  # ordinary legacy lines keep retrieval time
+        self.assertEqual(data["status"], "not_qualified_at_cutoff")
+        self.assertIn("news check missing or stale", data["reasons"])
+        self.assertNotIn("news", data["provenance"]["context_checked_at"])
+        self.assertEqual(self.db.read_bytes(), before)
+
+    def test_legacy_snapshot_does_not_assume_odds_api_timestamp(self):
+        store = Store(self.db)
+        try:
+            checked = self.cutoff - timedelta(minutes=1)
+            store.record_lines("the_odds_api", "fixture:odds", checked,
+                               [("p", "target", "metric", Decimal("4.0"))],
+                               observed_at={("p", "target", "metric"): checked})
+            store.record_news("fixture", "fixture:reviewed-item", checked, ["p"],
+                              [("p", "Synthetic headline", "https://example.test/item", checked)])
+        finally:
+            store.close()
+        self.drop_recent_snapshot_columns()
+        response = self.response()
+        self.assertEqual(response.status_code, 200, response.text)
+        data = response.json()
+        self.assertIsNone(data["line"])
+        self.assertEqual(data["status"], "withheld")
+        self.assertIn("news", data["provenance"]["context_checked_at"])
 
     def test_corrected_value_and_stale_line_disqualify(self):
         store = Store(self.db)
