@@ -65,6 +65,7 @@ class CoveredWindow:
     source_refs: tuple[str, ...]
     complete: bool
     reasons: tuple[str, ...]
+    eligibility_complete: bool = False  # Independently known window, even before stats arrive.
 
     def summaries(self, sport: Sport, line: Decimal, cutoff: datetime):
         """Refuse to produce qualification-ready summaries without coverage."""
@@ -162,7 +163,9 @@ def assemble_window(manifest: CoverageManifest, metric: str,
         reasons.append("fewer than 15 eligible games")
     if blocking_unknown:
         reasons.append("unknown eligibility or role in potential window")
+    eligibility_complete = not reasons
     if missing:
         reasons.append("missing metric values in newest eligible games")
     return CoveredWindow(tuple(rows),tuple(e.game_id for e in selected),tuple(excluded),
-                         tuple(unknown),tuple(missing),tuple(sorted(refs)),not reasons,tuple(reasons))
+                         tuple(unknown),tuple(missing),tuple(sorted(refs)),not reasons,tuple(reasons),
+                         eligibility_complete=eligibility_complete)
