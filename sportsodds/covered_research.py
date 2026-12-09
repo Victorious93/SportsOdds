@@ -29,6 +29,7 @@ class CoveredResearch:
     source_fetch_ids: tuple[int, ...]
     reasons: tuple[str, ...]
     line_evidence: tuple[datetime, int] | None = None  # freshness timestamp, fetch ID
+    matchup: tuple[str, str, bool] | None = None  # team, opponent, is_home (internal only)
 
 def covered_research(store: Store, player_id: str, game_id: str, metric: str,
                      direction: Direction, as_of: datetime, manifest: CoverageManifest,
@@ -76,6 +77,7 @@ def covered_research(store: Store, player_id: str, game_id: str, metric: str,
         coverage=assemble_window(manifest,metric,tuple(values))
         fetch_ids={refs[gid] for gid in coverage.expected_game_ids if gid in refs}
         context=context_checks(store,player_id,game_id,as_of)
+        matchup=store.game_context(player_id,[game_id],as_of).get(game_id)
         line_row=store.latest_line(player_id,game_id,metric,as_of)
         reasons=list(coverage.reasons)
         windows=None
@@ -98,4 +100,5 @@ def covered_research(store: Store, player_id: str, game_id: str, metric: str,
         return CoveredResearch(player_id,game_id,metric,direction,as_of,scope,
                                coverage,line,windows,q,context,
                                tuple(sorted(fetch_ids)),tuple(reasons),
-                               None if line_row is None else (line_row[1], line_row[2]))
+                               None if line_row is None else (line_row[1], line_row[2]),
+                               matchup)
