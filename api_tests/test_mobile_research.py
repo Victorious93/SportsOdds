@@ -95,6 +95,32 @@ class MobileResearchTest(TestCase):
         self.assertNotIn("fixture:", r.text)
         self.assertEqual(self.db.read_bytes(), before)
 
+    def test_news_audit_references_the_exact_player_review_used_at_cutoff(self):
+        store = Store(self.db)
+        try:
+            at = self.cutoff - timedelta(minutes=5)
+            store.add_player("other", Sport.NBA, "Other")
+            store.record_news("fixture", "fixture:first", at, ["p"], [],
+                              reviewed_empty={"p": "First private review"})
+            winner = store.record_news("fixture", "fixture:tie", at, ["p"], [],
+                                       reviewed_empty={"p": "Private review note"})
+            store.record_news("fixture", "fixture:discovery", self.cutoff, ["p", "other"],
+                              [("other", "Other player's headline", "https://example.test/other", at)])
+            store.record_news("fixture", "fixture:future", self.cutoff + timedelta(minutes=1),
+                              ["p"], [], reviewed_empty={"p": "Future review"})
+        finally:
+            store.close()
+        response = self.response()
+        self.assertEqual(response.status_code, 200, response.text)
+        data = response.json()
+        self.assertEqual(data["status"], "qualified_at_cutoff")
+        provenance = data["provenance"]
+        self.assertEqual(provenance.get("news_check_fetch_id"), winner)
+        self.assertEqual(provenance["context_checked_at"]["news"], at.isoformat())
+        self.assertNotIn(winner, provenance["line_and_stat_fetch_ids"])
+        for private in ("fixture:", "Private review note", "Other player's headline", "example.test"):
+            self.assertNotIn(private, response.text)
+
     def drop_recent_snapshot_columns(self):
         # Model an operator-owned replay created before the two migrations.
         db = sqlite3.connect(self.db)
@@ -114,6 +140,7 @@ class MobileResearchTest(TestCase):
         self.assertEqual(data["status"], "not_qualified_at_cutoff")
         self.assertIn("news check missing or stale", data["reasons"])
         self.assertNotIn("news", data["provenance"]["context_checked_at"])
+        self.assertNotIn("news_check_fetch_id", data["provenance"])
         self.assertEqual(self.db.read_bytes(), before)
 
     def test_legacy_snapshot_does_not_assume_odds_api_timestamp(self):
@@ -123,7 +150,7 @@ class MobileResearchTest(TestCase):
             store.record_lines("the_odds_api", "fixture:odds", checked,
                                [("p", "target", "metric", Decimal("4.0"))],
                                observed_at={("p", "target", "metric"): checked})
-            store.record_news("fixture", "fixture:reviewed-item", checked, ["p"],
+            news_id = store.record_news("fixture", "fixture:reviewed-item", checked, ["p"],
                               [("p", "Synthetic headline", "https://example.test/item", checked)])
         finally:
             store.close()
@@ -134,6 +161,7 @@ class MobileResearchTest(TestCase):
         self.assertIsNone(data["line"])
         self.assertEqual(data["status"], "withheld")
         self.assertIn("news", data["provenance"]["context_checked_at"])
+        self.assertEqual(data["provenance"].get("news_check_fetch_id"), news_id)
 
     def test_corrected_value_and_stale_line_disqualify(self):
         store = Store(self.db)

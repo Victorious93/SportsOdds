@@ -715,14 +715,20 @@ class Store:
             return fetch_id
 
     def latest_news_check(self, player_id: str, as_of: datetime) -> datetime | None:
+        row = self.latest_news_evidence(player_id, as_of)
+        return None if row is None else row[0]
+
+    def latest_news_evidence(self, player_id: str, as_of: datetime) -> tuple[datetime, int] | None:
+        """(retrieved_at, fetch_id) of the qualifying evidence known at the cutoff."""
         reviewed = "n.empty_review_note IS NOT NULL OR " if self._empty_news_review else ""
         row = self.db.execute(
-            "SELECT MAX(f.retrieved_at) FROM news_checks n JOIN fetches f ON f.fetch_id = n.fetch_id "
+            "SELECT f.retrieved_at, f.fetch_id FROM news_checks n JOIN fetches f ON f.fetch_id = n.fetch_id "
             "WHERE n.player_id = ? AND f.retrieved_at <= ? "
             f"AND ({reviewed}EXISTS (SELECT 1 FROM news_items i "
-            "WHERE i.player_id = n.player_id AND i.fetch_id = n.fetch_id))",
+            "WHERE i.player_id = n.player_id AND i.fetch_id = n.fetch_id)) "
+            "ORDER BY f.retrieved_at DESC, f.fetch_id DESC LIMIT 1",
             (player_id, _ts(as_of))).fetchone()
-        return None if row[0] is None else datetime.fromisoformat(row[0])
+        return None if row is None else (datetime.fromisoformat(row[0]), row[1])
 
     def news_items(self, player_id: str, as_of: datetime, retrieved_after: datetime | None = None
                    ) -> list[tuple[str, str, datetime, int]]:
