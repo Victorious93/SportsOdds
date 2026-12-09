@@ -8,6 +8,20 @@ Set `SPORTSODDS_RESEARCH_ARCHIVE` to an existing, privately permissioned [covera
 
 Use the [authorized coverage publisher](MANIFEST_IMPORT.md) with tenant- and purpose-bound grants and an independently verified source. The archive filesystem remains part of the operator trust boundary. This API is still single-owner, and should only be configured with that owner's archive. No live collector is enabled.
 
+## Browse registered snapshots
+
+`GET /v1/research` lists the owner's registered historical report selectors
+in archive mode only. It uses the same bearer token, accepts no query, and
+returns at most 128 game IDs, sports and cutoffs (newest cutoff first).
+The catalog must be selector-only. Future entries are not listed. An empty
+catalog returns an empty list; missing or invalid configuration returns 503.
+
+An entry is registered, **not verified** by this endpoint. The index does not
+open the report database or coverage archive, expose player IDs or raw
+selector data, or evaluate any qualification. Fetch the individual detail
+to see the verified snapshot or the reason it is unavailable. This is a
+read-only notebook foundation, not a synced notebook or a public catalog.
+
 ## Legacy: supply separately verified inline coverage
 
 If no archive is configured, the existing v1 preview remains available for a service-account-readable JSON file configured as `SPORTSODDS_RESEARCH_CATALOG`. v1 is refused when an archive is configured; v2 is refused without an archive. Keep it outside the repo and restrict who can replace it. Publish replacements atomically. The service bounds the catalog and opens the existing evidence database read-only. Catalog entries must come from an independently verified coverage source; generating them from the set of stored statistics would turn missing games into false passes. No such producer is supplied or enabled by this slice.
