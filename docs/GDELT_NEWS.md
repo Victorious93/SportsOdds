@@ -17,3 +17,13 @@ python -m sportsodds.gdelt_news ./doc-response.json --retrieved-at '<actual-acqu
 ```
 
 Use the capture time recorded at download, not the time the preview is run. The command reads at most 256 KiB plus one byte, prints only attributable discovery metadata, and exits nonzero without JSON on invalid input. It does not fetch anything, create a news check, or write to the database.
+
+## Qualification boundary
+
+A discovery run (even a successful empty result) is not a verified news check.
+The Store preserves unreviewed empty checks for audit but excludes them from
+qualification, including old checks that have no recorded evidence. A trusted
+ingestion caller that has completed an independent review can record reviewed
+items or an explicit, player-scoped no-material-news review with a short audit
+note and source reference. This is a storage boundary, not a new intake route:
+the GDELT adapter does not have permission to create either kind of evidence.
