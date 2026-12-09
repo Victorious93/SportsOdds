@@ -135,7 +135,26 @@ class StrictComparisonTests(Fixture):
         pair = [self.covered("P1"), self.covered("P3")]
         self.s.record_lines("prov", "later capture", AS_OF + timedelta(minutes=1),
                             [("P3", "gC", "pts", D("11.5"))])
+        self.s.record_fetch("prov", "later correction", AS_OF + timedelta(minutes=1),
+                            [("P3", "P3h0", "pts", None)])
+        self.s.record_availability("prov", "later injury", AS_OF + timedelta(minutes=1),
+                                   [("P3", "gC", "out", None)])
         self.assertIsNotNone(strict_compare(self.s, pair, True).comparison)
+
+    def test_strict_refuses_a_stats_correction_known_at_cutoff(self):
+        pair = [self.covered("P1"), self.covered("P3")]
+        self.s.record_fetch("prov", "correction", AS_OF, [("P3", "P3h0", "pts", None)])
+        result = strict_compare(self.s, pair, True)
+        self.assertIsNone(result.comparison)
+        self.assertEqual(result.reasons, ("P3/gC/pts: stored statistics changed; rerun strict report",))
+
+    def test_strict_refuses_changed_context_with_the_same_report_timestamp(self):
+        pair = [self.covered("P1"), self.covered("P3")]
+        self.s.record_availability("prov", "corrected injury", AS_OF - H,
+                                   [("P3", "gC", "out", None)])
+        result = strict_compare(self.s, pair, True)
+        self.assertIsNone(result.comparison)
+        self.assertEqual(result.reasons, ("P3/gC/pts: stored context changed; rerun strict report",))
 
     def test_strict_and_legacy_inputs_do_not_mix(self):
         with self.assertRaises(ValueError):
