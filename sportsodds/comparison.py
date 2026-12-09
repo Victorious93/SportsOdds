@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from itertools import combinations
 
+from .context import context_checks
 from .covered_research import CoveredResearch
 from .precision import Candidate, Comparison, build_comparison
 from .report import CandidateReport
@@ -80,6 +81,22 @@ def dependence_evidence(store: Store, items: list[tuple[str, str]],
     return tuple(out)
 
 
+def _strict_evidence_changed(store: Store, report: CoveredResearch, line_row) -> str | None:
+    if line_row is None or line_row[0] != report.line or line_row[1:] != report.line_evidence:
+        return "line"
+    if context_checks(store, report.player_id, report.game_id, report.as_of) != report.context:
+        return "context"
+    current_fetch_ids = {line_row[2]}
+    for observation in report.coverage.observations:
+        selected = store.latest_value(report.player_id, observation.game_id, report.metric, report.as_of)
+        if selected is None or selected[0] != observation.value:
+            return "statistics"
+        current_fetch_ids.add(selected[1])
+    if current_fetch_ids != set(report.source_fetch_ids):
+        return "statistics"
+    return None
+
+
 def _form(store: Store, results, correlation_reviewed: bool, size: int,
           extra_reasons) -> ComparisonResult:
     """Shared path: evidence, refusal reasons, then ``build_comparison``."""
@@ -109,11 +126,11 @@ def _form(store: Store, results, correlation_reviewed: bool, size: int,
     candidates = []
     for r in results:
         line_row = store.latest_line(r.player_id, r.game_id, r.metric, as_of)
-        if isinstance(r, CoveredResearch) and (
-            line_row is None or line_row[0] != r.line or line_row[1:] != r.line_evidence
-        ):
+        if isinstance(r, CoveredResearch):
             label = f"{r.player_id}/{r.game_id}/{r.metric}"
-            return ComparisonResult(None, evidence, (f"{label}: stored line changed; rerun strict report",))
+            changed = _strict_evidence_changed(store, r, line_row)
+            if changed:
+                return ComparisonResult(None, evidence, (f"{label}: stored {changed} changed; rerun strict report",))
         if line_row is None or line_row[0] != r.line:
             raise ValueError("result line does not match the store at as_of")
         candidates.append(Candidate(r.qualification.candidate_id, store.game(r.game_id)[0],
@@ -147,7 +164,9 @@ def strict_compare(store: Store, results: list[CoveredResearch], correlation_rev
     Adds one requirement to ``compare``: every result's eligible-game coverage
     must be complete. Coverage reasons are passed through when it is not.
     The line freshness time and fetch ID must still match the exact report,
-    even when a different capture has the same numerical line.
+    even when a different capture has the same numerical line. Selected
+    historical values, their fetches, and qualification context are rechecked
+    without extending the report's cutoff or asserting correlation review.
     """
     if any(not isinstance(r, CoveredResearch) for r in results):
         raise ValueError("strict_compare() takes covered_research results")
