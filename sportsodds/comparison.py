@@ -86,6 +86,9 @@ def _strict_evidence_changed(store: Store, report: CoveredResearch, line_row) ->
         return "line"
     if context_checks(store, report.player_id, report.game_id, report.as_of) != report.context:
         return "context"
+    matchup = store.game_context(report.player_id, [report.game_id], report.as_of).get(report.game_id)
+    if matchup != report.matchup:
+        return "matchup"
     current_fetch_ids = {line_row[2]}
     for observation in report.coverage.observations:
         selected = store.latest_value(report.player_id, observation.game_id, report.metric, report.as_of)
@@ -165,7 +168,7 @@ def strict_compare(store: Store, results: list[CoveredResearch], correlation_rev
     must be complete. Coverage reasons are passed through when it is not.
     The line freshness time and fetch ID must still match the exact report,
     even when a different capture has the same numerical line. Selected
-    historical values, their fetches, and qualification context are rechecked
+    historical values, their fetches, context and matchup identity are rechecked
     without extending the report's cutoff or asserting correlation review.
     """
     if any(not isinstance(r, CoveredResearch) for r in results):
