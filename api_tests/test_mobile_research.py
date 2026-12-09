@@ -102,8 +102,8 @@ class MobileResearchTest(TestCase):
             store.add_player("other", Sport.NBA, "Other")
             store.record_news("fixture", "fixture:first", at, ["p"], [],
                               reviewed_empty={"p": "First private review"})
-            winner = store.record_news("fixture", "fixture:tie", at, ["p"], [],
-                                       reviewed_empty={"p": "Private review note"})
+            winner = store.record_news("fixture", "fixture:tie", self.cutoff, ["p"], [],
+                                       reviewed_at=at, reviewed_empty={"p": "Private review note"})
             store.record_news("fixture", "fixture:discovery", self.cutoff, ["p", "other"],
                               [("other", "Other player's headline", "https://example.test/other", at)])
             store.record_news("fixture", "fixture:future", self.cutoff + timedelta(minutes=1),
@@ -127,6 +127,7 @@ class MobileResearchTest(TestCase):
         try:
             db.execute("ALTER TABLE line_snapshots DROP COLUMN observed_at")
             db.execute("ALTER TABLE news_checks DROP COLUMN empty_review_note")
+            db.execute("ALTER TABLE news_checks DROP COLUMN reviewed_at")
         finally:
             db.close()
 
