@@ -1,0 +1,106 @@
+"""Publish a trusted, offline no-material-news review into one tenant's store.
+
+The operator independently reviews evidence and approves the exact bytes.
+This module accepts no network client, discovery result, or publisher content.
+"""
+from dataclasses import dataclass
+from datetime import datetime
+import json
+import re
+
+from .artifacts import ArtifactAdmission
+
+PURPOSE = "reviewed-empty-news"
+SOURCE_ID = "operator-reviewed-news"
+MAX_BYTES = 64 * 1024
+MAX_PLAYERS = 64
+_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
+
+
+class NewsReviewDenied(ValueError):
+    """Redacted refusal to publish a news review."""
+
+
+def _unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate field")
+        result[key] = value
+    return result
+
+
+def _parse(body: bytes) -> tuple[datetime, dict[str, str]]:
+    data = json.loads(body.decode("utf-8"), object_pairs_hook=_unique_fields)
+    if (type(data) is not dict or set(data) != {"version", "reviewed_at", "players"}
+            or type(data["version"]) is not int or data["version"] != 1):
+        raise ValueError("unknown schema")
+    stamp, players = data["reviewed_at"], data["players"]
+    if (not isinstance(stamp, str) or not 1 <= len(stamp) <= 64
+            or type(players) is not dict or not 1 <= len(players) <= MAX_PLAYERS
+            or any(not _ID.fullmatch(player) for player in players)):
+        raise ValueError("invalid scope")
+    at = datetime.fromisoformat(stamp)
+    if at.utcoffset() is None:
+        raise ValueError("review time must include an offset")
+    return at, players
+
+
+@dataclass(frozen=True)
+class PublishedNewsReview:
+    fetch_id: int
+    admission_audit_id: int
+    known_at: datetime
+
+
+class NewsReviewPublisher:
+    """Server-only helper, bound to a tenant's dedicated research store.
+
+    The server supplies the authenticated operator's session ID. Do not bind
+    a second tenant to the same store: research observations are tenant-local.
+    """
+
+    def __init__(self, admission: ArtifactAdmission, *, tenant_id: str):
+        if not isinstance(tenant_id, str) or not _ID.fullmatch(tenant_id):
+            raise ValueError("invalid tenant")
+        self._admission = admission
+        self._tenant = tenant_id
+
+    def publish(self, session_id: str, grant_id: str, body: bytes) -> PublishedNewsReview:
+        """Record one digest-matched review at server publication time.
+
+        A duplicate cannot refresh a check even under a new grant. An allowed
+        admission audit records permission to inspect bytes, not publication.
+        """
+        if type(body) is not bytes or not 1 <= len(body) <= MAX_BYTES:
+            raise NewsReviewDenied("invalid news review size or type")
+        try:
+            requested_at = self._admission.clock()
+            admitted = self._admission.admit(self._tenant, session_id, grant_id, PURPOSE,
+                                             body, as_of=requested_at)
+        except (TypeError, ValueError):
+            raise NewsReviewDenied("news review admission refused") from None
+        grant = admitted.grant
+        if (not admitted.allowed or grant is None or admitted.body is None
+                or grant.source_id != SOURCE_ID):
+            raise NewsReviewDenied("news review artifact or producer not approved")
+
+        try:
+            reviewed_at, players = _parse(admitted.body)
+            if not grant.coverage_start <= reviewed_at <= grant.coverage_end:
+                raise ValueError("review time outside approved coverage")
+            store = self._admission.store
+            # Store transactions are serialized for this SQLite database.
+            with store._tx():
+                known_at = self._admission.clock()
+                if not requested_at <= known_at < grant.expires_at:
+                    raise ValueError("publication time outside admission window")
+                ref = f"admitted:sha256:{grant.sha256}"
+                if store.db.execute("SELECT 1 FROM fetches WHERE provider_id = ? AND source_ref = ? LIMIT 1",
+                                    (SOURCE_ID, ref)).fetchone():
+                    raise ValueError("review already published")
+                fetch_id = store.record_news(SOURCE_ID, ref, known_at, list(players), [],
+                                             reviewed_empty=players, reviewed_at=reviewed_at)
+        except (TypeError, ValueError, OverflowError, RecursionError):
+            raise NewsReviewDenied("news review not publishable") from None
+        return PublishedNewsReview(fetch_id, admitted.audit_id, known_at)

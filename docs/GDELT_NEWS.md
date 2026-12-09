@@ -27,3 +27,22 @@ ingestion caller that has completed an independent review can record reviewed
 items or an explicit, player-scoped no-material-news review with a short audit
 note and source reference. This is a storage boundary, not a new intake route:
 the GDELT adapter does not have permission to create either kind of evidence.
+
+### Publish an independent review offline
+
+The server-only `NewsReviewPublisher` accepts bytes already approved through
+`ArtifactAdmission` for the authenticated operator's session in that tenant's
+dedicated store. Approval must independently verify rights, reviewer, coverage
+interval and the digest of the exact bytes. It uses source ID
+`operator-reviewed-news` and purpose `reviewed-empty-news`. GDELT's discovery
+response, including an empty result, is never valid input. No new endpoint,
+credential, provider enrollment or automatic approval is introduced.
+
+The JSON is version 1 and contains only `version`, timezone-aware `reviewed_at`
+within the approved coverage interval, and a nonempty `players` map from
+canonical player IDs to short operator-authored review notes. No headlines,
+links or external publisher material are permitted in this input. The search
+itself must not be substituted for independent review. The publication time
+controls visibility; the earlier review time controls freshness. An identical
+payload cannot be recorded again under a different grant. Mobile replay shows
+only the selected numeric check reference and time, never the review notes.
