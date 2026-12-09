@@ -3,8 +3,8 @@
 nflverse schedule import -> nflverse weekly stats import -> admitted coverage
 manifest (ChatGPT's publisher/archive) -> strict ``run_universe`` replay.
 Checks that the pieces agree on scoped IDs, seasons and timing. The second
-test adds every other source built so far (pre-game roster, injury report,
-The Odds API lines) to show what an NFL candidate still lacks: the news check.
+tests add pre-game roster, injury report and saved Odds API lines. The strict
+qualification cases then exercise the independent news review admission.
 """
 import hashlib
 import json
@@ -20,11 +20,13 @@ from sportsodds import odds_api_nfl as oa
 from sportsodds.artifacts import ArtifactAdmission, ArtifactGrant
 from sportsodds.backtest import COVERAGE_VERIFIED, run_universe
 from sportsodds.context import context_checks
+from sportsodds.covered_research import covered_research
 from sportsodds.precision import Direction
 from sportsodds.report import candidate_report
 from sportsodds.history import Sport
 from sportsodds.manifest_import import PURPOSE as COVERAGE_PURPOSE, ManifestPublisher
 from sportsodds.manifest_store import ManifestArchive
+from sportsodds.news_review_import import PURPOSE as NEWS_PURPOSE, SOURCE_ID as NEWS_SOURCE, NewsReviewPublisher
 from sportsodds.session_policy import Session
 from sportsodds.store import Store
 
@@ -161,7 +163,7 @@ class NflPipelineTests(unittest.TestCase):
                          (1, "preferred", 15, "hit", COVERAGE_VERIFIED, ""))
         self.assertEqual((recs["under"]["passed"], recs["under"]["result"]), (0, "miss"))
 
-    def test_all_sources_leave_only_news_missing(self):
+    def pregame_feeds(self, *, market_age=12 * M):
         pid, target = self.history_and_coverage()
         week17 = games()[16]
         self.assertEqual((week17[3], week17[4]), ("KC", "LV"))
@@ -182,7 +184,7 @@ class NflPipelineTests(unittest.TestCase):
             "home_team": "Las Vegas Raiders", "away_team": "Kansas City Chiefs",
             "bookmakers": [{"key": k, "title": k, "markets": [{
                 "key": "player_reception_yds",
-                "last_update": (CUTOFF - timedelta(minutes=12)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "last_update": (CUTOFF - market_age).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "outcomes": ou("Test WR", point)}]}
                 for k, point in (("dk", 59.5), ("fd", 59.5), ("mgm", 60.5))]}).encode()
         self.at(CUTOFF)
@@ -197,6 +199,10 @@ class NflPipelineTests(unittest.TestCase):
         lines = oa.import_event_odds(self.a, self.s, "t", "s", "odds17", odds, as_of=CUTOFF)
         self.assertEqual((lines.game_id, lines.recorded), (target, 1))
 
+        return pid, target, lines
+
+    def test_all_sources_leave_only_news_missing(self):
+        pid, target, lines = self.pregame_feeds()
         ev = context_checks(self.s, pid, target, CUTOFF)
         self.assertEqual(set(ev.checks_verified_at), {"injury", "availability", "matchup"})
         self.assertEqual(ev.availability_status, "available")
@@ -210,6 +216,58 @@ class NflPipelineTests(unittest.TestCase):
                          ("59.5", lines.fetch_id, 1, "hit"))
         self.assertEqual(set(over["context_checks"].removeprefix("partial:").split(",")),
                          {"injury", "availability", "matchup"})  # news is the gap
+
+    def strict_report(self, player_id, game_id):
+        revision = self.archive.read_revision(player_id, SEASON, CUTOFF, known_by=CUTOFF)
+        self.assertIsNotNone(revision)
+        return covered_research(self.s, player_id, game_id, "receiving_yards", Direction.OVER,
+                                CUTOFF, revision.manifest)
+
+    def publish_news_review(self, player_id, *, known_at):
+        reviewed = CUTOFF - 30 * M
+        acquired = CUTOFF - 20 * M
+        self.at(known_at)
+        body = json.dumps({"version": 1, "reviewed_at": reviewed.isoformat(),
+                           "players": {player_id: "Independent review of synthetic fixture."}}).encode()
+        self.admit("fixture-review", NEWS_SOURCE, NEWS_PURPOSE, body, acquired, reviewed, reviewed)
+        return NewsReviewPublisher(self.a, tenant_id="t").publish("s", "fixture-review", body)
+
+    def test_admitted_review_closes_last_strict_qualification_gap_in_offline_nfl_fixture(self):
+        player, target, lines = self.pregame_feeds()
+        before = self.strict_report(player, target)
+        self.assertTrue(before.coverage.complete)
+        self.assertFalse(before.qualification.qualified)
+        self.assertEqual(before.reasons, ("news check missing or stale",))
+        self.s.record_news("fixture-discovery", "empty-discovery", CUTOFF, [player], [])
+        self.assertFalse(self.strict_report(player, target).qualification.qualified)
+
+        review = self.publish_news_review(player, known_at=CUTOFF)
+        report = self.strict_report(player, target)
+        self.assertTrue(report.qualification.qualified, report.reasons)
+        self.assertEqual(report.qualification.hits[15], 15)
+        self.assertEqual(report.context.news_check_fetch_id, review.fetch_id)
+        self.assertEqual(report.context.checks_verified_at["news"], CUTOFF - 30 * M)
+        stat_fetches = {fetch for _, fetch in self.s.observations(player, "receiving_yards", SEASON, CUTOFF)}
+        self.assertEqual(len(stat_fetches), 1)  # One admitted stats file covered all 15 games.
+        self.assertEqual(set(report.source_fetch_ids), stat_fetches | {lines.fetch_id})
+        self.assertNotIn(review.fetch_id, report.source_fetch_ids)
+
+    def test_late_approved_news_review_does_not_change_earlier_qualification(self):
+        player, target, _ = self.pregame_feeds()
+        self.publish_news_review(player, known_at=CUTOFF + M)
+        result = self.strict_report(player, target)
+        self.assertFalse(result.qualification.qualified)
+        self.assertEqual(result.reasons, ("news check missing or stale",))
+        self.assertIsNone(result.context.news_check_fetch_id)
+
+    def test_new_download_cannot_make_the_synthetic_nfl_market_fresh(self):
+        player, target, _ = self.pregame_feeds(market_age=31 * M)
+        review = self.publish_news_review(player, known_at=CUTOFF)
+        result = self.strict_report(player, target)
+        self.assertEqual(result.context.news_check_fetch_id, review.fetch_id)
+        self.assertFalse(result.qualification.qualified)
+        self.assertEqual(result.reasons, ("stale or future line",))
+
 
 if __name__ == "__main__":
     unittest.main()
