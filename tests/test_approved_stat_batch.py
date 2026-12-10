@@ -159,3 +159,29 @@ class ApprovedStatBatchTests(TestCase):
         with self.assertRaisesRegex(ValueError, "revoked"):
             self.publish(body)
         self.assert_no_fetch()
+
+    def assert_consent_loss_between_admission_and_publication(self, change):
+        self.setup_batch(Sport.NBA)
+        body = self.approved()
+        admit = self.admission.admit
+
+        def admit_then_change(*args, **kwargs):
+            accepted = admit(*args, **kwargs)
+            self.assertTrue(accepted.allowed)
+            change(self)
+            return accepted
+
+        self.admission.admit = admit_then_change
+        with self.assertRaisesRegex(ValueError, "approval no longer current"):
+            self.publish(body)
+        self.assert_no_fetch()
+        self.assertEqual(self.store.db.execute(
+            "SELECT outcome FROM artifact_admission_audit").fetchall(), [("allowed",)])
+
+    def test_grant_revoked_after_admission_blocks_publication(self):
+        self.assert_consent_loss_between_admission_and_publication(
+            lambda case: case.admission.revoke("tenant", "grant"))
+
+    def test_session_disabled_after_admission_blocks_publication(self):
+        self.assert_consent_loss_between_admission_and_publication(
+            lambda case: case.store.save_session(Session("session", "tenant", frozenset(), False)))
