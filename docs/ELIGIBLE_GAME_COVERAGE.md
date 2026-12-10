@@ -37,7 +37,8 @@ The operator binds the grant to `batch_asset_id(plan, metric)`, the exact
 saved bytes, their verified rights and the covered period. The importer
 recomputes the plan from the private archive, requires the full single
 page, and rejects mismatched or revoked grants and contradictory MLB
-pitching roles. The existing store timestamp records server publication
-so later imports do not appear in earlier replays. A missing metric value
+pitching roles. The timestamp is sampled inside the write transaction,
+after byte admission. A timestamp before admission or at/after grant expiry
+refuses the write, and later imports do not appear in earlier replays. A missing metric value
 is still missing, not zero. This path has no endpoint, provider activation,
 or live-data approval; independent participation evidence remains required.
