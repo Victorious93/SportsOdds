@@ -389,6 +389,7 @@ private enum class SavedResearchQuestion(val label: String) {
     DECISION("What was the decision?"),
     COVERAGE("Was there enough history?"),
     LINE("Which stored line was used?"),
+    TIMING("Which checks were missing or too old?"),
 }
 
 @Composable
@@ -398,6 +399,7 @@ private fun SavedResearchQuestions(answers: GuidedAnswers) {
         Text("Ask about this snapshot", style = MaterialTheme.typography.titleMedium)
         Text("Answers use only this saved report. No live lookup.")
         for (question in SavedResearchQuestion.entries) {
+            if (question == SavedResearchQuestion.TIMING && answers.timing == null) continue
             FilterChip(
                 selected = selected == question,
                 onClick = { selected = if (selected == question) null else question },
@@ -408,6 +410,7 @@ private fun SavedResearchQuestions(answers: GuidedAnswers) {
             SavedResearchQuestion.DECISION -> Text(answers.decision)
             SavedResearchQuestion.COVERAGE -> Text(answers.coverage)
             SavedResearchQuestion.LINE -> Text(answers.line)
+            SavedResearchQuestion.TIMING -> answers.timing?.let { Text(it) }
             null -> Unit
         }
     }

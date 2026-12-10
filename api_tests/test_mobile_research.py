@@ -153,13 +153,15 @@ class MobileResearchTest(TestCase):
     def test_guided_questions_are_grounded_in_the_same_stored_report(self):
         report = self.response().json()
         answers = report["guided_answers"]
-        self.assertEqual(set(answers), {"decision", "coverage", "line"})
+        self.assertEqual(set(answers), {"decision", "coverage", "line", "timing"})
         self.assertEqual(answers["decision"], report["evidence_summary"])
         self.assertIn("15 eligible games", answers["coverage"])
         self.assertIn("5.0", answers["line"])
         self.assertIn(f"#{report['provenance']['line_fetch_id']}", answers["line"])
         self.assertIn(report["provenance"]["line_freshness_at"], answers["line"])
         self.assertIn("not a live line", answers["line"])
+        self.assertIn("within their allowed windows", answers["timing"])
+        self.assertIn("Timing alone does not establish qualification", answers["timing"])
 
     def test_guided_answers_do_not_invent_missing_coverage_or_line(self):
         self.report["metric"] = "unrecorded_metric"
@@ -170,6 +172,29 @@ class MobileResearchTest(TestCase):
         self.assertIn("incomplete", answers["coverage"])
         self.assertNotIn("g01", answers["coverage"])
         self.assertEqual(answers["line"], "No usable stored line was found at this cutoff.")
+
+    def test_timing_answer_separates_missing_from_outside_the_window(self):
+        self.report["player_id"] = "other"
+        self.publish()
+        store = Store(self.db)
+        try:
+            store.add_player("other", Sport.NBA, "Other fixture player")
+            key = ("other", "target", "metric")
+            store.record_lines("fixture", "fixture:outside", self.cutoff, [(*key, Decimal("5.0"))],
+                               observed_at={key: self.cutoff - timedelta(hours=3)})
+            store.record_news("fixture", "fixture:late", self.cutoff + timedelta(minutes=1),
+                              ["other"], [], reviewed_empty={"other": "Synthetic late review."})
+        finally:
+            store.close()
+        report = self.response().json()
+        self.assertEqual(report["status"], "withheld")
+        self.assertEqual(report["evidence_freshness"]["news"], "missing")
+        self.assertEqual(report["evidence_freshness"]["line"], "outside_window")
+        answer = report["guided_answers"]["timing"]
+        self.assertIn("No verified timestamp: injury, availability, matchup, news.", answer)
+        self.assertIn("Outside the allowed window: line.", answer)
+        self.assertIn("Not a live check.", answer)
+        self.assertNotIn("Synthetic late review", answer)
 
     def test_news_audit_references_the_exact_player_review_used_at_cutoff(self):
         store = Store(self.db)
