@@ -94,8 +94,10 @@ internal object ScheduleClient {
     }
 
     fun research(
-        origin: String, token: String, gameId: String, registration: RegisteredReport? = null,
+        origin: String, token: String, gameId: String, registration: RegisteredReport?,
+        scheduledGame: ScheduleGame?,
     ): StoredReport {
+        require((registration == null) != (scheduledGame == null))
         if (!gameId.matches(researchGameId)) {
             throw ScheduleFailure("This game ID is not supported by the evidence service.")
         }
@@ -108,6 +110,14 @@ internal object ScheduleClient {
             throw ScheduleFailure("This registration changed. Reload the notebook and try again.")
         }
         val sport = result.getString("sport")
+        if (scheduledGame != null) {
+            val starts = scheduledGame.startsAt
+            if (scheduledGame.id != gameId || scheduledGame.sport != sport ||
+                starts == null || !cutoff.isBefore(starts)
+            ) {
+                throw ScheduleFailure("This report doesn't match the stored schedule. Reload the schedule and try again.")
+            }
+        }
         val scope = result.getString("scope")
         val direction = result.getString("direction")
         require(sport in supportedSports && direction in setOf("over", "under"))
