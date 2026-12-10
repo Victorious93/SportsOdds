@@ -79,6 +79,36 @@ class ApprovedStatBatchTests(TestCase):
             self.publish(body)
         self.assertEqual(self.store.db.execute("SELECT count(*) FROM fetches").fetchone(), (1,))
 
+    def test_batch_is_visible_only_from_its_publication_clock(self):
+        self.setup_batch(Sport.NBA)
+        body = self.approved()
+        admitted_at = NOW + timedelta(minutes=1)
+        written_at = NOW + timedelta(minutes=2)
+        samples = iter((NOW, admitted_at, written_at))
+        self.admission.clock = lambda: next(samples)
+        fetch_id, count = self.publish(body)
+        self.assertEqual(count, 15)
+        self.assertIsNone(self.store.latest_value("bdl:nba:7", "bdl:nba:1", "pts", admitted_at))
+        self.assertEqual(self.store.latest_value("bdl:nba:7", "bdl:nba:1", "pts", written_at),
+                         (0, fetch_id))
+        self.assertEqual(self.store.db.execute(
+            "SELECT retrieved_at FROM fetches WHERE fetch_id=?", (fetch_id,)).fetchone(), (_ts(written_at),))
+
+    def assert_invalid_publication_time(self, invalid_write):
+        self.setup_batch(Sport.NBA)
+        body = self.approved()
+        samples = iter((NOW, NOW + timedelta(minutes=1), invalid_write))
+        self.admission.clock = lambda: next(samples)
+        with self.assertRaisesRegex(ValueError, "publication time"):
+            self.publish(body)
+        self.assert_no_fetch()
+
+    def test_expiry_before_publication_blocks_all_writes(self):
+        self.assert_invalid_publication_time(NOW + DAY)
+
+    def test_clock_rollback_before_publication_blocks_all_writes(self):
+        self.assert_invalid_publication_time(NOW + timedelta(seconds=30))
+
     def test_digest_access_and_exact_plan_are_required(self):
         self.setup_batch(Sport.NBA)
         body = self.approved()
