@@ -11,7 +11,8 @@ from .covered_research import covered_research
 from .eligibility import CoverageManifest, Eligibility, Event, Scope
 from .history import Sport
 from .manifest_store import ManifestArchive, ManifestIntegrityError, ManifestRevision
-from .precision import BASE_WINDOW, Direction
+from .precision import (BASE_WINDOW, MAX_CHECK_AGE, MAX_LINE_AGE, REQUIRED_CHECKS,
+                        Direction, evidence_age_status)
 from .store import Store
 
 GAME_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
@@ -217,6 +218,12 @@ def read_research(db: str | Path, catalog: Path | None, game_id: str, now: datet
         "line": str(result.line) if result.line is not None else None,
         "status": status,
         "evidence_summary": summary,
+        "evidence_freshness": {
+            "line": evidence_age_status(result.line_evidence[0] if result.line_evidence else None,
+                                        result.as_of, MAX_LINE_AGE),
+            **{name: evidence_age_status(result.context.checks_verified_at.get(name),
+                                         result.as_of, MAX_CHECK_AGE) for name in REQUIRED_CHECKS},
+        },
         "guided_answers": {"decision": summary, "coverage": coverage_answer, "line": line_answer},
         "reasons": list(result.reasons),
         "qualification": None if q is None else {
