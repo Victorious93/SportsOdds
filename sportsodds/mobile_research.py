@@ -187,17 +187,26 @@ def read_research(db: str | Path, catalog: Path | None, game_id: str, now: datet
             OverflowError, RecursionError, DecimalException, ManifestIntegrityError):
         raise ResearchUnavailable("Stored research unavailable") from None
     q = result.qualification
+    hits = None if q is None else q.hits.get(BASE_WINDOW)
+    if q is None:
+        status = "withheld"
+        summary = "Qualification was withheld at the stored cutoff. No verified hit count is available."
+    else:
+        status = "qualified_at_cutoff" if q.qualified else "not_qualified_at_cutoff"
+        summary = ("Met" if q.qualified else "Did not meet") + " the research rule at the stored cutoff"
+        summary += (f": {hits} hits in {BASE_WINDOW} eligible games." if hits is not None
+                    else ". No verified hit count is available.")
     return {
         "mode": "stored_pre_game_snapshot", "live_verified": False,
         "as_of": result.as_of.isoformat(), "game_id": result.game_id,
         "player_id": result.player_id, "sport": sport.value, "season": season,
         "metric": result.metric, "direction": result.direction.value, "scope": result.scope.value,
         "line": str(result.line) if result.line is not None else None,
-        "status": ("withheld" if q is None else "qualified_at_cutoff" if q.qualified
-                   else "not_qualified_at_cutoff"),
+        "status": status,
+        "evidence_summary": summary + " This is not a live result or a forecast.",
         "reasons": list(result.reasons),
         "qualification": None if q is None else {
-            "hits": q.hits.get(BASE_WINDOW), "window": BASE_WINDOW,
+            "hits": hits, "window": BASE_WINDOW,
             "tier": q.tier.value if q.tier else None,
         },
         "coverage": {
