@@ -44,6 +44,7 @@ private fun ScheduleScreen() {
     var slate by remember { mutableStateOf<Slate?>(null) }
     var selected by remember { mutableStateOf<ScheduleGame?>(null) }
     var notebook by remember { mutableStateOf<List<RegisteredReport>?>(null) }
+    var reviewedVersions by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var registered by remember { mutableStateOf<RegisteredReport?>(null) }
     var loadingNotebook by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -133,6 +134,30 @@ private fun ScheduleScreen() {
                         item { Text(message, color = MaterialTheme.colorScheme.error) }
                     }
                     report?.let { snapshot ->
+                        if (registration != null) {
+                            val saved = reviewedVersions[gameId]
+                            val current = snapshot.revisionTag
+                            item {
+                                if (saved != null) {
+                                    Text(when {
+                                        current == null -> "Cannot compare this report with the marked version."
+                                        current == saved -> "Matches the version marked this session."
+                                        else -> "This report differs from the version marked this session."
+                                    })
+                                }
+                                if (current != null && current != saved) {
+                                    TextButton(
+                                        enabled = saved != null || reviewedVersions.size < 128,
+                                        onClick = { reviewedVersions = reviewedVersions + (gameId to current) },
+                                    ) { Text(if (saved == null) "Mark version for this session" else "Replace marked version") }
+                                }
+                                if (saved != null) {
+                                    TextButton(onClick = { reviewedVersions = reviewedVersions - gameId }) {
+                                        Text("Remove marked version")
+                                    }
+                                }
+                            }
+                        }
                         item { ResearchDetails(snapshot) }
                     }
                 }
@@ -155,6 +180,7 @@ private fun ScheduleScreen() {
                                 league = null
                                 slate = null
                                 notebook = null
+                                reviewedVersions = emptyMap()
                                 error = null
                             }
                         }) { Text("Clear this session") }
@@ -163,7 +189,10 @@ private fun ScheduleScreen() {
                 }
                 item {
                     OutlinedTextField(
-                        value = origin, onValueChange = { origin = it.take(512); slate = null; notebook = null; error = null },
+                        value = origin, onValueChange = {
+                            origin = it.take(512); slate = null; notebook = null
+                            reviewedVersions = emptyMap(); error = null
+                        },
                         modifier = Modifier.fillMaxWidth(), enabled = !busy,
                         label = { Text("HTTPS server origin") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -171,7 +200,10 @@ private fun ScheduleScreen() {
                 }
                 item {
                     OutlinedTextField(
-                        value = token, onValueChange = { token = it.take(128); slate = null; notebook = null; error = null },
+                        value = token, onValueChange = {
+                            token = it.take(128); slate = null; notebook = null
+                            reviewedVersions = emptyMap(); error = null
+                        },
                         modifier = Modifier.fillMaxWidth(), enabled = !busy,
                         label = { Text("Mobile access token") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -254,6 +286,7 @@ private fun ScheduleScreen() {
                         OutlinedCard(onClick = { registered = row }, modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text("${row.sport} · Game ${row.id}")
+                                if (row.id in reviewedVersions) Text("Version marked this session")
                                 Text(row.cutoff.format(DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm XXX")))
                             }
                         }

@@ -46,6 +46,7 @@ internal data class StoredReport(
     val evidenceFetchIds: List<Long>, val reasons: List<String>, val provenance: StoredProvenance,
     val guidedAnswers: GuidedAnswers?,
     val evidenceFreshness: Map<EvidenceKind, HistoricalEvidence>?,
+    val revisionTag: String?,
 )
 
 internal class ScheduleFailure(message: String) : Exception(message)
@@ -137,6 +138,9 @@ internal object ScheduleClient {
             verifiedProvenance(provenance, cutoff, line != null),
             readGuidedAnswers(result.optJSONObject("guided_answers")),
             readEvidenceFreshness(result.optJSONObject("evidence_freshness")),
+            (result.opt("report_revision") as? String)?.takeIf {
+                it.length == 67 && it.matches(Regex("v1:[0-9a-f]{64}"))
+            },
         )
     }
 
