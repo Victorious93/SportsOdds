@@ -6,6 +6,16 @@ This is not a provider-backed discovery implementation. A trusted upstream produ
 
 Next: independently verify actual schedule and participation evidence before live use. Preserve existing 15-game, 13-hit and freshness rules; never imply a probability from historical frequency. P01 source/dependency review remains a separate prerequisite to activating additional providers.
 
+## NFL participation source check (2026-12-10)
+
+The [nflverse participation dictionary](https://nflreadr.nflverse.com/articles/dictionary_participation.html) documents on-field player IDs per play. That shape is relevant for checking appearances without relying on a week's stat rows. It does not establish that any particular release is complete for a player and game.
+
+**Not suitable for the in-season strict pilot.** The [publisher's update schedule](https://nflreadr.nflverse.com/articles/nflverse_data_schedule.html#nflverse-participation-data) says FTN participation releases for 2023 onward arrive after the postseason. A file acquired after the season cannot supply evidence known at an earlier pre-game cutoff. nflverse's separately updated FTN charting feed is not the same dataset and has not been shown to supply complete participation.
+
+**Possible retrospective benchmark only.** The [loader documentation](https://nflreadr.nflverse.com/reference/load_participation.html) identifies CC BY-SA 4.0 and the applicable attribution. Before approving any saved bytes or derived data for the intended use, review the exact release and applicable rights. Do not bundle, ingest, call a provider, or mark a release approved on the strength of this check. A separately labeled hindsight benchmark cannot count as strict replay evidence or backdate an acquisition.
+
+For the in-season path, first find a timely, rights-reviewed source that can independently confirm played, did not play, and unknown for each relevant game, including games with no recorded stat. Require stable player/game identity, complete coverage of the relevant appearances, actual acquisition time and digest. Until a candidate meets those requirements, keep NFL strict production coverage unavailable; synthetic tests remain synthetic.
+
 ## Offline NBA and MLB stat batch planning
 
 `plan_bdl_batch` reads the exact independently published archive revision
