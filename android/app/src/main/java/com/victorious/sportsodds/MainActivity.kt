@@ -313,6 +313,7 @@ private fun ResearchDetails(report: StoredReport) {
         Text(status, style = MaterialTheme.typography.titleMedium)
         report.hits?.let { Text("$it of 15 historical hits. This is not a future probability.") }
         Text("Coverage complete: ${if (report.coverageComplete) "yes" else "no"}")
+        report.guidedAnswers?.let { SavedResearchQuestions(it) }
         var showReferences by remember(report) { mutableStateOf(false) }
         if (report.evidenceFetchIds.isNotEmpty()) {
             TextButton(onClick = { showReferences = !showReferences }) {
@@ -341,5 +342,33 @@ private fun ResearchDetails(report: StoredReport) {
             Text("No verified news review recorded at this cutoff.")
         }
         report.reasons.forEach { Text(it) }
+    }
+}
+
+private enum class SavedResearchQuestion(val label: String) {
+    DECISION("What was the decision?"),
+    COVERAGE("Was there enough history?"),
+    LINE("Which stored line was used?"),
+}
+
+@Composable
+private fun SavedResearchQuestions(answers: GuidedAnswers) {
+    var selected by remember(answers) { mutableStateOf<SavedResearchQuestion?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Ask about this snapshot", style = MaterialTheme.typography.titleMedium)
+        Text("Answers use only this saved report. No live lookup.")
+        for (question in SavedResearchQuestion.entries) {
+            FilterChip(
+                selected = selected == question,
+                onClick = { selected = if (selected == question) null else question },
+                label = { Text(question.label) },
+            )
+        }
+        when (selected) {
+            SavedResearchQuestion.DECISION -> Text(answers.decision)
+            SavedResearchQuestion.COVERAGE -> Text(answers.coverage)
+            SavedResearchQuestion.LINE -> Text(answers.line)
+            null -> Unit
+        }
     }
 }

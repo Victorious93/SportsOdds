@@ -27,11 +27,14 @@ internal data class StoredProvenance(
     val lineFreshnessAt: OffsetDateTime?, val lineFetchId: Long?,
 )
 
+internal data class GuidedAnswers(val decision: String, val coverage: String, val line: String)
+
 internal data class StoredReport(
     val cutoff: OffsetDateTime, val player: String, val metric: String,
     val sport: String, val scope: String, val direction: String, val line: String?,
     val status: String, val hits: Int?, val coverageComplete: Boolean,
     val evidenceFetchIds: List<Long>, val reasons: List<String>, val provenance: StoredProvenance,
+    val guidedAnswers: GuidedAnswers?,
 )
 
 internal class ScheduleFailure(message: String) : Exception(message)
@@ -121,6 +124,21 @@ internal object ScheduleClient {
             status, hits, coverage, evidenceFetchIds,
             List(reasonRows.length()) { reasonRows.getString(it).take(200) },
             verifiedProvenance(provenance, cutoff, line != null),
+            readGuidedAnswers(result.optJSONObject("guided_answers")),
+        )
+    }
+
+    private fun readGuidedAnswers(row: JSONObject?): GuidedAnswers? {
+        if (row == null) return null
+
+        fun answer(key: String): String? = (row.opt(key) as? String)?.takeIf { text ->
+            text.length in 1..280 && text.isNotBlank() && text.none { it.isISOControl() }
+        }
+
+        return GuidedAnswers(
+            answer("decision") ?: return null,
+            answer("coverage") ?: return null,
+            answer("line") ?: return null,
         )
     }
 
