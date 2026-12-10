@@ -313,7 +313,19 @@ private fun ResearchDetails(report: StoredReport) {
         Text(status, style = MaterialTheme.typography.titleMedium)
         report.hits?.let { Text("$it of 15 historical hits. This is not a future probability.") }
         Text("Coverage complete: ${if (report.coverageComplete) "yes" else "no"}")
-        Text("Stored line and statistic references: ${report.sourceCount}")
+        var showReferences by remember(report) { mutableStateOf(false) }
+        if (report.evidenceFetchIds.isNotEmpty()) {
+            TextButton(onClick = { showReferences = !showReferences }) {
+                Text(if (showReferences) "Hide line and statistic references"
+                    else "Show line and statistic references (${report.evidenceFetchIds.size})")
+            }
+            if (showReferences) {
+                Text(report.evidenceFetchIds.joinToString(", ") { "#$it" })
+                Text("These identify evidence used in this stored report, not live sources.")
+            }
+        } else {
+            Text("No line or statistic evidence references recorded.")
+        }
         if (provenance.lineFreshnessAt != null && provenance.lineFetchId != null) {
             Text("Line time used in this report: ${provenance.lineFreshnessAt.format(formatter)}")
             Text("Line evidence reference #${provenance.lineFetchId}")

@@ -9,3 +9,5 @@ The schedule notebook consumes the optional owner-only FastAPI read surface docu
 **Local session cleanup:** From the schedule or notebook, use **Clear this session** to remove the entered origin, token, filter and displayed data. Return from an open report first; clearing is disabled while the schedule or notebook is loading. This does not revoke the server-side bearer token or change its settings.
 
 After the build hold is lifted, verify on-device that clearing a loaded session removes the fields and results, and that neither stored view can load again until valid credentials are re-entered. This is a pending acceptance check, not an Android test result.
+
+**Stored evidence references:** An opened report can expand the line and statistic fetch IDs returned for its exact snapshot. These are opaque references, not publisher links or proof of a live feed. The client accepts at most 16 unique positive integer IDs and rejects malformed report references. Verify expansion, collapse, and report-switch reset on Android only after the build hold is lifted.
