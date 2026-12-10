@@ -369,6 +369,12 @@ private fun ResearchDetails(report: StoredReport) {
         if (provenance.coverageRevisionId != null && provenance.coverageKnownAt != null) {
             Text("Coverage archive #${provenance.coverageRevisionId} · known ${provenance.coverageKnownAt.format(formatter)}")
         }
+        provenance.availability?.let {
+            Text("Stored injury and availability check: ${it.checkedAt.format(formatter)} · evidence #${it.id}")
+        }
+        provenance.matchup?.let {
+            Text("Stored matchup check: ${it.checkedAt.format(formatter)} · evidence #${it.id}")
+        }
         if (provenance.newsReviewedAt != null) {
             Text("Stored news review: ${provenance.newsReviewedAt.format(formatter)}")
             provenance.newsCheckFetchId?.let { Text("News evidence reference #$it") }
