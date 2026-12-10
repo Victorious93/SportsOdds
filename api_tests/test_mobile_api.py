@@ -71,3 +71,45 @@ class MobileApiTest(unittest.TestCase):
     def test_fails_startup_without_token(self):
         with self.assertRaises(ValueError):
             create_app(self.path, "")
+
+    def token_file(self):
+        return self.path.with_name("owner-token")
+
+    def set_file_token(self, token, *, mode=0o600):
+        replacement = self.path.with_name("replacement")
+        replacement.touch(mode=mode)
+        replacement.write_text(token, encoding="ascii")
+        replacement.chmod(mode)
+        replacement.replace(self.token_file())
+
+    def test_token_file_rotation_and_removal_take_effect_on_next_request(self):
+        self.set_file_token(self.token + "\n")
+        client = TestClient(create_app(self.path, token_file=self.token_file(), clock=self.clock))
+        self.assertEqual(client.get("/v1/games", headers=self.headers).status_code, 200)
+        new_token = "b" * 64
+        new_headers = {"Authorization": f"Bearer {new_token}"}
+        self.set_file_token(new_token)
+        self.assertEqual(client.get("/v1/games", headers=self.headers).status_code, 401)
+        self.assertEqual(client.get("/v1/games", headers=new_headers).status_code, 200)
+        self.token_file().unlink()
+        for url in ("/v1/games", "/v1/research", "/v1/research/g1"):
+            response = client.get(url, headers=new_headers)
+            self.assertEqual(response.status_code, 401)
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+            self.assertNotIn(self.token_file().name, response.text)
+
+    def test_token_file_invalid_or_unprivate_state_is_not_accepted(self):
+        client = TestClient(create_app(self.path, token_file=self.token_file(), clock=self.clock))
+        for value, mode in ((self.token, 0o644), (self.token + "\n\n", 0o600), ("a" * 1024, 0o600)):
+            with self.subTest(mode=mode, length=len(value)):
+                self.set_file_token(value, mode=mode)
+                self.assertEqual(client.get("/v1/games", headers=self.headers).status_code, 401)
+        actual = self.path.with_name("other-token")
+        self.set_file_token(self.token)
+        self.token_file().replace(actual)
+        self.token_file().symlink_to(actual)
+        self.assertEqual(client.get("/v1/games", headers=self.headers).status_code, 401)
+
+    def test_token_file_cannot_fall_back_to_static_token(self):
+        with self.assertRaisesRegex(ValueError, "either"):
+            create_app(self.path, self.token, token_file=self.token_file())
