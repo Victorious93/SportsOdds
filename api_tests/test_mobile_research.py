@@ -95,6 +95,9 @@ class MobileResearchTest(TestCase):
         self.assertEqual(d["line"], "5.0")
         self.assertEqual(len(d["provenance"]["line_and_stat_fetch_ids"]), 16)
         self.assertEqual(len(d["provenance"]["context_checked_at"]), 4)
+        self.assertEqual(d["evidence_freshness"], {
+            name: "within_window" for name in ("line", "injury", "availability", "matchup", "news")
+        })
         self.assertNotIn("fixture:", r.text)
         self.assertEqual(self.db.read_bytes(), before)
 
@@ -238,6 +241,7 @@ class MobileResearchTest(TestCase):
         stale = self.response().json()
         self.assertEqual(stale["status"], "not_qualified_at_cutoff")
         self.assertIn("stale or future line", stale["reasons"])
+        self.assertEqual(stale["evidence_freshness"]["line"], "outside_window")
 
     def test_incomplete_coverage_does_not_backfill_or_emit_hit_count(self):
         store = Store(self.db)
@@ -254,6 +258,15 @@ class MobileResearchTest(TestCase):
                          "No verified hit count is available. This is not a live result or a forecast.")
         self.assertEqual(result["coverage"]["missing_game_ids"], ["g01"])
         self.assertNotIn("g16", result["coverage"]["expected_game_ids"])
+
+    def test_freshness_check_stays_visible_when_qualification_is_withheld(self):
+        self.report["metric"] = "unrecorded_metric"
+        self.publish()
+        report = self.response().json()
+        self.assertEqual(report["status"], "withheld")
+        self.assertIsNone(report["qualification"])
+        self.assertEqual(report["evidence_freshness"]["line"], "missing")
+        self.assertEqual(report["evidence_freshness"]["injury"], "within_window")
 
     def test_untrusted_client_data_cannot_create_coverage(self):
         self.assertEqual(self.client.get(self.url).status_code, 401)
