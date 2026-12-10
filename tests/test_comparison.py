@@ -160,10 +160,27 @@ class StrictComparisonTests(Fixture):
         pair = [self.covered("P1"), self.covered("P3")]
         self.assertEqual(strict_compare(self.s, pair, True).evidence[0].links, ("same_opponent",))
         self.s.record_participations("prov", "corrected team", AS_OF - H, [("P3", "gC", "BOS")])
-        self.assertEqual(self.covered("P3").context, pair[1].context)
+        corrected = self.covered("P3").context
+        self.assertEqual(corrected.checks_verified_at, pair[1].context.checks_verified_at)
+        self.assertNotEqual(corrected.matchup_check_fetch_id, pair[1].context.matchup_check_fetch_id)
         result = strict_compare(self.s, pair, True)
         self.assertIsNone(result.comparison)
         self.assertEqual(result.reasons, ("P3/gC/pts: stored matchup changed; rerun strict report",))
+
+    def test_same_timestamp_context_revisions_require_a_new_report(self):
+        for kind in ("availability", "matchup"):
+            with self.subTest(kind=kind):
+                pair = [self.covered("P1"), self.covered("P3")]
+                self.assertIsNotNone(strict_compare(self.s, pair, True).comparison)
+                if kind == "availability":
+                    self.s.record_availability("prov", "synthetic revision", AS_OF - H,
+                                               [("P3", "gC", "available", "replacement note")])
+                else:
+                    self.s.record_participations("prov", "synthetic revision", AS_OF - H,
+                                                 [("P3", "gC", "MIA")])
+                result = strict_compare(self.s, pair, True)
+                self.assertIsNone(result.comparison)
+                self.assertEqual(result.reasons, ("P3/gC/pts: stored context changed; rerun strict report",))
 
     def test_strict_and_legacy_inputs_do_not_mix(self):
         with self.assertRaises(ValueError):
