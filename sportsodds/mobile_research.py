@@ -196,6 +196,19 @@ def read_research(db: str | Path, catalog: Path | None, game_id: str, now: datet
         summary = ("Met" if q.qualified else "Did not meet") + " the research rule at the stored cutoff"
         summary += (f": {hits} hits in {BASE_WINDOW} eligible games." if hits is not None
                     else ". No verified hit count is available.")
+    summary += " This is not a live result or a forecast."
+    coverage_answer = (
+        f"The stored metric covers the newest {BASE_WINDOW} eligible games at this cutoff."
+        if result.coverage.complete else
+        f"The stored sample for the newest {BASE_WINDOW} eligible games is incomplete at this cutoff."
+    )
+    line_answer = "No usable stored line was found at this cutoff."
+    if result.line_evidence is not None:
+        line_at, fetch_id = result.line_evidence
+        line_answer = (
+            f"Stored line: {result.direction.value} {result.line}, evidence #{fetch_id}. "
+            f"Timestamp used for freshness: {line_at.isoformat()}. This is not a live line."
+        )
     return {
         "mode": "stored_pre_game_snapshot", "live_verified": False,
         "as_of": result.as_of.isoformat(), "game_id": result.game_id,
@@ -203,7 +216,8 @@ def read_research(db: str | Path, catalog: Path | None, game_id: str, now: datet
         "metric": result.metric, "direction": result.direction.value, "scope": result.scope.value,
         "line": str(result.line) if result.line is not None else None,
         "status": status,
-        "evidence_summary": summary + " This is not a live result or a forecast.",
+        "evidence_summary": summary,
+        "guided_answers": {"decision": summary, "coverage": coverage_answer, "line": line_answer},
         "reasons": list(result.reasons),
         "qualification": None if q is None else {
             "hits": hits, "window": BASE_WINDOW,
