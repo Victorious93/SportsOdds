@@ -84,11 +84,11 @@ def dependence_evidence(store: Store, items: list[tuple[str, str]],
 def _strict_evidence_changed(store: Store, report: CoveredResearch, line_row) -> str | None:
     if line_row is None or line_row[0] != report.line or line_row[1:] != report.line_evidence:
         return "line"
-    if context_checks(store, report.player_id, report.game_id, report.as_of) != report.context:
-        return "context"
     matchup = store.game_context(report.player_id, [report.game_id], report.as_of).get(report.game_id)
     if matchup != report.matchup:
         return "matchup"
+    if context_checks(store, report.player_id, report.game_id, report.as_of) != report.context:
+        return "context"
     current_fetch_ids = {line_row[2]}
     for observation in report.coverage.observations:
         selected = store.latest_value(report.player_id, observation.game_id, report.metric, report.as_of)
