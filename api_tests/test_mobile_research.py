@@ -89,6 +89,9 @@ class MobileResearchTest(TestCase):
         self.assertEqual(d["qualification"], {"hits": 13, "window": 15, "tier": "minimum"})
         self.assertEqual(d["status"], "qualified_at_cutoff")
         self.assertFalse(d["live_verified"])
+        self.assertEqual(d["evidence_summary"],
+                         "Met the research rule at the stored cutoff: 13 hits in 15 eligible games. "
+                         "This is not a live result or a forecast.")
         self.assertEqual(d["line"], "5.0")
         self.assertEqual(len(d["provenance"]["line_and_stat_fetch_ids"]), 16)
         self.assertEqual(len(d["provenance"]["context_checked_at"]), 4)
@@ -206,6 +209,9 @@ class MobileResearchTest(TestCase):
         q = self.response().json()
         self.assertEqual(q["qualification"]["hits"], 12)
         self.assertEqual(q["status"], "not_qualified_at_cutoff")
+        self.assertEqual(q["evidence_summary"],
+                         "Did not meet the research rule at the stored cutoff: 12 hits in 15 eligible games. "
+                         "This is not a live result or a forecast.")
         self.report["metric"] = "other"
         self.publish()
         stale = self.response().json()
@@ -222,6 +228,9 @@ class MobileResearchTest(TestCase):
         result = self.response().json()
         self.assertEqual(result["status"], "withheld")
         self.assertIsNone(result["qualification"])
+        self.assertEqual(result["evidence_summary"],
+                         "Qualification was withheld at the stored cutoff. "
+                         "No verified hit count is available. This is not a live result or a forecast.")
         self.assertEqual(result["coverage"]["missing_game_ids"], ["g01"])
         self.assertNotIn("g16", result["coverage"]["expected_game_ids"])
 
