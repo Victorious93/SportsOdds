@@ -330,6 +330,10 @@ class MobileResearchTest(TestCase):
         self.assertEqual(result["evidence_summary"],
                          "Qualification was withheld at the stored cutoff. "
                          "No verified hit count is available. This is not a live result or a forecast.")
+        self.assertTrue(result["coverage"]["eligibility_complete"])
+        self.assertFalse(result["coverage"]["complete"])
+        self.assertIn("eligible games were established", result["guided_answers"]["coverage"])
+        self.assertIn("metric values are missing", result["guided_answers"]["coverage"])
         self.assertEqual(result["coverage"]["missing_game_ids"], ["g01"])
         self.assertNotIn("g16", result["coverage"]["expected_game_ids"])
 
@@ -365,7 +369,11 @@ class MobileResearchTest(TestCase):
     def test_unverified_and_conflicting_manifest_fail_closed(self):
         self.report["universe_complete"] = False
         self.publish()
-        self.assertEqual(self.response().json()["status"], "withheld")
+        result = self.response().json()
+        self.assertEqual(result["status"], "withheld")
+        self.assertFalse(result["coverage"]["eligibility_complete"])
+        self.assertIn("eligible games could not be established", result["guided_answers"]["coverage"])
+        self.assertNotIn("metric values are missing", result["guided_answers"]["coverage"])
         self.report["season"] = "2025"
         self.publish()
         self.assertEqual(self.response().status_code, 503)
