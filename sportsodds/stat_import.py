@@ -140,5 +140,17 @@ def import_approved_batch(admission: ArtifactAdmission, archive: ManifestArchive
         published_at = admission.clock()
         if admitted is None or not admitted[0] <= _ts(published_at) < _ts(grant.expires_at):
             raise ValueError("publication time outside the current approval window")
+        # An allowed audit permits inspecting bytes, not publishing after consent ends.
+        if store.db.execute("""
+            SELECT 1 FROM artifact_grants AS grant
+            JOIN sessions AS session ON session.session_id = grant.session_id
+                AND session.tenant_id = grant.tenant_id
+            WHERE grant.grant_id = ? AND grant.tenant_id = ?
+              AND grant.session_id = ? AND grant.purpose = ?
+              AND grant.source_id = ? AND grant.asset_id = ? AND grant.digest = ?
+              AND grant.revoked_at IS NULL AND session.enabled = 1
+        """, (grant.grant_id, tenant_id, session_id, BATCH_PURPOSE,
+              grant.source_id, asset, grant.sha256)).fetchone() is None:
+            raise ValueError("stat batch approval no longer current")
         return import_stats(store, accepted.body, sport, player_id, plan.game_ids,
                             metric, season, published_at, source_ref, expected_role=role)
