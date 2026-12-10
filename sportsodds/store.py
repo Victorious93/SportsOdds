@@ -764,13 +764,19 @@ class Store:
     def latest_participation(self, player_id: str, game_id: str, as_of: datetime
                              ) -> tuple[str, datetime] | None:
         """(team_id, retrieved_at) of the latest participation known at ``as_of``."""
+        evidence = self.latest_participation_evidence(player_id, game_id, as_of)
+        return None if evidence is None else evidence[:2]
+
+    def latest_participation_evidence(self, player_id: str, game_id: str, as_of: datetime
+                                      ) -> tuple[str, datetime, int] | None:
+        """(team_id, retrieved_at, fetch_id) from the same point-in-time row."""
         row = self.db.execute(
-            "SELECT pa.team_id, f.retrieved_at FROM participations pa "
+            "SELECT pa.team_id, f.retrieved_at, pa.fetch_id FROM participations pa "
             "JOIN fetches f ON f.fetch_id = pa.fetch_id "
             "WHERE pa.player_id = ? AND pa.game_id = ? AND f.retrieved_at <= ? "
             "ORDER BY f.retrieved_at DESC, pa.fetch_id DESC LIMIT 1",
             (player_id, game_id, _ts(as_of))).fetchone()
-        return None if row is None else (row[0], datetime.fromisoformat(row[1]))
+        return None if row is None else (row[0], datetime.fromisoformat(row[1]), row[2])
 
     # Watchlists ------------------------------------------------------------
     def add_watch(self, tenant_id: str, player_id: str, game_id: str, metric: str,
