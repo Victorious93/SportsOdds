@@ -4,6 +4,7 @@ import hmac
 import os
 from pathlib import Path
 import re
+import stat
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import Depends, FastAPI, HTTPException, Path as RoutePath, Query, Request, Response
@@ -18,24 +19,57 @@ _ZONE = re.compile(r"[a-zA-Z0-9_+/-]{1,80}")
 _SCHEDULE_FILTERS = frozenset(("day", "zone", "sport", "limit"))
 
 
-def create_app(db: str | Path, token: str, *, clock=None,
+def _owner_file_header(path: Path) -> bytes | None:
+    # The service operator controls this path. Never follow its final symlink
+    # or block on a non-regular file when a credential is missing.
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                    or info.st_mode & 0o077 or not 43 <= info.st_size <= 129):
+                return None
+            raw = os.read(fd, 130)
+            if len(raw) != info.st_size:
+                return None
+        finally:
+            os.close(fd)
+        token = raw.removesuffix(b"\n").decode("ascii")
+    except (OSError, UnicodeError, ValueError):
+        return None
+    return b"Bearer " + token.encode("ascii") if _TOKEN.fullmatch(token) else None
+
+
+def create_app(db: str | Path, token: str | None = None, *,
+               token_file: str | Path | None = None, clock=None,
                research_catalog: str | Path | None = None,
                research_archive: str | Path | None = None) -> FastAPI:
     """Expose only owner-configured stored evidence; do not attach tenant-private routes."""
-    if not isinstance(token, str) or not _TOKEN.fullmatch(token):
+    if token_file is not None:
+        if token is not None:
+            raise ValueError("Configure either a static mobile token or a token file")
+        if not all(hasattr(os, name) for name in ("O_NOFOLLOW", "O_NONBLOCK", "geteuid")):
+            raise ValueError("The mobile token file requires POSIX file protection")
+        if not isinstance(token_file, (str, Path)) or not Path(token_file).is_absolute():
+            raise ValueError("Configure an absolute private mobile token file path")
+        token_file = Path(token_file)
+    elif not isinstance(token, str) or not _TOKEN.fullmatch(token):
         raise ValueError("Configure a strong URL-safe SportsOdds Mobile bearer token")
     if not isinstance(db, (str, Path)) or str(db) in ("", ".", ":memory:"):
         raise ValueError("Configure an existing schedule database path")
     now = clock or (lambda: datetime.now(timezone.utc))
     catalog = Path(research_catalog) if research_catalog else None
     archive = Path(research_archive) if research_archive else None
-    expected = b"Bearer " + token.encode("ascii")
+    static_header = b"Bearer " + token.encode("ascii") if token is not None else None
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.router.redirect_slashes = False
 
     def authorize(request: Request):
         headers = [value for key, value in request.scope["headers"] if key.lower() == b"authorization"]
-        if len(headers) != 1 or not hmac.compare_digest(headers[0], expected):
+        expected = None
+        if len(headers) == 1:
+            expected = static_header if token_file is None else _owner_file_header(token_file)
+        if expected is None or not hmac.compare_digest(headers[0], expected):
             raise HTTPException(401, "Authentication required",
                                 headers={"WWW-Authenticate": "Bearer", "Cache-Control": "no-store"})
 
@@ -103,6 +137,7 @@ def create_app(db: str | Path, token: str, *, clock=None,
 
 def create_configured_app() -> FastAPI:
     return create_app(os.environ.get("SPORTSODDS_MOBILE_DB", ""),
-                      os.environ.get("SPORTSODDS_MOBILE_TOKEN", ""),
+                      os.environ.get("SPORTSODDS_MOBILE_TOKEN"),
+                      token_file=os.environ.get("SPORTSODDS_MOBILE_TOKEN_FILE"),
                       research_catalog=os.environ.get("SPORTSODDS_RESEARCH_CATALOG"),
                       research_archive=os.environ.get("SPORTSODDS_RESEARCH_ARCHIVE"))
