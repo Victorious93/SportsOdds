@@ -199,11 +199,14 @@ def read_research(db: str | Path, catalog: Path | None, game_id: str, now: datet
         summary += (f": {hits} hits in {BASE_WINDOW} eligible games." if hits is not None
                     else ". No verified hit count is available.")
     summary += " This is not a live result or a forecast."
-    coverage_answer = (
-        f"The stored metric covers the newest {BASE_WINDOW} eligible games at this cutoff."
-        if result.coverage.complete else
-        f"The stored sample for the newest {BASE_WINDOW} eligible games is incomplete at this cutoff."
-    )
+    if result.coverage.complete:
+        coverage_answer = f"The stored metric covers the newest {BASE_WINDOW} eligible games at this cutoff."
+    elif result.coverage.eligibility_complete:
+        coverage_answer = (f"The newest {BASE_WINDOW} eligible games were established at this cutoff, "
+                           "but the sample is incomplete because stored metric values are missing.")
+    else:
+        coverage_answer = (f"The sample is incomplete: the newest {BASE_WINDOW} eligible games "
+                           "could not be established at this cutoff.")
     line_answer = "No usable stored line was found at this cutoff."
     if result.line_evidence is not None:
         line_at, fetch_id = result.line_evidence
@@ -246,6 +249,7 @@ def read_research(db: str | Path, catalog: Path | None, game_id: str, now: datet
         },
         "coverage": {
             "complete": result.coverage.complete,
+            "eligibility_complete": result.coverage.eligibility_complete,
             "expected_game_ids": list(result.coverage.expected_game_ids),
             "missing_game_ids": list(result.coverage.missing_game_ids),
             "unknown_game_count": len(result.coverage.unknown_game_ids),
