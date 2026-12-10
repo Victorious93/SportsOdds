@@ -30,7 +30,7 @@ internal data class StoredProvenance(
     val availability: StoredEvidenceRef?, val matchup: StoredEvidenceRef?,
 )
 
-internal data class GuidedAnswers(val decision: String, val coverage: String, val line: String)
+internal data class GuidedAnswers(val decision: String, val coverage: String, val line: String, val timing: String?)
 
 internal enum class EvidenceKind(val key: String, val label: String) {
     LINE("line", "Line"),
@@ -172,6 +172,7 @@ internal object ScheduleClient {
             answer("decision") ?: return null,
             answer("coverage") ?: return null,
             answer("line") ?: return null,
+            answer("timing"),
         )
     }
 
