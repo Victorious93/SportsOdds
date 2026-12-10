@@ -112,7 +112,7 @@ private fun ScheduleScreen() {
                             reportJob = scope.launch {
                                 try {
                                     val received = withContext(Dispatchers.IO) {
-                                        ScheduleClient.research(server, secret, gameId, registration)
+                                        ScheduleClient.research(server, secret, gameId, registration, game)
                                     }
                                     if (reportRevision == revision) report = received
                                 } catch (cancel: CancellationException) {
