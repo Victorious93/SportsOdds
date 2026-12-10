@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from datetime import datetime
 from decimal import DecimalException
+from hashlib import sha256
 import json
 from pathlib import Path
 import re
@@ -210,7 +211,7 @@ def read_research(db: str | Path, catalog: Path | None, game_id: str, now: datet
             f"Stored line: {result.direction.value} {result.line}, evidence #{fetch_id}. "
             f"Timestamp used for freshness: {line_at.isoformat()}. This is not a live line."
         )
-    return {
+    report = {
         "mode": "stored_pre_game_snapshot", "live_verified": False,
         "as_of": result.as_of.isoformat(), "game_id": result.game_id,
         "player_id": result.player_id, "sport": sport.value, "season": season,
@@ -250,3 +251,10 @@ def read_research(db: str | Path, catalog: Path | None, game_id: str, now: datet
             },
         },
     }
+
+    # Notebook references track the structured report, not its explanatory copy.
+    # Hash only information already in this owner-authenticated response.
+    structured = {k: v for k, v in report.items() if k not in {"evidence_summary", "guided_answers"}}
+    payload = json.dumps(structured, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    report["report_revision"] = "v1:" + sha256(payload.encode("ascii")).hexdigest()
+    return report
