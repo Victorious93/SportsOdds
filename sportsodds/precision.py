@@ -19,6 +19,8 @@ from .history import Sport, WindowSummary
 BASE_WINDOW = 15
 BASE_MINIMUM = 13
 BASE_PREFERRED = 14
+MAX_LINE_AGE = timedelta(minutes=30)
+MAX_CHECK_AGE = timedelta(hours=2)
 REQUIRED_CHECKS = ("injury", "availability", "matchup", "news")
 UNAVAILABLE_STATUSES = ("out", "doubtful", "questionable")
 FAILING_TREND_FLAGS = ("outlier_dependent", "thin_margin", "recent_misses")
@@ -91,20 +93,26 @@ def history_rule(windows: dict[int, WindowSummary], direction: Direction) -> His
     return HistoryCheck(True, Tier.PREFERRED if hits >= BASE_PREFERRED else Tier.MINIMUM, hits, ())
 
 
+def evidence_age_status(observed_at: datetime | None, as_of: datetime, max_age: timedelta) -> str:
+    """Describe the timestamp check only, never an overall qualification."""
+    if observed_at is None:
+        return "missing"
+    return "within_window" if timedelta(0) <= as_of - observed_at <= max_age else "outside_window"
+
+
 def qualify(candidate: Candidate, as_of: datetime,
-            max_line_age: timedelta = timedelta(minutes=30),
-            max_check_age: timedelta = timedelta(hours=2)) -> Qualification:
+            max_line_age: timedelta = MAX_LINE_AGE,
+            max_check_age: timedelta = MAX_CHECK_AGE) -> Qualification:
     if as_of.utcoffset() is None:
         raise ValueError("timezone-aware cutoff required")
     reasons: list[str] = []
     hits: dict[int, int] = {}
 
-    line_age = as_of - candidate.line_observed_at
-    if line_age < timedelta(0) or line_age > max_line_age:
+    if evidence_age_status(candidate.line_observed_at, as_of, max_line_age) != "within_window":
         reasons.append("stale or future line")
     for check in REQUIRED_CHECKS:
         at = candidate.checks_verified_at.get(check)
-        if at is None or as_of - at < timedelta(0) or as_of - at > max_check_age:
+        if evidence_age_status(at, as_of, max_check_age) != "within_window":
             reasons.append(f"{check} check missing or stale")
     if candidate.availability_status in UNAVAILABLE_STATUSES:
         reasons.append(f"player reported {candidate.availability_status}")
