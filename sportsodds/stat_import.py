@@ -107,11 +107,11 @@ def import_approved_batch(admission: ArtifactAdmission, archive: ManifestArchive
     """
     plan = plan_bdl_batch(archive, sport, player_id, season, cutoff, scope=scope)
     asset = batch_asset_id(plan, metric)
-    published_at = admission.clock()
-    if _ts(cutoff) > _ts(published_at):
+    requested_at = admission.clock()
+    if _ts(cutoff) > _ts(requested_at):
         raise ValueError("cannot import a future batch")
     accepted = admission.admit(tenant_id, session_id, grant_id, BATCH_PURPOSE,
-                              body, as_of=published_at)
+                              body, as_of=requested_at)
     grant = accepted.grant
     if not accepted.allowed or grant is None or accepted.body is None:
         raise ValueError(f"admission refused: {accepted.reason}")
@@ -133,5 +133,12 @@ def import_approved_batch(admission: ArtifactAdmission, archive: ManifestArchive
                                    (bdl.scoped_id(sport, game_id),)).fetchone()
             if row is None or not start <= row[0] <= end:
                 raise ValueError("approved coverage does not include every stored game")
+        admitted = store.db.execute(
+            "SELECT attempted_at FROM artifact_admission_audit WHERE audit_id=? AND outcome='allowed'",
+            (accepted.audit_id,),
+        ).fetchone()
+        published_at = admission.clock()
+        if admitted is None or not admitted[0] <= _ts(published_at) < _ts(grant.expires_at):
+            raise ValueError("publication time outside the current approval window")
         return import_stats(store, accepted.body, sport, player_id, plan.game_ids,
                             metric, season, published_at, source_ref, expected_role=role)
