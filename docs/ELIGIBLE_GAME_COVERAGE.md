@@ -18,6 +18,14 @@ The [nflverse participation dictionary](https://nflreadr.nflverse.com/articles/d
 
 For the in-season path, first find a timely, rights-reviewed source that can independently confirm played, did not play, and unknown for each relevant game, including games with no recorded stat. Require stable player/game identity, complete coverage of the relevant appearances, actual acquisition time and digest. Until a candidate meets those requirements, keep NFL strict production coverage unavailable; synthetic tests remain synthetic.
 
+## MLB participation source check (2026-12-10)
+
+**Retrospective benchmark candidate:** The [Retrosheet daily-log dictionary](https://www.retrosheet.org/downloads/csvcontents.html) defines game IDs, game numbers and suspension metadata in `gameinfo.csv`, and pitching order in `pitching.csv` (first pitcher is the starter). Together they could corroborate a particular completed game and pitching role without using strikeout totals to infer appearance. The [download terms](https://www.retrosheet.org/downloads/csvdownloads.html) permit broad use, with a specific prominent credit required for transfers or products. Review the exact release before approving bytes and preserve the publisher's required credit. No asset was downloaded or approved here.
+
+**Not a current-season strict source.** Retrosheet announced its complete 2025 season files in the [second semi-annual release](https://www.retrosheet.org/fall2025release.html); its [summer 2026 release](https://www.retrosheet.org/summer2026release.html) also corrected prior seasons. These are retrospective revisions, not evidence of availability before each historical cutoff. A separately labeled benchmark is plausible, but cannot feed strict replay by backdating publication, acquisition or a correction.
+
+Before benchmarking, verify a stable game and player crosswalk, distinguish doubleheader games and the dates on which suspended games were completed, and distinguish starts from relief using explicit role/order. Account for unknown or deduced rows; an absent pitcher row is not proof of non-participation without verified completeness for that game. The [MLB Games Started glossary](https://www.mlb.com/glossary/standard-stats/games-started) confirms that short starts still qualify as starts. The [MLB.com terms](https://www.mlb.com/official-information/terms-of-use) restrict automated interaction with covered MLB digital properties; do not treat an accessible endpoint or open-source wrapper as separate data authorization. The in-season evidence gap stays open.
+
 ## Offline NBA and MLB stat batch planning
 
 `plan_bdl_batch` reads the exact independently published archive revision
