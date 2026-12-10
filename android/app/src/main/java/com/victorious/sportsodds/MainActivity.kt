@@ -314,6 +314,7 @@ private fun ResearchDetails(report: StoredReport) {
         report.hits?.let { Text("$it of 15 historical hits. This is not a future probability.") }
         Text("Coverage complete: ${if (report.coverageComplete) "yes" else "no"}")
         report.guidedAnswers?.let { SavedResearchQuestions(it) }
+        report.evidenceFreshness?.let { EvidenceTiming(it) }
         var showReferences by remember(report) { mutableStateOf(false) }
         if (report.evidenceFetchIds.isNotEmpty()) {
             TextButton(onClick = { showReferences = !showReferences }) {
@@ -369,6 +370,23 @@ private fun SavedResearchQuestions(answers: GuidedAnswers) {
             SavedResearchQuestion.COVERAGE -> Text(answers.coverage)
             SavedResearchQuestion.LINE -> Text(answers.line)
             null -> Unit
+        }
+    }
+}
+
+@Composable
+private fun EvidenceTiming(checks: Map<EvidenceKind, HistoricalEvidence>) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Evidence timing at cutoff", style = MaterialTheme.typography.titleMedium)
+        Text("Timing alone does not establish qualification or current availability.")
+        for (kind in EvidenceKind.entries) {
+            val label = when (checks[kind]) {
+                HistoricalEvidence.WITHIN_WINDOW -> "Within the allowed window"
+                HistoricalEvidence.OUTSIDE_WINDOW -> "Outside the allowed window"
+                HistoricalEvidence.MISSING -> "No verified timestamp recorded"
+                null -> "Timing unavailable"
+            }
+            Text("${kind.label}: $label")
         }
     }
 }
