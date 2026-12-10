@@ -246,6 +246,10 @@ def read_research(db: str | Path, catalog: Path | None, game_id: str, now: datet
                 "coverage_known_at": revision.known_at.isoformat()} if revision is not None else {}),
             **({"news_check_fetch_id": result.context.news_check_fetch_id}
                if result.context.news_check_fetch_id is not None else {}),
+            **({"availability_check_fetch_id": result.context.availability_check_fetch_id}
+               if result.context.availability_check_fetch_id is not None else {}),
+            **({"matchup_check_fetch_id": result.context.matchup_check_fetch_id}
+               if result.context.matchup_check_fetch_id is not None else {}),
             "context_checked_at": {
                 name: at.isoformat() for name, at in result.context.checks_verified_at.items()
             },

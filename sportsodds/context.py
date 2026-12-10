@@ -23,6 +23,8 @@ class ContextEvidence:
     checks_verified_at: dict[str, datetime]  # only checks with evidence
     availability_status: str | None
     news_check_fetch_id: int | None = None
+    availability_check_fetch_id: int | None = None
+    matchup_check_fetch_id: int | None = None
 
     def covered(self, as_of: datetime, max_age) -> tuple[str, ...]:
         """Checks with evidence no older than ``max_age`` at ``as_of``, in rule order."""
@@ -38,11 +40,13 @@ def context_checks(store: Store, player_id: str, game_id: str, as_of: datetime) 
     avail = store.latest_availability(player_id, game_id, as_of)
     if avail is not None:
         times["injury"] = times["availability"] = avail[2]
-    part = store.latest_participation(player_id, game_id, as_of)
+    part = store.latest_participation_evidence(player_id, game_id, as_of)
     if part is not None:
         times["matchup"] = part[1]
     news = store.latest_news_evidence(player_id, as_of)
     if news is not None:
         times["news"] = news[0]
     return ContextEvidence(times, None if avail is None else avail[0],
-                           None if news is None else news[1])
+                           news_check_fetch_id=None if news is None else news[1],
+                           availability_check_fetch_id=None if avail is None else avail[3],
+                           matchup_check_fetch_id=None if part is None else part[2])

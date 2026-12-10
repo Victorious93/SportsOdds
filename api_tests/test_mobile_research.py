@@ -127,6 +127,29 @@ class MobileResearchTest(TestCase):
         self.assertNotEqual(before["provenance"]["line_fetch_id"], after["provenance"]["line_fetch_id"])
         self.assertNotEqual(before["report_revision"], after["report_revision"])
 
+    def test_report_revision_tracks_exact_context_without_exposing_provider_text(self):
+        before = self.response().json()
+        at = self.cutoff - timedelta(minutes=10)
+        store = Store(self.db)
+        try:
+            available = store.record_availability("fixture", "fixture:replacement", at,
+                                                  [("p", "target", "available", "synthetic private note")])
+            matchup = store.record_participations("fixture", "fixture:replacement", at,
+                                                  [("p", "target", "a")])
+            store.record_availability("fixture", "fixture:later", self.cutoff + timedelta(minutes=1),
+                                      [("p", "target", "out", None)])
+        finally:
+            store.close()
+        reply = self.response()
+        after = reply.json()
+        self.assertEqual(before["qualification"], after["qualification"])
+        self.assertEqual(before["provenance"]["context_checked_at"], after["provenance"]["context_checked_at"])
+        self.assertEqual(after["provenance"].get("availability_check_fetch_id"), available)
+        self.assertEqual(after["provenance"].get("matchup_check_fetch_id"), matchup)
+        self.assertNotEqual(before["report_revision"], after["report_revision"])
+        self.assertNotIn("synthetic private note", reply.text)
+        self.assertNotIn("fixture:replacement", reply.text)
+
     def test_guided_questions_are_grounded_in_the_same_stored_report(self):
         report = self.response().json()
         answers = report["guided_answers"]
