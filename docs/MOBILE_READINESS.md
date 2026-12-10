@@ -12,6 +12,10 @@ The Python-only preview exposes `GET /v1/games` and [registered research index a
 
 Use `uvicorn sportsodds.mobile_api:create_configured_app --factory --host 127.0.0.1 --port 8787`. The optional query parameters are `zone` (default UTC), `day` (defaults to today in the selected zone), `sport`, and `limit`. Each filter may appear only once; unknown names and repeated filters are rejected rather than silently ignored. Responses identify stored coverage and unverified freshness, and use `Cache-Control: no-store`. An unavailable snapshot returns 503, while an empty slate is a successful response with no games. For optional local API contract tests, install `requirements-mobile-api-test.txt` and run `python -m unittest discover -s api_tests`. No live providers are called.
 
+### Rotate or revoke the single-owner token without a restart
+
+On POSIX deployments, set `SPORTSODDS_MOBILE_TOKEN_FILE` instead of `SPORTSODDS_MOBILE_TOKEN`; setting both is rejected. Use an absolute path in a private service-controlled directory. The file must be a regular file owned by the service account with no group or other permissions (e.g. mode 0600), not a symlink. Store just one regenerated URL-safe token and optionally one final newline. Replace the file atomically with a new private file to rotate it, or remove it to revoke access. Invalid or unavailable files deny requests, with no static fallback or cached token. Changes apply to new authorization checks, not requests already authorized. This remains single-owner only; keep provider secrets separate.
+
 ## Bootstrap audit
 
 The saved API bootstrap ZIP is a standalone Python CLI for provider connectivity probes. It has no mobile client or FastAPI routes. Its local probe ledger and provider registry are not imported: this repo already owns persistent ingestion, credential binding, and quota policy. Reconcile any future probe or provider addition with those controls rather than creating a second ledger. No archived code or provider probes were executed.
