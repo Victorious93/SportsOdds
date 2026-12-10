@@ -101,6 +101,32 @@ class MobileResearchTest(TestCase):
         self.assertNotIn("fixture:", r.text)
         self.assertEqual(self.db.read_bytes(), before)
 
+    def test_report_revision_ignores_evidence_not_known_at_cutoff(self):
+        before = self.response().json()
+        revision = before["report_revision"]
+        self.assertRegex(revision, "^v1:[0-9a-f]{64}$")
+        store = Store(self.db)
+        try:
+            store.record_lines("fixture", "fixture:late", self.cutoff + timedelta(minutes=1),
+                               [("p", "target", "metric", Decimal("6.0"))])
+        finally:
+            store.close()
+        self.assertEqual(self.response().json(), before)
+
+    def test_report_revision_changes_with_exact_provenance_even_at_same_line_value(self):
+        before = self.response().json()
+        store = Store(self.db)
+        try:
+            store.record_lines("fixture", "fixture:correction", self.cutoff,
+                               [("p", "target", "metric", Decimal("5.0"))])
+        finally:
+            store.close()
+        after = self.response().json()
+        self.assertEqual(before["as_of"], after["as_of"])
+        self.assertEqual(before["line"], after["line"])
+        self.assertNotEqual(before["provenance"]["line_fetch_id"], after["provenance"]["line_fetch_id"])
+        self.assertNotEqual(before["report_revision"], after["report_revision"])
+
     def test_guided_questions_are_grounded_in_the_same_stored_report(self):
         report = self.response().json()
         answers = report["guided_answers"]
