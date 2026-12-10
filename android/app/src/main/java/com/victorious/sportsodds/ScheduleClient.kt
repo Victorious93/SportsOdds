@@ -20,11 +20,14 @@ internal data class Slate(
 
 internal data class RegisteredReport(val id: String, val sport: String, val cutoff: OffsetDateTime)
 
+internal data class StoredEvidenceRef(val id: Long, val checkedAt: OffsetDateTime)
+
 internal data class StoredProvenance(
     val coverageVerifiedAt: OffsetDateTime,
     val coverageRevisionId: Long?, val coverageKnownAt: OffsetDateTime?,
     val newsReviewedAt: OffsetDateTime?, val newsCheckFetchId: Long?,
     val lineFreshnessAt: OffsetDateTime?, val lineFetchId: Long?,
+    val availability: StoredEvidenceRef?, val matchup: StoredEvidenceRef?,
 )
 
 internal data class GuidedAnswers(val decision: String, val coverage: String, val line: String)
@@ -194,7 +197,20 @@ internal object ScheduleClient {
         } else null
         require((lineId == null) == (lineAt == null))
         require(lineAt == null || (hasLine && !lineAt.isAfter(cutoff)))
-        return StoredProvenance(verified, coverageId, coverageKnown, newsAt, newsId, lineAt, lineId)
+        fun contextReference(idKey: String, checkKey: String): StoredEvidenceRef? {
+            val id = optionalEvidenceId(row, idKey) ?: return null
+            val checkedAt = OffsetDateTime.parse(checks.getString(checkKey))
+            require(!checkedAt.isAfter(cutoff))
+            return StoredEvidenceRef(id, checkedAt)
+        }
+
+        val availability = contextReference("availability_check_fetch_id", "availability")
+        if (availability != null) {
+            val injuryAt = OffsetDateTime.parse(checks.getString("injury"))
+            require(injuryAt.isEqual(availability.checkedAt))
+        }
+        val matchup = contextReference("matchup_check_fetch_id", "matchup")
+        return StoredProvenance(verified, coverageId, coverageKnown, newsAt, newsId, lineAt, lineId, availability, matchup)
     }
 
     private fun optionalEvidenceId(row: JSONObject, key: String): Long? {
