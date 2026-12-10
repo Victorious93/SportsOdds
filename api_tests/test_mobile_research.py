@@ -98,6 +98,27 @@ class MobileResearchTest(TestCase):
         self.assertNotIn("fixture:", r.text)
         self.assertEqual(self.db.read_bytes(), before)
 
+    def test_guided_questions_are_grounded_in_the_same_stored_report(self):
+        report = self.response().json()
+        answers = report["guided_answers"]
+        self.assertEqual(set(answers), {"decision", "coverage", "line"})
+        self.assertEqual(answers["decision"], report["evidence_summary"])
+        self.assertIn("15 eligible games", answers["coverage"])
+        self.assertIn("5.0", answers["line"])
+        self.assertIn(f"#{report['provenance']['line_fetch_id']}", answers["line"])
+        self.assertIn(report["provenance"]["line_freshness_at"], answers["line"])
+        self.assertIn("not a live line", answers["line"])
+
+    def test_guided_answers_do_not_invent_missing_coverage_or_line(self):
+        self.report["metric"] = "unrecorded_metric"
+        self.publish()
+        report = self.response().json()
+        answers = report["guided_answers"]
+        self.assertIn("No verified hit count", answers["decision"])
+        self.assertIn("incomplete", answers["coverage"])
+        self.assertNotIn("g01", answers["coverage"])
+        self.assertEqual(answers["line"], "No usable stored line was found at this cutoff.")
+
     def test_news_audit_references_the_exact_player_review_used_at_cutoff(self):
         store = Store(self.db)
         try:
