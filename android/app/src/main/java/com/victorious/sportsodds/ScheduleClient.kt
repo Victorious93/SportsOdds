@@ -31,7 +31,7 @@ internal data class StoredReport(
     val cutoff: OffsetDateTime, val player: String, val metric: String,
     val sport: String, val scope: String, val direction: String, val line: String?,
     val status: String, val hits: Int?, val coverageComplete: Boolean,
-    val sourceCount: Int, val reasons: List<String>, val provenance: StoredProvenance,
+    val evidenceFetchIds: List<Long>, val reasons: List<String>, val provenance: StoredProvenance,
 )
 
 internal class ScheduleFailure(message: String) : Exception(message)
@@ -113,10 +113,12 @@ internal object ScheduleClient {
         val sources = provenance.getJSONArray("line_and_stat_fetch_ids")
         val reasonRows = result.getJSONArray("reasons")
         require(sources.length() <= 16 && reasonRows.length() <= 25)
+        val evidenceFetchIds = List(sources.length()) { evidenceId(sources.get(it)) }
+        require(evidenceFetchIds.toSet().size == evidenceFetchIds.size)
         return StoredReport(
             cutoff, result.getString("player_id").take(128),
             result.getString("metric").take(128), sport, scope, direction, line,
-            status, hits, coverage, sources.length(),
+            status, hits, coverage, evidenceFetchIds,
             List(reasonRows.length()) { reasonRows.getString(it).take(200) },
             verifiedProvenance(provenance, cutoff, line != null),
         )
@@ -149,7 +151,11 @@ internal object ScheduleClient {
 
     private fun optionalEvidenceId(row: JSONObject, key: String): Long? {
         if (!row.has(key)) return null
-        val value = when (val wire = row.get(key)) {
+        return evidenceId(row.get(key))
+    }
+
+    private fun evidenceId(wire: Any): Long {
+        val value = when (wire) {
             is Int -> wire.toLong()
             is Long -> wire
             else -> throw ScheduleFailure("The stored evidence reference is invalid.")
