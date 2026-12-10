@@ -29,12 +29,23 @@ internal data class StoredProvenance(
 
 internal data class GuidedAnswers(val decision: String, val coverage: String, val line: String)
 
+internal enum class EvidenceKind(val key: String, val label: String) {
+    LINE("line", "Line"),
+    INJURY("injury", "Injury"),
+    AVAILABILITY("availability", "Availability"),
+    MATCHUP("matchup", "Matchup"),
+    NEWS("news", "News"),
+}
+
+internal enum class HistoricalEvidence { WITHIN_WINDOW, OUTSIDE_WINDOW, MISSING }
+
 internal data class StoredReport(
     val cutoff: OffsetDateTime, val player: String, val metric: String,
     val sport: String, val scope: String, val direction: String, val line: String?,
     val status: String, val hits: Int?, val coverageComplete: Boolean,
     val evidenceFetchIds: List<Long>, val reasons: List<String>, val provenance: StoredProvenance,
     val guidedAnswers: GuidedAnswers?,
+    val evidenceFreshness: Map<EvidenceKind, HistoricalEvidence>?,
 )
 
 internal class ScheduleFailure(message: String) : Exception(message)
@@ -125,7 +136,22 @@ internal object ScheduleClient {
             List(reasonRows.length()) { reasonRows.getString(it).take(200) },
             verifiedProvenance(provenance, cutoff, line != null),
             readGuidedAnswers(result.optJSONObject("guided_answers")),
+            readEvidenceFreshness(result.optJSONObject("evidence_freshness")),
         )
+    }
+
+    private fun readEvidenceFreshness(row: JSONObject?): Map<EvidenceKind, HistoricalEvidence>? {
+        if (row == null) return null
+        val checks = mutableMapOf<EvidenceKind, HistoricalEvidence>()
+        for (kind in EvidenceKind.entries) {
+            checks[kind] = when (row.opt(kind.key)) {
+                "within_window" -> HistoricalEvidence.WITHIN_WINDOW
+                "outside_window" -> HistoricalEvidence.OUTSIDE_WINDOW
+                "missing" -> HistoricalEvidence.MISSING
+                else -> return null
+            }
+        }
+        return checks.toMap()
     }
 
     private fun readGuidedAnswers(row: JSONObject?): GuidedAnswers? {
