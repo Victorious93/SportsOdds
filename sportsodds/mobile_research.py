@@ -211,6 +211,23 @@ def read_research(db: str | Path, catalog: Path | None, game_id: str, now: datet
             f"Stored line: {result.direction.value} {result.line}, evidence #{fetch_id}. "
             f"Timestamp used for freshness: {line_at.isoformat()}. This is not a live line."
         )
+    freshness = {
+        "line": evidence_age_status(result.line_evidence[0] if result.line_evidence else None,
+                                    result.as_of, MAX_LINE_AGE),
+        **{name: evidence_age_status(result.context.checks_verified_at.get(name),
+                                     result.as_of, MAX_CHECK_AGE) for name in REQUIRED_CHECKS},
+    }
+    findings = []
+    for state, label in (("missing", "No verified timestamp"),
+                         ("outside_window", "Outside the allowed window")):
+        names = [name for name, value in freshness.items() if value == state]
+        if names:
+            findings.append(f"{label}: {', '.join(names)}.")
+    if not findings:
+        findings.append("All recorded checks were within their allowed windows.")
+    timing_answer = ("At the saved cutoff: " + " ".join(findings)
+                     + " Timing alone does not establish qualification. Not a live check.")
+
     report = {
         "mode": "stored_pre_game_snapshot", "live_verified": False,
         "as_of": result.as_of.isoformat(), "game_id": result.game_id,
@@ -219,13 +236,9 @@ def read_research(db: str | Path, catalog: Path | None, game_id: str, now: datet
         "line": str(result.line) if result.line is not None else None,
         "status": status,
         "evidence_summary": summary,
-        "evidence_freshness": {
-            "line": evidence_age_status(result.line_evidence[0] if result.line_evidence else None,
-                                        result.as_of, MAX_LINE_AGE),
-            **{name: evidence_age_status(result.context.checks_verified_at.get(name),
-                                         result.as_of, MAX_CHECK_AGE) for name in REQUIRED_CHECKS},
-        },
-        "guided_answers": {"decision": summary, "coverage": coverage_answer, "line": line_answer},
+        "evidence_freshness": freshness,
+        "guided_answers": {"decision": summary, "coverage": coverage_answer,
+                           "line": line_answer, "timing": timing_answer},
         "reasons": list(result.reasons),
         "qualification": None if q is None else {
             "hits": hits, "window": BASE_WINDOW,
