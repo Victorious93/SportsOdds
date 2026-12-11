@@ -46,6 +46,19 @@ private data class RegistrationKey(val gameId: String, val sport: String, val cu
 
 private fun RegisteredReport.markKey() = RegistrationKey(id, sport, cutoff.toInstant())
 
+private data class MarkedReport(
+    val revision: String,
+    val status: String,
+    val coverage: CoverageState,
+    val hits: Int?,
+)
+
+private fun MarkedReport.changedFields(current: StoredReport): List<String> = buildList {
+    if (status != current.status) add("decision")
+    if (coverage != current.coverageState) add("coverage")
+    if (hits != current.hits) add("historical hit count")
+}
+
 @Composable
 private fun ScheduleScreen() {
     var origin by remember { mutableStateOf("") }
@@ -54,7 +67,7 @@ private fun ScheduleScreen() {
     var slate by remember { mutableStateOf<Slate?>(null) }
     var selected by remember { mutableStateOf<ScheduleGame?>(null) }
     var notebook by remember { mutableStateOf<List<RegisteredReport>?>(null) }
-    var reviewedVersions by remember { mutableStateOf<Map<RegistrationKey, String>>(emptyMap()) }
+    var reviewedVersions by remember { mutableStateOf<Map<RegistrationKey, MarkedReport>>(emptyMap()) }
     var showMarkedOnly by remember { mutableStateOf(false) }
     var registered by remember { mutableStateOf<RegisteredReport?>(null) }
     var loadingNotebook by remember { mutableStateOf(false) }
@@ -178,14 +191,25 @@ private fun ScheduleScreen() {
                                 if (saved != null) {
                                     Text(when {
                                         current == null -> "Cannot compare this report with the marked version."
-                                        current == saved -> "Matches the version marked this session."
+                                        current == saved.revision -> "Matches the version marked this session."
                                         else -> "This report differs from the version marked this session."
                                     })
+                                    if (current != null && current != saved.revision) {
+                                        val fields = saved.changedFields(snapshot)
+                                        Text(if (fields.isEmpty()) {
+                                            "Decision, coverage and hit count are unchanged. Other stored evidence or report details may differ."
+                                        } else {
+                                            "Changed since marked: ${fields.joinToString(", ")}."
+                                        })
+                                    }
                                 }
-                                if (current != null && current != saved) {
+                                if (current != null && current != saved?.revision) {
                                     TextButton(
                                         enabled = saved != null || reviewedVersions.size < 128,
-                                        onClick = { reviewedVersions = reviewedVersions + (markKey to current) },
+                                        onClick = {
+                                            val mark = MarkedReport(current, snapshot.status, snapshot.coverageState, snapshot.hits)
+                                            reviewedVersions = reviewedVersions + (markKey to mark)
+                                        },
                                     ) { Text(if (saved == null) "Mark version for this session" else "Replace marked version") }
                                 }
                                 if (saved != null) {
