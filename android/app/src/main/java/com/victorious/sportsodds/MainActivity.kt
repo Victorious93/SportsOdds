@@ -25,6 +25,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -58,12 +59,14 @@ private fun ScheduleScreen() {
     var registered by remember { mutableStateOf<RegisteredReport?>(null) }
     var loadingNotebook by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var listRevision by remember { mutableIntStateOf(0) }
+    var listJob by remember { mutableStateOf<Job?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var report by remember { mutableStateOf<StoredReport?>(null) }
     var evidenceError by remember { mutableStateOf<String?>(null) }
     var evidenceBusy by remember { mutableStateOf(false) }
     var reportRevision by remember { mutableIntStateOf(0) }
-    var reportJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var reportJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
 
     fun closeReport() {
@@ -75,6 +78,28 @@ private fun ScheduleScreen() {
         report = null
         selected = null
         registered = null
+    }
+
+    fun finishListLoad() {
+        listJob = null
+        busy = false
+        loadingNotebook = false
+    }
+
+    fun clearSession() {
+        // Invalidate pending responses before cancellation can run their cleanup.
+        listRevision += 1
+        listJob?.cancel()
+        finishListLoad()
+        closeReport()
+        origin = ""
+        token = ""
+        league = null
+        slate = null
+        notebook = null
+        reviewedVersions = emptyMap()
+        showMarkedOnly = false
+        error = null
     }
 
     BackHandler(enabled = selected != null || registered != null) { closeReport() }
@@ -93,6 +118,7 @@ private fun ScheduleScreen() {
                     TextButton(onClick = { closeReport() }) {
                         Text(if (registration != null) "Back to notebook" else "Back to schedule")
                     }
+                    TextButton(onClick = { clearSession() }) { Text("Clear this session") }
                 }
                 if (registration != null) {
                     item { Text(registration.sport, style = MaterialTheme.typography.labelLarge) }
@@ -181,21 +207,9 @@ private fun ScheduleScreen() {
             ) {
                 item { Text("SportsOddsAIPlus", style = MaterialTheme.typography.headlineMedium) }
                 item { Text("Schedule notebook · source preview") }
-                if (origin.isNotEmpty() || token.isNotEmpty() || slate != null || notebook != null || error != null) {
+                if (busy || origin.isNotEmpty() || token.isNotEmpty() || slate != null || notebook != null || error != null) {
                     item {
-                        TextButton(enabled = !busy, onClick = {
-                            if (!busy) {
-                                closeReport()
-                                origin = ""
-                                token = ""
-                                league = null
-                                slate = null
-                                notebook = null
-                                reviewedVersions = emptyMap()
-                                showMarkedOnly = false
-                                error = null
-                            }
-                        }) { Text("Clear this session") }
+                        TextButton(onClick = { clearSession() }) { Text("Clear this session") }
                         Text("Clears this screen’s token and data. It does not revoke the server token.")
                     }
                 }
@@ -240,17 +254,21 @@ private fun ScheduleScreen() {
                             val secret = token
                             val sport = league
                             busy = true; error = null; slate = null; notebook = null
-                            scope.launch {
+                            val revision = ++listRevision
+                            listJob = scope.launch {
                                 try {
-                                    slate = withContext(Dispatchers.IO) { ScheduleClient.fetch(server, secret, sport) }
+                                    val loaded = withContext(Dispatchers.IO) { ScheduleClient.fetch(server, secret, sport) }
+                                    if (listRevision == revision) slate = loaded
                                 } catch (cancel: CancellationException) {
                                     throw cancel
                                 } catch (failure: ScheduleFailure) {
-                                    error = failure.message
+                                    if (listRevision == revision) error = failure.message
                                 } catch (_: Exception) {
-                                    error = "Could not read the schedule. Check the server address and certificate."
+                                    if (listRevision == revision) {
+                                        error = "Could not read the schedule. Check the server address and certificate."
+                                    }
                                 } finally {
-                                    busy = false
+                                    if (listRevision == revision) finishListLoad()
                                 }
                             }
                         }) { Text("Load today") }
@@ -267,21 +285,23 @@ private fun ScheduleScreen() {
                         val server = origin
                         val secret = token
                         busy = true; loadingNotebook = true; error = null; slate = null; notebook = null
-                        scope.launch {
+                        val revision = ++listRevision
+                        listJob = scope.launch {
                             try {
                                 val loaded = withContext(Dispatchers.IO) { ScheduleClient.notebook(server, secret) }
-                                val activeKeys = loaded.map { it.markKey() }.toSet()
-                                reviewedVersions = reviewedVersions.filterKeys { it in activeKeys }
-                                notebook = loaded
+                                if (listRevision == revision) {
+                                    val activeKeys = loaded.map { it.markKey() }.toSet()
+                                    reviewedVersions = reviewedVersions.filterKeys { it in activeKeys }
+                                    notebook = loaded
+                                }
                             } catch (cancel: CancellationException) {
                                 throw cancel
                             } catch (failure: ScheduleFailure) {
-                                error = failure.message
+                                if (listRevision == revision) error = failure.message
                             } catch (_: Exception) {
-                                error = "Could not read a valid notebook index."
+                                if (listRevision == revision) error = "Could not read a valid notebook index."
                             } finally {
-                                busy = false
-                                loadingNotebook = false
+                                if (listRevision == revision) finishListLoad()
                             }
                         }
                     }) { Text("Browse stored reports") }
