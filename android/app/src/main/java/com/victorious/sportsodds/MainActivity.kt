@@ -5,7 +5,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
@@ -64,6 +66,7 @@ private fun ScheduleScreen() {
     var origin by remember { mutableStateOf("") }
     var token by remember { mutableStateOf("") } // Session only; never saved or logged.
     var league by remember { mutableStateOf<String?>(null) }
+    var dayOffset by remember { mutableIntStateOf(0) }
     var slate by remember { mutableStateOf<Slate?>(null) }
     var selected by remember { mutableStateOf<ScheduleGame?>(null) }
     var notebook by remember { mutableStateOf<List<RegisteredReport>?>(null) }
@@ -108,6 +111,7 @@ private fun ScheduleScreen() {
         origin = ""
         token = ""
         league = null
+        dayOffset = 0
         slate = null
         notebook = null
         reviewedVersions = emptyMap()
@@ -272,16 +276,32 @@ private fun ScheduleScreen() {
                     }
                 }
                 item {
+                    Text("Schedule day", modifier = Modifier.semantics { heading() })
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf(-1 to "Yesterday", 0 to "Today", 1 to "Tomorrow").forEach { (offset, label) ->
+                            FilterChip(
+                                selected = dayOffset == offset, enabled = !busy,
+                                onClick = { dayOffset = offset; slate = null; notebook = null; error = null },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                }
+                item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(enabled = !busy, onClick = {
                             val server = origin
                             val secret = token
                             val sport = league
+                            val offset = dayOffset
                             busy = true; error = null; slate = null; notebook = null
                             val revision = ++listRevision
                             listJob = scope.launch {
                                 try {
-                                    val loaded = withContext(Dispatchers.IO) { ScheduleClient.fetch(server, secret, sport) }
+                                    val loaded = withContext(Dispatchers.IO) { ScheduleClient.fetch(server, secret, sport, offset) }
                                     if (listRevision == revision) slate = loaded
                                 } catch (cancel: CancellationException) {
                                     throw cancel
@@ -295,7 +315,7 @@ private fun ScheduleScreen() {
                                     if (listRevision == revision) finishListLoad()
                                 }
                             }
-                        }) { Text("Load today") }
+                        }) { Text("Load schedule") }
                         TextButton(enabled = !busy, onClick = {
                             val demo = ScheduleClient.demo()
                             notebook = null

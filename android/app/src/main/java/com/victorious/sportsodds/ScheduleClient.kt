@@ -68,14 +68,19 @@ internal object ScheduleClient {
         ScheduleGame("demo-mlb", "MLB", "Demo Comets", "Demo Pines", null),
     ), demo = true)
 
-    fun fetch(origin: String, token: String, sport: String?): Slate {
+    fun fetch(origin: String, token: String, sport: String?, dayOffset: Int): Slate {
         require(sport == null || sport in supportedSports)
+        require(dayOffset in -1..1)
         val localZone = ZoneId.systemDefault().id
         val zone = localZone.takeIf { it.matches(Regex("[A-Za-z0-9_+/-]{1,80}")) } ?: "UTC"
+        // Today keeps the server's local-day default; adjacent days are explicit.
+        val requestedDay = if (dayOffset == 0) null
+            else LocalDate.now(ZoneId.of(zone)).plusDays(dayOffset.toLong())
         val query = Uri.Builder().appendQueryParameter("zone", zone).apply {
             if (sport != null) appendQueryParameter("sport", sport)
+            if (requestedDay != null) appendQueryParameter("day", requestedDay.toString())
         }.build().encodedQuery
-        return decode(request(origin, token, "/v1/games", query), sport, zone)
+        return decode(request(origin, token, "/v1/games", query), sport, zone, requestedDay)
     }
 
     fun notebook(origin: String, token: String): List<RegisteredReport> {
@@ -308,12 +313,15 @@ internal object ScheduleClient {
         }
     }
 
-    private fun decode(body: String, sport: String?, requestedZone: String): Slate {
+    private fun decode(body: String, sport: String?, requestedZone: String, requestedDay: LocalDate?): Slate {
         val result = JSONObject(body)
         if (result.opt("source") != "stored" || result.opt("freshness_verified") != false) {
             throw ScheduleFailure("The server did not return a stored, non-live schedule.")
         }
         val day = LocalDate.parse(result.getString("date"))
+        if (requestedDay != null && day != requestedDay) {
+            throw ScheduleFailure("The stored schedule did not match the requested date.")
+        }
         if (result.opt("timezone") != requestedZone) {
             throw ScheduleFailure("The stored schedule did not match the requested time zone.")
         }
