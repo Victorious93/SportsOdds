@@ -1,6 +1,7 @@
 from contextlib import closing
 from dataclasses import replace
 import json
+import os
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -321,6 +322,81 @@ class RegisteredComparisonReviewTests(Fixture):
                                    source_ref="synthetic late evidence")
         self.assertEqual(review.key, prepare_registered_review(*self.args()).key)
         self.assertIsNotNone(finish_registered_review(*self.args(), reviewed_key=review.key).comparison)
+
+    def write_approval(self, *, key=None, reviewed_at=DAY):
+        path = self.catalog_path.parent / "comparison-review.json"
+        if key is None:
+            key = prepare_registered_review(*self.args()).key
+        path.write_text(json.dumps({"version": 1, "reviewed_key": key,
+                                    "reviewed_at": reviewed_at.isoformat()}))
+        path.chmod(0o600)
+        return path
+
+    @unittest.skipUnless(os.name == "posix", "local approval uses POSIX ownership")
+    def test_local_approval_requires_current_private_exact_evidence(self):
+        from sportsodds.registered_comparison import finish_locally_approved_review
+
+        def finish(ids=("gA", "gC")):
+            return finish_locally_approved_review(
+                self.store_path, self.catalog_path, self.archive_path, ids,
+                approval_dir=self.catalog_path.parent, clock=lambda: DAY,
+            ).comparison
+
+        self.assertIsNone(finish())
+        p = self.write_approval()
+        self.assertIsNotNone(finish())
+        self.assertIsNone(finish(("gC", "gA")))
+        p.parent.chmod(0o750)
+        self.assertIsNone(finish())
+        p.parent.chmod(0o700)
+        p.write_text('{"version":1,"version":1}')
+        self.assertIsNone(finish())
+        p = self.write_approval()
+        p.chmod(0o644)
+        self.assertIsNone(finish())
+        p = self.write_approval(reviewed_at=DAY - timedelta(minutes=31))
+        self.assertIsNone(finish())
+        p = self.write_approval(reviewed_at=DAY + timedelta(seconds=1))
+        self.assertIsNone(finish())
+        p = self.write_approval()
+        renamed = p.with_name("other-private-file.json")
+        p.rename(renamed)
+        p.symlink_to(renamed)
+        self.assertIsNone(finish())
+
+    @unittest.skipUnless(os.name == "posix", "local approval uses POSIX ownership")
+    def test_local_approval_removal_during_evaluation_withholds_completed_result(self):
+        from unittest.mock import patch
+        from sportsodds import registered_comparison
+
+        path = self.write_approval()
+
+        def revoke_after_read(*args, **kwargs):
+            result = finish_registered_review(*args, **kwargs)
+            self.assertIsNotNone(result.comparison)
+            path.unlink()
+            return result
+
+        with patch.object(registered_comparison, "finish_registered_review", side_effect=revoke_after_read):
+            result = registered_comparison.finish_locally_approved_review(
+                self.store_path, self.catalog_path, self.archive_path, ("gA", "gC"),
+                approval_dir=self.catalog_path.parent, clock=lambda: DAY,
+            )
+        self.assertIsNone(result.comparison)
+        self.assertIn("approval", " ".join(result.reasons))
+
+    @unittest.skipUnless(os.name == "posix", "local approval uses POSIX ownership")
+    def test_approval_can_expire_before_result_is_returned(self):
+        from sportsodds.registered_comparison import finish_locally_approved_review
+
+        self.write_approval(reviewed_at=DAY - timedelta(minutes=30))
+        frames = iter([DAY, DAY + timedelta(seconds=1)])
+        result = finish_locally_approved_review(
+            self.store_path, self.catalog_path, self.archive_path, ("gA", "gC"),
+            approval_dir=self.catalog_path.parent, clock=lambda: next(frames),
+        )
+        self.assertIsNone(result.comparison)
+        self.assertIn("approval", " ".join(result.reasons))
 
     def test_old_key_cannot_review_new_archive_revision_even_if_manifest_is_identical(self):
 
