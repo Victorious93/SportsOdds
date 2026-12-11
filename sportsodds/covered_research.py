@@ -3,9 +3,11 @@
 Not a public API or a provider discovery service. A trusted producer must
 independently verify the eligible-game universe and its evidence references.
 """
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
 from decimal import Decimal
+from hashlib import sha256
+import json
 from .context import ContextEvidence, context_checks
 from .eligibility import CoverageManifest, CoveredWindow, MetricEvidence, Scope, assemble_window
 from .history import Observation, Sport, WindowSummary, summarize
@@ -28,8 +30,22 @@ class CoveredResearch:
     context: ContextEvidence
     source_fetch_ids: tuple[int, ...]
     reasons: tuple[str, ...]
+    manifest_fingerprint: str  # Internal identity of the evaluated eligibility evidence.
     line_evidence: tuple[datetime, int] | None = None  # freshness timestamp, fetch ID
     matchup: tuple[str, str, bool] | None = None  # team, opponent, is_home (internal only)
+
+def _manifest_fingerprint(manifest: CoverageManifest) -> str:
+    """Hash the validated manifest, not merely its selected games and source set."""
+    def encode(value):
+        if isinstance(value, datetime):
+            return value.astimezone(timezone.utc).isoformat()
+        raise TypeError("unexpected coverage manifest field")
+
+    payload = asdict(manifest)
+    payload["events"] = sorted(payload["events"], key=lambda event: event["game_id"])
+    canonical = json.dumps(payload, default=encode, sort_keys=True,
+                           separators=(",", ":"), ensure_ascii=True)
+    return sha256(canonical.encode("ascii")).hexdigest()
 
 def covered_research(store: Store, player_id: str, game_id: str, metric: str,
                      direction: Direction, as_of: datetime, manifest: CoverageManifest,
@@ -100,5 +116,6 @@ def covered_research(store: Store, player_id: str, game_id: str, metric: str,
         return CoveredResearch(player_id,game_id,metric,direction,as_of,scope,
                                coverage,line,windows,q,context,
                                tuple(sorted(fetch_ids)),tuple(reasons),
+                               _manifest_fingerprint(manifest),
                                None if line_row is None else (line_row[1], line_row[2]),
                                matchup)
