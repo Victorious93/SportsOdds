@@ -29,6 +29,10 @@ The saved API bootstrap ZIP is a standalone Python CLI for provider connectivity
 - **Research experience:** Complete the agreed chatbot and notebook source. Answers must cite stored evidence, clearly distinguish synthetic from saved and live data, and say when a report is unavailable. The current Android source shows one stored candidate per registration, not a multi-player comparison or a conversational assistant. Finish source-level accessibility and error-state review.
 - **Review:** Verify source against the API contracts and link the exact passing Python CI revision. Record what can only be checked on a device. Request the owner's explicit go-ahead only after the source gates are met; do not turn on Android CI or generate an APK before that.
 
+### Offline comparison review groundwork
+
+Trusted local code can use `prepare_strict_review` to see pair dependencies and strict refusals without producing a comparison, and `finish_strict_review` to recheck an authorized operator review against the exact ordered evidence. The review key is not identity or authority. There is no mobile comparison endpoint, user credential, persistence, or live claim. A mobile comparison still needs a trusted operator review path, separately scoped authorization, and UI source.
+
 ### Only after the owner approves the build
 
 Verify the Android toolchain and dependencies, then compile the agreed APK from the reviewed revision. Record artifact signing and checksum. Test clean installs in an emulator and on a physical device, including offline or missing data, authorization failures, and screen-reader behavior. Python CI and an emulator run are not physical-device verification.
