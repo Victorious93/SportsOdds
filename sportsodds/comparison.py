@@ -204,13 +204,13 @@ def _review_key(store: Store, reports: list[CoveredResearch],
         raise TypeError("unsupported comparison evidence value")
 
     payload = {
-        "kind": "strict-comparison-review-v1",
+        "kind": "strict-comparison-review-v2",
         "reports": [asdict(report) for report in reports],
         "targets": [store.game(report.game_id) for report in reports],
         "dependence": [asdict(pair) for pair in evidence],
     }
     serial = json.dumps(payload, default=encode, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
-    return "v1:" + sha256(serial.encode("ascii")).hexdigest()
+    return "v2:" + sha256(serial.encode("ascii")).hexdigest()
 
 
 def prepare_strict_review(store: Store, reports: list[CoveredResearch],

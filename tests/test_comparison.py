@@ -187,12 +187,12 @@ class StrictComparisonTests(Fixture):
 
         pair = [self.covered("P1"), self.covered("P3")]
         preview = prepare_strict_review(self.s, pair)
-        self.assertRegex(preview.key, "^v1:[0-9a-f]{64}$")
+        self.assertRegex(preview.key, "^v2:[0-9a-f]{64}$")
         self.assertEqual(preview.evidence[0].links, ("same_opponent",))
         self.assertEqual(preview.reasons, ())
         self.assertIsNone(finish_strict_review(self.s, pair, None).comparison)
         self.assertIsNone(finish_strict_review(self.s, pair, True).comparison)
-        self.assertIsNone(finish_strict_review(self.s, pair, "v1:" + "0" * 64).comparison)
+        self.assertIsNone(finish_strict_review(self.s, pair, "v2:" + "0" * 64).comparison)
         self.assertIsNone(finish_strict_review(self.s, pair[::-1], preview.key).comparison)
         self.assertIsNotNone(finish_strict_review(self.s, pair, preview.key).comparison)
 
@@ -209,6 +209,24 @@ class StrictComparisonTests(Fixture):
         self.assertNotEqual(current.key, prior.key)
         self.assertIsNone(finish_strict_review(self.s, after, prior.key).comparison)
         self.assertIsNotNone(finish_strict_review(self.s, after, current.key).comparison)
+
+    def test_review_of_revised_manifest_knowledge_requires_a_new_review(self):
+        from dataclasses import replace
+        from sportsodds.comparison import finish_strict_review, prepare_strict_review
+
+        manifest = self.manifest("P3")
+        unchanged = self.covered("P1")
+        original = self.covered("P3")
+        review = prepare_strict_review(self.s, [unchanged, original])
+
+        changed = replace(manifest, verified_at=AS_OF - timedelta(minutes=1))
+        updated = covered_research(self.s, "P3", PLAYERS["P3"][1], "pts", Direction.OVER, AS_OF, changed)
+        self.assertEqual(original.coverage, updated.coverage)
+        self.assertEqual(original.qualification, updated.qualification)
+        self.assertIsNone(finish_strict_review(self.s, [unchanged, updated], review.key).comparison)
+        refreshed = prepare_strict_review(self.s, [unchanged, updated])
+        self.assertNotEqual(review.key, refreshed.key)
+        self.assertIsNotNone(finish_strict_review(self.s, [unchanged, updated], refreshed.key).comparison)
 
     def test_review_preview_withholds_key_when_a_pick_is_ineligible(self):
         from sportsodds.comparison import prepare_strict_review
