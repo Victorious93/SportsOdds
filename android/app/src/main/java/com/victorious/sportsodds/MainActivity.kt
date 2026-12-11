@@ -67,6 +67,7 @@ private fun ScheduleScreen() {
     var token by remember { mutableStateOf("") } // Session only; never saved or logged.
     var league by remember { mutableStateOf<String?>(null) }
     var dayOffset by remember { mutableIntStateOf(0) }
+    var teamFilter by remember { mutableStateOf("") }
     var slate by remember { mutableStateOf<Slate?>(null) }
     var selected by remember { mutableStateOf<ScheduleGame?>(null) }
     var notebook by remember { mutableStateOf<List<RegisteredReport>?>(null) }
@@ -112,6 +113,7 @@ private fun ScheduleScreen() {
         token = ""
         league = null
         dayOffset = 0
+        teamFilter = ""
         slate = null
         notebook = null
         reviewedVersions = emptyMap()
@@ -244,7 +246,7 @@ private fun ScheduleScreen() {
                 item {
                     OutlinedTextField(
                         value = origin, onValueChange = {
-                            origin = it.take(512); slate = null; notebook = null
+                            origin = it.take(512); slate = null; notebook = null; teamFilter = ""
                             reviewedVersions = emptyMap(); showMarkedOnly = false; error = null
                         },
                         modifier = Modifier.fillMaxWidth(), enabled = !busy,
@@ -255,7 +257,7 @@ private fun ScheduleScreen() {
                 item {
                     OutlinedTextField(
                         value = token, onValueChange = {
-                            token = it.take(128); slate = null; notebook = null
+                            token = it.take(128); slate = null; notebook = null; teamFilter = ""
                             reviewedVersions = emptyMap(); showMarkedOnly = false; error = null
                         },
                         modifier = Modifier.fillMaxWidth(), enabled = !busy,
@@ -389,13 +391,31 @@ private fun ScheduleScreen() {
                     item { Text(message, color = MaterialTheme.colorScheme.error) }
                 }
                 slate?.let { data ->
+                    val query = teamFilter.trim()
+                    val visibleGames = if (data.demo || query.isEmpty()) data.games else data.games.filter { game ->
+                        game.home.contains(query, ignoreCase = true) || game.away.contains(query, ignoreCase = true)
+                    }
                     item {
                         Text(if (data.demo) "Synthetic demo • no real teams or statistics"
                             else "${data.day} · ${data.zone}\nStored schedule; freshness not verified.")
                         if (data.truncated) Text("More games exist. Select a league to narrow this list.")
                         if (data.games.isEmpty()) Text("No games in the available snapshot for this selection.")
                     }
-                    items(data.games, key = { it.id }) { row ->
+                    if (!data.demo && data.games.isNotEmpty()) item {
+                        OutlinedTextField(
+                            value = teamFilter, onValueChange = { teamFilter = it.take(80) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Filter loaded games by team") }, singleLine = true,
+                        )
+                        if (teamFilter.isNotEmpty()) {
+                            TextButton(onClick = { teamFilter = "" }) { Text("Clear team filter") }
+                        }
+                        if (query.isNotEmpty()) {
+                            Text(if (visibleGames.isEmpty()) "No matching team in the loaded games."
+                                else "${visibleGames.size} matching games in the loaded list.")
+                        }
+                    }
+                    items(visibleGames, key = { it.id }) { row ->
                         OutlinedCard(onClick = { selected = row }, modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(row.sport, style = MaterialTheme.typography.labelLarge)
