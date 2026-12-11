@@ -4,6 +4,7 @@ import android.net.Uri
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.URI
+import java.time.Duration
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneId
@@ -172,35 +173,57 @@ internal object ScheduleClient {
         require(sources.length() <= 16 && reasonRows.length() <= 25)
         val evidenceFetchIds = List(sources.length()) { evidenceId(sources.get(it)) }
         require(evidenceFetchIds.toSet().size == evidenceFetchIds.size)
+        val verified = verifiedProvenance(provenance, cutoff, line != null)
+        val timing = readEvidenceFreshness(
+            result.optJSONObject("evidence_freshness"),
+            provenance.getJSONObject("context_checked_at"), verified.lineFreshnessAt, cutoff,
+        )
         return StoredReport(
             cutoff, result.getString("player_id").take(128),
             result.getString("metric").take(128), sport, scope, direction, line,
             status, hits, coverageState, evidenceFetchIds,
             List(reasonRows.length()) { reasonRows.getString(it).take(200) },
-            verifiedProvenance(provenance, cutoff, line != null),
-            readGuidedAnswers(result.optJSONObject("guided_answers")),
-            readEvidenceFreshness(result.optJSONObject("evidence_freshness")),
+            verified,
+            readGuidedAnswers(result.optJSONObject("guided_answers"), timing != null),
+            timing,
             (result.opt("report_revision") as? String)?.takeIf {
                 it.length == 67 && it.matches(Regex("v1:[0-9a-f]{64}"))
             },
         )
     }
 
-    private fun readEvidenceFreshness(row: JSONObject?): Map<EvidenceKind, HistoricalEvidence>? {
+    private fun readEvidenceFreshness(
+        row: JSONObject?, context: JSONObject, lineAt: OffsetDateTime?, cutoff: OffsetDateTime,
+    ): Map<EvidenceKind, HistoricalEvidence>? {
         if (row == null) return null
         val checks = mutableMapOf<EvidenceKind, HistoricalEvidence>()
         for (kind in EvidenceKind.entries) {
-            checks[kind] = when (row.opt(kind.key)) {
+            val declared = when (row.opt(kind.key)) {
                 "within_window" -> HistoricalEvidence.WITHIN_WINDOW
                 "outside_window" -> HistoricalEvidence.OUTSIDE_WINDOW
                 "missing" -> HistoricalEvidence.MISSING
                 else -> return null
             }
+            val observed = if (kind == EvidenceKind.LINE) lineAt else if (!context.has(kind.key)) null else {
+                val stamp = context.opt(kind.key) as? String ?: return null
+                runCatching { OffsetDateTime.parse(stamp) }.getOrNull() ?: return null
+            }
+            // Mirror the documented API default windows for display consistency only.
+            // A changed or contradictory contract hides this optional explanation.
+            val age = observed?.let { Duration.between(it, cutoff) }
+            val maxAge = if (kind == EvidenceKind.LINE) Duration.ofMinutes(30) else Duration.ofHours(2)
+            val expected = when {
+                age == null -> HistoricalEvidence.MISSING
+                !age.isNegative && age <= maxAge -> HistoricalEvidence.WITHIN_WINDOW
+                else -> HistoricalEvidence.OUTSIDE_WINDOW
+            }
+            if (declared != expected) return null
+            checks[kind] = declared
         }
         return checks.toMap()
     }
 
-    private fun readGuidedAnswers(row: JSONObject?): GuidedAnswers? {
+    private fun readGuidedAnswers(row: JSONObject?, timingUsable: Boolean): GuidedAnswers? {
         if (row == null) return null
 
         fun answer(key: String): String? = (row.opt(key) as? String)?.takeIf { text ->
@@ -211,7 +234,7 @@ internal object ScheduleClient {
             answer("decision") ?: return null,
             answer("coverage") ?: return null,
             answer("line") ?: return null,
-            answer("timing"),
+            if (timingUsable) answer("timing") else null,
         )
     }
 
