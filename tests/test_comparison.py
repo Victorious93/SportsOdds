@@ -398,6 +398,57 @@ class RegisteredComparisonReviewTests(Fixture):
         self.assertIsNone(result.comparison)
         self.assertIn("approval", " ".join(result.reasons))
 
+    def test_operator_preview_cli_is_read_only_and_outputs_no_comparison(self):
+        from contextlib import redirect_stderr, redirect_stdout
+        import io
+        from sportsodds.comparison_preview import main
+
+        args = ["--db", str(self.store_path), "--catalog", str(self.catalog_path),
+                "--archive", str(self.archive_path), "gA", "gC"]
+        snapshots = [p.read_bytes() for p in (self.store_path, self.archive_path, self.catalog_path)]
+        with redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(main(args, clock=lambda: DAY), 0)
+        self.assertEqual(stderr.getvalue(), "")
+        raw = stdout.getvalue()
+        data = json.loads(raw)
+        self.assertEqual(data["state"], "ready_for_local_review")
+        self.assertFalse(data["live_verified"])
+        self.assertFalse(data["approved"])
+        self.assertEqual(data["game_ids"], ["gA", "gC"])
+        self.assertEqual(data["dependencies"][0]["links"], ["same_opponent"])
+        self.assertEqual(data["review_key"], prepare_registered_review(*self.args()).key)
+        self.assertNotIn("comparison", data)
+        self.assertNotIn("tiers", data)
+        self.assertNotIn("synthetic original", raw)
+        self.assertNotIn(str(self.store_path), raw)
+        self.assertEqual(snapshots, [p.read_bytes() for p in
+                                    (self.store_path, self.archive_path, self.catalog_path)])
+        self.assertFalse((self.catalog_path.parent / "comparison-review.json").exists())
+
+    def test_operator_preview_cli_distinguishes_withheld_and_unavailable(self):
+        from contextlib import redirect_stdout
+        import io
+        from sportsodds.comparison_preview import main
+
+        args = ["--db", str(self.store_path), "--catalog", str(self.catalog_path),
+                "--archive", str(self.archive_path), "gA", "gC"]
+        self.selectors["gC"]["direction"] = Direction.UNDER.value
+        self.catalog_path.write_text(json.dumps({"version": 2, "reports": self.selectors}))
+        with redirect_stdout(io.StringIO()) as stdout:
+            self.assertEqual(main(args, clock=lambda: DAY), 3)
+        result = json.loads(stdout.getvalue())
+        self.assertEqual(result["state"], "withheld")
+        self.assertFalse(result["approved"])
+        self.assertIsNone(result["review_key"])
+
+        args[-1] = "unregistered"
+        with redirect_stdout(io.StringIO()) as stdout:
+            self.assertEqual(main(args, clock=lambda: DAY), 1)
+        result = json.loads(stdout.getvalue())
+        self.assertEqual(result["state"], "unavailable")
+        self.assertIsNone(result["review_key"])
+        self.assertNotIn("unregistered", stdout.getvalue())
+
     def test_old_key_cannot_review_new_archive_revision_even_if_manifest_is_identical(self):
 
         preview = prepare_registered_review(*self.args())
