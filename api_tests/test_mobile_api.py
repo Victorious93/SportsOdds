@@ -1,5 +1,7 @@
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
+import sqlite3
 import tempfile
 import unittest
 
@@ -51,6 +53,34 @@ class MobileApiTest(unittest.TestCase):
         r = self.client.get("/v1/games", headers=self.headers)
         self.assertEqual(r.status_code, 503)
         self.assertNotIn(self.path.name, r.text)
+
+    def test_missing_team_does_not_turn_a_stored_game_into_an_empty_slate(self):
+        with closing(sqlite3.connect(self.path)) as legacy, legacy:
+            legacy.execute("PRAGMA foreign_keys = OFF")
+            legacy.execute("DELETE FROM teams WHERE team_id = ?", ("A",))
+        before = self.path.read_bytes()
+        result = self.client.get("/v1/games?sport=NBA", headers=self.headers)
+        self.assertEqual(result.status_code, 503)
+        self.assertEqual(result.headers.get("Cache-Control"), "no-store")
+        self.assertEqual(result.json(), {"detail": "Stored schedule unavailable"})
+        empty = self.client.get("/v1/games?sport=MLB", headers=self.headers)
+        self.assertEqual(empty.status_code, 200)
+        self.assertEqual(empty.json()["games"], [])
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_missing_team_in_lookahead_does_not_hide_a_truncated_schedule(self):
+        db = Store(self.path)
+        try:
+            db.add_team("B", Sport.NBA, "Other Team")
+            db.add_game("g0", Sport.NBA, "2026", self.clock(), "H", "B")
+        finally:
+            db.close()
+        with closing(sqlite3.connect(self.path)) as legacy, legacy:
+            legacy.execute("PRAGMA foreign_keys = OFF")
+            legacy.execute("DELETE FROM teams WHERE team_id = ?", ("A",))
+        result = self.client.get("/v1/games?limit=1", headers=self.headers)
+        self.assertEqual(result.status_code, 503)
+        self.assertEqual(result.json(), {"detail": "Stored schedule unavailable"})
 
     def test_query_validation_and_no_write_route(self):
         for url, code in [("/v1/games?day=2020-01-01", 400),

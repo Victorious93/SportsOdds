@@ -59,8 +59,8 @@ def read_schedule(path: str | Path, day: date, timezone_name: str, *,
     query = """
         SELECT g.game_id, g.sport, g.season, g.scheduled_at, h.name, a.name
         FROM games g
-        JOIN teams h ON h.team_id=g.home_team_id AND h.sport=g.sport
-        JOIN teams a ON a.team_id=g.away_team_id AND a.sport=g.sport
+        LEFT JOIN teams h ON h.team_id=g.home_team_id AND h.sport=g.sport
+        LEFT JOIN teams a ON a.team_id=g.away_team_id AND a.sport=g.sport
         WHERE g.scheduled_at >= ? AND g.scheduled_at < ?
     """
     args = [lo, hi]
@@ -75,7 +75,11 @@ def read_schedule(path: str | Path, day: date, timezone_name: str, *,
             connection.execute("PRAGMA query_only = ON")
             rows = connection.execute(query, args).fetchall()
         games = []
-        for game_id, raw_sport, season, starts_at, home, away in rows[:limit]:
+        # A broken team reference is unavailable data, not an absent game.
+        # Check the lookahead row too before claiming the page is truncated.
+        for game_id, raw_sport, season, starts_at, home, away in rows:
+            if home is None or away is None:
+                raise ValueError("missing stored team")
             start = datetime.fromisoformat(starts_at)
             if start.utcoffset() is None or start.astimezone(zone).date() != day:
                 raise ValueError("inconsistent stored game timestamp")
@@ -83,4 +87,4 @@ def read_schedule(path: str | Path, day: date, timezone_name: str, *,
                                        start.astimezone(timezone.utc), home, away))
     except (OSError, sqlite3.Error, TypeError, ValueError):
         raise ScheduleUnavailable("Stored schedule unavailable") from None
-    return ScheduleDay(day, zone.key, tuple(games), len(rows) > limit)
+    return ScheduleDay(day, zone.key, tuple(games[:limit]), len(games) > limit)
