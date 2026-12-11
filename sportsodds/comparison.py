@@ -19,9 +19,12 @@ Pair links:
 ``strict_compare`` takes ``covered_research.covered_research`` results and
 also requires complete eligible-game coverage for every item.
 """
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from decimal import Decimal
+from hashlib import sha256
 from itertools import combinations
+import json
 
 from .context import context_checks
 from .covered_research import CoveredResearch
@@ -171,9 +174,70 @@ def strict_compare(store: Store, results: list[CoveredResearch], correlation_rev
     historical values, their fetches, context and matchup identity are rechecked
     without extending the report's cutoff or asserting correlation review.
     """
+    with store._tx():
+        return _strict_in_snapshot(store, results, correlation_reviewed, size)
+
+
+def _strict_in_snapshot(store: Store, results: list[CoveredResearch],
+                        correlation_reviewed: bool, size: int) -> ComparisonResult:
     if any(not isinstance(r, CoveredResearch) for r in results):
         raise ValueError("strict_compare() takes covered_research results")
     extra = [f"{r.player_id}/{r.game_id}/{r.metric}: coverage incomplete ({'; '.join(r.coverage.reasons)})"
              for r in results if not r.coverage.complete]
+    return _form(store, results, correlation_reviewed, size, extra)
+
+
+@dataclass(frozen=True)
+class StrictReviewPreview:
+    key: str | None
+    evidence: tuple[PairEvidence, ...]
+    reasons: tuple[str, ...]
+
+
+def _review_key(store: Store, reports: list[CoveredResearch],
+                evidence: tuple[PairEvidence, ...]) -> str:
+    def encode(value):
+        if isinstance(value, datetime):
+            return value.astimezone(timezone.utc).isoformat()
+        if isinstance(value, Decimal):
+            return str(value)
+        raise TypeError("unsupported comparison evidence value")
+
+    payload = {
+        "kind": "strict-comparison-review-v1",
+        "reports": [asdict(report) for report in reports],
+        "targets": [store.game(report.game_id) for report in reports],
+        "dependence": [asdict(pair) for pair in evidence],
+    }
+    serial = json.dumps(payload, default=encode, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return "v1:" + sha256(serial.encode("ascii")).hexdigest()
+
+
+def prepare_strict_review(store: Store, reports: list[CoveredResearch],
+                          size: int = 2) -> StrictReviewPreview:
+    """Preview dependence evidence and strict refusals without returning a comparison.
+
+    Trusted offline code only. The key describes the evidence to review; it is
+    not an approval, an identity credential, or a signature.
+    """
     with store._tx():
-        return _form(store, results, correlation_reviewed, size, extra)
+        candidate = _strict_in_snapshot(store, reports, True, size)
+        key = None if candidate.comparison is None else _review_key(store, reports, candidate.evidence)
+        return StrictReviewPreview(key, candidate.evidence, candidate.reasons)
+
+
+def finish_strict_review(store: Store, reports: list[CoveredResearch],
+                         reviewed_key: str | None, size: int = 2) -> ComparisonResult:
+    """Recheck a review authenticated separately by a trusted operator flow.
+
+    Refuse a changed report, dependency, order, or cutoff. Do not expose this
+    directly to a client as a way to self-attest correlation review.
+    """
+    with store._tx():
+        candidate = _strict_in_snapshot(store, reports, type(reviewed_key) is str, size)
+        if candidate.comparison is None:
+            return candidate
+        if reviewed_key != _review_key(store, reports, candidate.evidence):
+            return ComparisonResult(None, candidate.evidence,
+                                    ("reviewed evidence changed; prepare a new comparison review",))
+        return candidate
