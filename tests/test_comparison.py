@@ -182,6 +182,47 @@ class StrictComparisonTests(Fixture):
                 self.assertIsNone(result.comparison)
                 self.assertEqual(result.reasons, ("P3/gC/pts: stored context changed; rerun strict report",))
 
+    def test_review_preview_is_bound_to_the_ordered_evidence_and_has_no_comparison(self):
+        from sportsodds.comparison import prepare_strict_review, finish_strict_review
+
+        pair = [self.covered("P1"), self.covered("P3")]
+        preview = prepare_strict_review(self.s, pair)
+        self.assertRegex(preview.key, "^v1:[0-9a-f]{64}$")
+        self.assertEqual(preview.evidence[0].links, ("same_opponent",))
+        self.assertEqual(preview.reasons, ())
+        self.assertIsNone(finish_strict_review(self.s, pair, None).comparison)
+        self.assertIsNone(finish_strict_review(self.s, pair, True).comparison)
+        self.assertIsNone(finish_strict_review(self.s, pair, "v1:" + "0" * 64).comparison)
+        self.assertIsNone(finish_strict_review(self.s, pair[::-1], preview.key).comparison)
+        self.assertIsNotNone(finish_strict_review(self.s, pair, preview.key).comparison)
+
+    def test_review_of_replaced_evidence_does_not_carry_to_a_new_report(self):
+        from sportsodds.comparison import prepare_strict_review, finish_strict_review
+
+        before = [self.covered("P1"), self.covered("P3")]
+        prior = prepare_strict_review(self.s, before)
+        self.s.record_availability("prov", "replacement", AS_OF - H,
+                                   [("P3", "gC", "available", "new synthetic source")])
+        self.assertIsNone(finish_strict_review(self.s, before, prior.key).comparison)
+        after = [self.covered("P1"), self.covered("P3")]
+        current = prepare_strict_review(self.s, after)
+        self.assertNotEqual(current.key, prior.key)
+        self.assertIsNone(finish_strict_review(self.s, after, prior.key).comparison)
+        self.assertIsNotNone(finish_strict_review(self.s, after, current.key).comparison)
+
+    def test_review_preview_withholds_key_when_a_pick_is_ineligible(self):
+        from sportsodds.comparison import prepare_strict_review
+
+        preview = prepare_strict_review(self.s, [self.covered("P1"), self.covered("P4")])
+        self.assertIsNone(preview.key)
+        self.assertIn("items share a player or game", preview.reasons)
+        incomplete = prepare_strict_review(self.s, [self.covered("P1"), self.covered("P3", complete=False)])
+        self.assertIsNone(incomplete.key)
+        self.assertIn("coverage incomplete", " ".join(incomplete.reasons))
+        triple = prepare_strict_review(self.s, [self.covered(p) for p in ("P1", "P2", "P3")], size=3)
+        self.assertIsNotNone(triple.key)
+        self.assertEqual(len(triple.evidence), 3)
+
     def test_strict_and_legacy_inputs_do_not_mix(self):
         with self.assertRaises(ValueError):
             strict_compare(self.s, [self.covered("P1"), self.report("P3")], True)
