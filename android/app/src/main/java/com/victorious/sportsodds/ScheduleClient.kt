@@ -131,11 +131,19 @@ internal object ScheduleClient {
         }
         val status = result.getString("status")
         require(status in setOf("qualified_at_cutoff", "not_qualified_at_cutoff", "withheld"))
-        val q = result.optJSONObject("qualification")
+        val q = when (val wire = result.get("qualification")) {
+            JSONObject.NULL -> null
+            is JSONObject -> wire
+            else -> throw ScheduleFailure("The stored qualification details are invalid.")
+        }
         require((status == "withheld") == (q == null))
         val hits = q?.let {
-            require(it.getInt("window") == 15)
-            it.optInt("hits", -1).takeIf { count -> count >= 0 }?.also { count -> require(count <= 15) }
+            require(it.get("window") == 15)
+            when (val wire = it.get("hits")) {
+                JSONObject.NULL -> null
+                is Int -> wire.also { count -> require(count in 0..15) }
+                else -> throw ScheduleFailure("The stored hit count is invalid.")
+            }
         }
         val coverage = result.getJSONObject("coverage")
         val complete = coverage.get("complete") as? Boolean
@@ -151,7 +159,8 @@ internal object ScheduleClient {
             eligibilityComplete == false -> CoverageState.ELIGIBILITY_UNVERIFIED
             else -> CoverageState.INCOMPLETE_UNSPECIFIED
         }
-        require(status != "qualified_at_cutoff" || (complete && line != null && hits != null && hits >= 13))
+        require(q == null || (complete && line != null))
+        require(status != "qualified_at_cutoff" || (hits != null && hits >= 13))
         val provenance = result.getJSONObject("provenance")
         val sources = provenance.getJSONArray("line_and_stat_fetch_ids")
         val reasonRows = result.getJSONArray("reasons")
