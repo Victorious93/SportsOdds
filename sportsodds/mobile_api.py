@@ -9,6 +9,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import Depends, FastAPI, HTTPException, Path as RoutePath, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 from .history import Sport
 from .mobile_research import GAME_ID, ResearchNotFound, ResearchUnavailable, list_registered_research, read_research
@@ -63,6 +65,13 @@ def create_app(db: str | Path, token: str | None = None, *,
     static_header = b"Bearer " + token.encode("ascii") if token is not None else None
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.router.redirect_slashes = False
+    no_store = {"Cache-Control": "no-store"}
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(_request: Request, _error: RequestValidationError):
+        # Keep 422 semantics without reflecting client input or validator internals.
+        return JSONResponse({"detail": "Invalid stored-data request"}, status_code=422,
+                            headers=no_store)
 
     def authorize(request: Request):
         headers = [value for key, value in request.scope["headers"] if key.lower() == b"authorization"]
@@ -80,32 +89,29 @@ def create_app(db: str | Path, token: str | None = None, *,
         pairs = request.query_params.multi_items()
         names = {name for name, _ in pairs}
         if len(pairs) != len(names) or not names <= _SCHEDULE_FILTERS:
-            raise HTTPException(400, "Invalid schedule query",
-                                headers={"Cache-Control": "no-store"})
+            raise HTTPException(400, "Invalid schedule query", headers=no_store)
         if not _ZONE.fullmatch(zone):
-            raise HTTPException(400, "Unknown IANA timezone")
+            raise HTTPException(400, "Unknown IANA timezone", headers=no_store)
         try:
             local_date = now().astimezone(ZoneInfo(zone)).date()
         except (ValueError, ZoneInfoNotFoundError):
-            raise HTTPException(400, "Unknown IANA timezone") from None
+            raise HTTPException(400, "Unknown IANA timezone", headers=no_store) from None
         if day is None:
             day = local_date
         if abs((day - local_date).days) > 31:
-            raise HTTPException(400, "Date is outside the schedule window")
+            raise HTTPException(400, "Date is outside the schedule window", headers=no_store)
         try:
             result = read_schedule(db, day, zone, sport=sport, limit=limit)
         except ScheduleUnavailable:
-            raise HTTPException(503, "Stored schedule unavailable",
-                                headers={"Cache-Control": "no-store"}) from None
+            raise HTTPException(503, "Stored schedule unavailable", headers=no_store) from None
         except ValueError:
-            raise HTTPException(400, "Invalid schedule query") from None
+            raise HTTPException(400, "Invalid schedule query", headers=no_store) from None
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         return jsonable_encoder(result)
 
     @app.get("/v1/research", dependencies=[Depends(authorize)])
     def research_index(request: Request, response: Response):
-        no_store = {"Cache-Control": "no-store"}
         if request.url.query:
             raise HTTPException(400, "Invalid research query", headers=no_store)
         try:
@@ -119,7 +125,6 @@ def create_app(db: str | Path, token: str | None = None, *,
     @app.get("/v1/research/{game_id}", dependencies=[Depends(authorize)])
     def research(request: Request, response: Response,
                  game_id: str = RoutePath(min_length=1, max_length=128)):
-        no_store = {"Cache-Control": "no-store"}
         if request.url.query or not GAME_ID.fullmatch(game_id):
             raise HTTPException(400, "Invalid research query", headers=no_store)
         try:
