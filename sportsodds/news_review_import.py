@@ -3,10 +3,15 @@
 The operator independently reviews evidence and approves the exact bytes.
 This module accepts no network client, discovery result, or publisher content.
 """
+import argparse
 from dataclasses import dataclass
 from datetime import datetime
+from hashlib import sha256
 import json
+import os
 import re
+import stat
+import sys
 
 from .artifacts import ArtifactAdmission
 
@@ -40,10 +45,29 @@ def _parse(body: bytes) -> tuple[datetime, dict[str, str]]:
             or type(players) is not dict or not 1 <= len(players) <= MAX_PLAYERS
             or any(not _ID.fullmatch(player) for player in players)):
         raise ValueError("invalid scope")
+    if any(not isinstance(note, str) or not note.strip() or not note.isprintable()
+           or len(note) > 300 for note in players.values()):
+        raise ValueError("invalid review note")
     at = datetime.fromisoformat(stamp)
     if at.utcoffset() is None:
         raise ValueError("review time must include an offset")
     return at, players
+
+
+def preview_news_review(body: bytes) -> dict:
+    """Check shape and fingerprint exact bytes without admission or publication."""
+    try:
+        if type(body) is not bytes or not 1 <= len(body) <= MAX_BYTES:
+            raise ValueError("invalid size or type")
+        reviewed_at, players = _parse(body)
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        raise NewsReviewDenied("Invalid offline news review") from None
+    return {
+        "status": "shape_valid_not_approved",
+        "sha256": sha256(body).hexdigest(),
+        "reviewed_at": reviewed_at.isoformat(),
+        "player_count": len(players),
+    }
 
 
 @dataclass(frozen=True)
@@ -117,3 +141,24 @@ class NewsReviewPublisher:
         except (TypeError, ValueError, OverflowError, RecursionError):
             raise NewsReviewDenied("news review not publishable") from None
         return PublishedNewsReview(fetch_id, admitted.audit_id, known_at)
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Check saved news review format without approving it.")
+    parser.add_argument("file", help="Local offline review JSON file")
+    args = parser.parse_args(argv)
+    try:
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+        with os.fdopen(os.open(args.file, flags), "rb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise OSError("not a regular file")
+            result = preview_news_review(stream.read(MAX_BYTES + 1))
+    except (OSError, ValueError):
+        print("Offline news review unavailable", file=sys.stderr)
+        return 1
+    print(json.dumps(result, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
