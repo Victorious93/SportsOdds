@@ -8,6 +8,18 @@ GDELT is a candidate for the free news-discovery gap noted in Claude's #98 hando
 - **Current status:** no app autoload, provider activation, credential, store write, background fetch or Android work. A bounded public API probe returned HTTP 503 from this environment; fixture tests exercise the published response shape, not live success. No retries or production traffic.
 - **Next:** confirm a live response, documented operating limits and rights for the exact metadata, then route any enablement through the existing server-owned per-session authorization, budget and pacing gates. Require independent evidence review before creating any news check. Keep all publishers' URLs out of automatic fetch paths.
 
+## Source and rights decision (Dec 11, 2026)
+
+The [official GDELT terms](https://gdeltproject.org/about.html#termsofuse) permit use and redistribution of released GDELT datasets with citation and a link to [The GDELT Project](https://www.gdeltproject.org/). That resolves the general dataset-terms question in [#99](https://github.com/Victorious93/SportsOdds/issues/99); it does not establish a license from third-party publishers, nor does it say that every field of a DOC query response is a separately licensed dataset. The engineering decision is to keep DOC discovery preview-only and not persist its responses.
+
+| Exact surface | What is documented | SportsOdds decision |
+| --- | --- | --- |
+| [DOC 2.0 ArticleList](https://blog.gdeltproject.org/gdelt-doc-2-0-api-debuts/) | Search result list with publisher links and titles. Results depend on the query and output limit. | Keep the existing offline URL/host/seen-time preview. No raw retention or automatic publisher requests. A missing match is not a completed review. |
+| [GDELT Article List dataset (GAL)](https://blog.gdeltproject.org/announcing-the-gdelt-article-list-rss-feed/) | A named released dataset; its RSS feed is described as appropriate for mirroring discovery. The dataset can contain duplicate URLs, and its date may be first-seen rather than publication. | Candidate for a separately approved, attributed link-index experiment only. No implementation or new network access. If revisited, limit scope to URL/host and actual acquisition time; exclude titles, descriptions, author, logos, images, and publisher content. Do not treat its date field as verified publication or availability. |
+| Independent, player-scoped review | An operator must establish source rights, coverage, and a timely review separately from discovery. | Use the existing offline approval and publication boundary for licensed evidence; otherwise the news gate remains unmet. |
+
+This is a source assessment, not a live API test, a provider activation, or a finding that free storage rights for verified sports news have been secured. No changes to qualification, scope, or evidence ingestion.
+
 ## Preview a saved response offline
 
 If an authorized environment already captured a response, inspect the links without turning the provider on:
