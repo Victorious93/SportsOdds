@@ -20,6 +20,12 @@ On POSIX deployments, set `SPORTSODDS_MOBILE_TOKEN_FILE` instead of `SPORTSODDS_
 
 The saved API bootstrap ZIP is a standalone Python CLI for provider connectivity probes. It has no mobile client or FastAPI routes. Its local probe ledger and provider registry are not imported: this repo already owns persistent ingestion, credential binding, and quota policy. Reconcile any future probe or provider addition with those controls rather than creating a second ledger. No archived code or provider probes were executed.
 
+## Offline no-material-news review format check
+
+From the repository, run `python -m sportsodds.news_review_import /path/to/review.json` to validate the shape of an operator's saved no-material-news review before asking for its exact-byte approval. The command emits only a shape status, SHA-256, review timestamp and player count. It does not echo notes, player IDs or input paths in its report, create an approval, write research evidence or contact providers.
+
+A valid format says nothing about whether an independent review occurred, who can publish it, whether the source rights are sufficient, or whether those bytes can be used at the stored cutoff. Publication still requires the existing matching grant, source, tenant, session, consent and timing checks. Search results and discovery-only articles are not valid inputs.
+
 ## Remaining gates
 
 ### Before asking the owner to authorize the first Android build
