@@ -33,6 +33,14 @@ The saved API bootstrap ZIP is a standalone Python CLI for provider connectivity
 
 Trusted local code can use `prepare_strict_review` to see pair dependencies and strict refusals without producing a comparison, and `finish_strict_review` to recheck an authorized operator review against the exact ordered evidence. Eligibility evidence is included in that identity: a revised manifest requires a new review even when the same games and statistics still qualify. The review key is not identity or authority. The offline registered-review adapter accepts two or three distinct game IDs from the configured selector-only catalog. It reads the exact archive revisions and evaluates all inputs from pinned read-only views. Missing coverage or mismatched cutoffs cannot fall back to caller-provided evidence. The key binds the selected archive records as well as the evaluated evidence. No HTTP route, user credential, approval history, or live claim is provided. A mobile comparison still needs separately scoped operator authorization and UI source.
 
+From the repository, the local operator can preview a pair or triple without creating an approval:
+
+```sh
+python -m sportsodds.comparison_preview --db /path/stats.sqlite --catalog /path/selectors.json --archive /path/coverage.sqlite game-a game-b
+```
+
+Pass a third registered game ID for a triple. The JSON shows dependency links and refusal reasons; it does not release a comparison. Code 0 means evidence is ready for local review, 3 means withheld by research checks, and 1 means the registered evidence was unavailable. A preview cannot write an approval file, expose raw source references, call providers, or change the Android build status.
+
 For offline review under a dedicated POSIX operator account, `finish_locally_approved_review` reads a single `comparison-review.json` in an absolute, private (0700) operator-controlled directory with trusted parent directories. After reviewing the selected evidence, that operator can atomically replace a private regular file (0600) containing only `version: 1`, the exact `reviewed_key` from the registered preview, and an aware ISO 8601 `reviewed_at` timestamp. The decision is valid for 30 minutes and is checked again before a comparison is returned. Removing the file revokes it for subsequent checks. The reader does not create approvals, authenticate web users, or grant access to the archived reports. Do not wire this local file gate to a client endpoint.
 
 ### Only after the owner approves the build
