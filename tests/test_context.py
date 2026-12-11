@@ -6,7 +6,7 @@ from decimal import Decimal as D
 
 from sportsodds.alerts import Change, material_changes
 from sportsodds.backtest import CONTEXT_NOT_REPLAYED, CONTEXT_REPLAYED, evaluate
-from sportsodds.context import context_checks
+from sportsodds.context import ContextEvidence, context_checks
 from sportsodds.history import Sport, summarize
 from sportsodds.precision import Candidate, Direction, qualify
 from sportsodds.store import SCHEMA, Store
@@ -164,6 +164,15 @@ class ContextTests(unittest.TestCase):
                          ev.checks_verified_at, ev.availability_status, ())
         self.assertTrue(qualify(cand, CUTOFF).qualified)
         self.assertEqual(ev.covered(CUTOFF + 2 * H, 2 * H), ())  # stale three hours later
+
+    def test_replay_coverage_requires_evidence_within_both_cutoff_bounds(self):
+        evidence = ContextEvidence({
+            "injury": CUTOFF + timedelta(microseconds=1),
+            "availability": CUTOFF,
+            "matchup": CUTOFF - 2 * H,
+            "news": CUTOFF - 2 * H - timedelta(microseconds=1),
+        }, "available")
+        self.assertEqual(evidence.covered(CUTOFF, 2 * H), ("availability", "matchup"))
 
     def test_missing_evidence_stays_missing(self):
         self.s.record_participations("prov", "roster", CUTOFF - H, [("P1", "gT", "LAL")])

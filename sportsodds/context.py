@@ -14,7 +14,7 @@ applied by the caller (``precision.qualify`` uses ``max_check_age``).
 from dataclasses import dataclass
 from datetime import datetime
 
-from .precision import REQUIRED_CHECKS
+from .precision import REQUIRED_CHECKS, evidence_age_status
 from .store import Store
 
 
@@ -27,10 +27,10 @@ class ContextEvidence:
     matchup_check_fetch_id: int | None = None
 
     def covered(self, as_of: datetime, max_age) -> tuple[str, ...]:
-        """Checks with evidence no older than ``max_age`` at ``as_of``, in rule order."""
+        """Checks at or before the cutoff and within the age limit, in rule order."""
         return tuple(c for c in REQUIRED_CHECKS
-                     if c in self.checks_verified_at
-                     and as_of - self.checks_verified_at[c] <= max_age)
+                     if evidence_age_status(self.checks_verified_at.get(c), as_of, max_age)
+                     == "within_window")
 
 
 def context_checks(store: Store, player_id: str, game_id: str, as_of: datetime) -> ContextEvidence:
