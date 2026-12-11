@@ -100,6 +100,22 @@ class MobileApiTest(unittest.TestCase):
                 self.assertNotIn(query.split("=")[1], result.text)
                 self.assertNotIn("games", result.json())
 
+    def test_explicit_schedule_date_requires_calendar_date_not_timestamp(self):
+        zone = "America/New_York"
+        good_day = "2026-01-01"
+        response = self.client.get("/v1/games", headers=self.headers,
+                                   params={"zone": zone, "day": good_day})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["date"], good_day)
+        midnight_epoch = int(datetime(2026, 1, 1, tzinfo=timezone.utc).timestamp())
+        for wrong in (str(midnight_epoch), f"{good_day}T00:00:00Z"):
+            with self.subTest(value=wrong):
+                response = self.client.get("/v1/games", headers=self.headers,
+                                           params={"zone": zone, "day": wrong})
+                self.assertEqual(response.status_code, 422)
+                self.assertEqual(response.headers.get("Cache-Control"), "no-store")
+                self.assertEqual(response.json(), {"detail": "Invalid stored-data request"})
+
     def test_schedule_rejects_unknown_and_repeated_filters(self):
         for query in ("league=MLB", "sport=MLB&sport=NBA", "limit=1&limit=1"):
             with self.subTest(query=query):
