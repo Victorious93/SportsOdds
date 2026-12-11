@@ -31,7 +31,7 @@ The saved API bootstrap ZIP is a standalone Python CLI for provider connectivity
 
 ### Offline comparison review groundwork
 
-Trusted local code can use `prepare_strict_review` to see pair dependencies and strict refusals without producing a comparison, and `finish_strict_review` to recheck an authorized operator review against the exact ordered evidence. Eligibility evidence is included in that identity: a revised manifest requires a new review even when the same games and statistics still qualify. The review key is not identity or authority. There is no mobile comparison endpoint, user credential, persistence, or live claim. A mobile comparison still needs a trusted operator review path, separately scoped authorization, and UI source.
+Trusted local code can use `prepare_strict_review` to see pair dependencies and strict refusals without producing a comparison, and `finish_strict_review` to recheck an authorized operator review against the exact ordered evidence. Eligibility evidence is included in that identity: a revised manifest requires a new review even when the same games and statistics still qualify. The review key is not identity or authority. The offline registered-review adapter accepts two or three distinct game IDs from the configured selector-only catalog. It reads the exact archive revisions and evaluates all inputs from pinned read-only views. Missing coverage or mismatched cutoffs cannot fall back to caller-provided evidence. The key binds the selected archive records as well as the evaluated evidence. No HTTP route, user credential, persisted approval, or live claim is provided. A mobile comparison still needs separately scoped operator authorization and UI source.
 
 ### Only after the owner approves the build
 

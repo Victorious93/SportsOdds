@@ -1,3 +1,9 @@
+from contextlib import closing
+from dataclasses import replace
+import json
+from pathlib import Path
+import sqlite3
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
@@ -6,6 +12,9 @@ from sportsodds.comparison import compare, dependence_evidence, strict_compare
 from sportsodds.covered_research import covered_research
 from sportsodds.eligibility import CoverageManifest, Eligibility, Event, Scope
 from sportsodds.history import Sport
+from sportsodds.manifest_store import ManifestArchive
+from sportsodds.mobile_research import ResearchUnavailable
+from sportsodds.registered_comparison import finish_registered_review, prepare_registered_review
 from sportsodds.precision import Direction, Tier
 from sportsodds.report import candidate_report
 from sportsodds.store import Store
@@ -246,6 +255,83 @@ class StrictComparisonTests(Fixture):
             strict_compare(self.s, [self.covered("P1"), self.report("P3")], True)
         with self.assertRaises(ValueError):
             compare(self.s, [self.report("P1"), self.covered("P3")], True)
+
+
+class RegisteredComparisonReviewTests(Fixture):
+    def setUp(self):
+        super().setUp()
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store_path = Path(tmp.name) / "stats.sqlite"
+        self.archive_path = Path(tmp.name) / "coverage.sqlite"
+        self.catalog_path = Path(tmp.name) / "selectors.json"
+        with closing(sqlite3.connect(self.store_path)) as disk:
+            self.s.db.backup(disk)
+        self.selectors = {}
+        self.manifests = {}
+        with ManifestArchive(self.archive_path) as archive:
+            for p in ("P1", "P2", "P3"):
+                self.manifests[p] = replace(StrictComparisonTests.manifest(self, p),
+                                           verified_at=AS_OF - timedelta(minutes=5))
+                archive.record_trusted(self.manifests[p], known_at=AS_OF - timedelta(minutes=4),
+                                       source_ref="synthetic original")
+                self.selectors[PLAYERS[p][1]] = dict(cutoff=AS_OF.isoformat(), sport=Sport.NBA.value,
+                    scope="all", season="2026-27", player_id=p, metric="pts", direction="over")
+        self.catalog_path.write_text(json.dumps({"version": 2, "reports": self.selectors}))
+
+    def args(self, ids=("gA", "gC")):
+        return self.store_path, self.catalog_path, self.archive_path, ids, DAY
+
+    def test_uses_only_pointer_catalog_and_exact_archive_evidence_to_form_review(self):
+
+        snapshots = [p.read_bytes() for p in (self.store_path, self.archive_path)]
+        preview = prepare_registered_review(*self.args())
+        self.assertIsNotNone(preview.key)
+        self.assertEqual(preview.evidence[0].links, ("same_opponent",))
+        self.assertIsNone(finish_registered_review(*self.args(), reviewed_key=None).comparison)
+        self.assertIsNotNone(finish_registered_review(*self.args(), reviewed_key=preview.key).comparison)
+        self.assertIsNone(finish_registered_review(*self.args(("gC", "gA")), reviewed_key=preview.key).comparison)
+        triple = prepare_registered_review(*self.args(("gA", "gB", "gC")))
+        self.assertEqual(len(triple.evidence), 3)
+        self.assertEqual(snapshots, [p.read_bytes() for p in (self.store_path, self.archive_path)])
+
+    def test_refuses_legacy_client_evidence_and_invalid_selection(self):
+
+        for ids in (("gA",), ("gA", "gA"), ("gA", "not-registered")):
+            with self.subTest(ids=ids), self.assertRaises(ResearchUnavailable):
+                prepare_registered_review(*self.args(ids))
+        self.selectors["gC"]["events"] = []
+        for version in (1, 2):
+            self.catalog_path.write_text(json.dumps({"version": version, "reports": self.selectors}))
+            with self.assertRaises(ResearchUnavailable):
+                prepare_registered_review(*self.args())
+
+    def test_future_or_mixed_cutoffs_cannot_reuse_the_prior_exact_cover(self):
+        for cutoff in (AS_OF - timedelta(minutes=1), DAY + timedelta(minutes=2)):
+            with self.subTest(cutoff=cutoff), self.assertRaises(ResearchUnavailable):
+                self.selectors["gC"]["cutoff"] = cutoff.isoformat()
+                self.catalog_path.write_text(json.dumps({"version": 2, "reports": self.selectors}))
+                prepare_registered_review(*self.args())
+
+    def test_late_archive_revision_cannot_change_the_registered_cutoff(self):
+        review = prepare_registered_review(*self.args())
+        with ManifestArchive(self.archive_path) as archive:
+            archive.record_trusted(self.manifests["P3"], known_at=AS_OF + timedelta(minutes=1),
+                                   source_ref="synthetic late evidence")
+        self.assertEqual(review.key, prepare_registered_review(*self.args()).key)
+        self.assertIsNotNone(finish_registered_review(*self.args(), reviewed_key=review.key).comparison)
+
+    def test_old_key_cannot_review_new_archive_revision_even_if_manifest_is_identical(self):
+
+        preview = prepare_registered_review(*self.args())
+        with ManifestArchive(self.archive_path) as archive:
+            archive.record_trusted(self.manifests["P3"], known_at=AS_OF - timedelta(minutes=3),
+                                   source_ref="synthetic revised archive provenance")
+        updated = prepare_registered_review(*self.args())
+        self.assertNotEqual(preview.key, updated.key)
+        self.assertIsNone(finish_registered_review(*self.args(), reviewed_key=preview.key).comparison)
+        self.assertIsNotNone(finish_registered_review(*self.args(), reviewed_key=updated.key).comparison)
 
 
 if __name__ == "__main__":

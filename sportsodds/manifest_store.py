@@ -226,22 +226,33 @@ class ManifestArchive:
         return revision.manifest if revision else None
 
     @contextmanager
-    def replay_snapshot(self, *, scope: Scope = Scope.ALL):
-        """Pin one archive view for all candidates in a single replay run."""
-        if not isinstance(scope, Scope):
-            raise ValueError("invalid manifest scope")
+    def revision_snapshot(self):
+        """Pin the archive view for a bounded batch of exact revision reads."""
         if self._db.in_transaction:
             raise ValueError("archive already has an open transaction")
         self._db.execute("BEGIN")
         active = True
         try:
-            # A deferred SQLite transaction starts its read snapshot on first SELECT.
             self._db.execute("SELECT revision_id FROM coverage_manifest_revisions LIMIT 1").fetchone()
-            def manifest_at(player_id, season, cutoff):
+
+            def read(player_id, season, cutoff, *, known_by, scope=Scope.ALL):
                 if not active or not self._db.in_transaction:
                     raise RuntimeError("replay snapshot is closed")
-                return self.manifest_at(player_id, season, cutoff, scope=scope)
-            yield manifest_at
+                return self.read_revision(player_id, season, cutoff, known_by=known_by, scope=scope)
+
+            yield read
         finally:
             active = False
             self._db.rollback()
+
+    @contextmanager
+    def replay_snapshot(self, *, scope: Scope = Scope.ALL):
+        """Pin one archive view for all candidates in a single replay run."""
+        if not isinstance(scope, Scope):
+            raise ValueError("invalid manifest scope")
+        with self.revision_snapshot() as read:
+            def manifest_at(player_id, season, cutoff):
+                revision = read(player_id, season, cutoff, known_by=cutoff, scope=scope)
+                return revision.manifest if revision else None
+
+            yield manifest_at
