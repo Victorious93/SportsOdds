@@ -48,6 +48,9 @@ class ReadSnapshot(Store):
 
     @contextmanager
     def _tx(self):
+        if self.db.in_transaction:
+            yield  # Inner reads share the caller's pinned read-only snapshot.
+            return
         self.db.execute("BEGIN")
         try:
             yield
