@@ -12,6 +12,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -158,7 +162,7 @@ private fun ScheduleScreen() {
                                 }
                             }
                         }
-                        item { ResearchDetails(snapshot) }
+                        item { ResearchDetails(snapshot, gameId) }
                     }
                 }
             }
@@ -321,7 +325,7 @@ private fun ScheduleScreen() {
 }
 
 @Composable
-private fun ResearchDetails(report: StoredReport) {
+private fun ResearchDetails(report: StoredReport, gameId: String) {
     val status = when (report.status) {
         "qualified_at_cutoff" -> "Met the rule at cutoff"
         "not_qualified_at_cutoff" -> "Did not meet the rule at cutoff"
@@ -330,7 +334,11 @@ private fun ResearchDetails(report: StoredReport) {
     val formatter = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm XXX")
     val provenance = report.provenance
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Text("Stored pre-game research", style = MaterialTheme.typography.titleLarge)
+        Text(
+            "Stored pre-game research",
+            modifier = Modifier.semantics { heading() },
+            style = MaterialTheme.typography.titleLarge,
+        )
         Text("Snapshot as of ${report.cutoff.format(formatter)}. Not live.")
         Text("${report.sport} · Player ID: ${report.player}")
         Text("Statistic: ${report.metric}")
@@ -351,9 +359,11 @@ private fun ResearchDetails(report: StoredReport) {
             CoverageState.ELIGIBILITY_UNVERIFIED -> "The newest 15 eligible games could not be verified."
             CoverageState.INCOMPLETE_UNSPECIFIED -> "Coverage is incomplete; the server did not specify which check is missing."
         })
-        report.guidedAnswers?.let { SavedResearchQuestions(it) }
+        report.guidedAnswers?.let { answers ->
+            key(gameId, report) { SavedResearchQuestions(answers) }
+        }
         report.evidenceFreshness?.let { EvidenceTiming(it) }
-        var showReferences by remember(report) { mutableStateOf(false) }
+        var showReferences by remember(gameId, report) { mutableStateOf(false) }
         if (report.evidenceFetchIds.isNotEmpty()) {
             TextButton(onClick = { showReferences = !showReferences }) {
                 Text(if (showReferences) "Hide line and statistic references"
@@ -399,9 +409,13 @@ private enum class SavedResearchQuestion(val label: String) {
 
 @Composable
 private fun SavedResearchQuestions(answers: GuidedAnswers) {
-    var selected by remember(answers) { mutableStateOf<SavedResearchQuestion?>(null) }
+    var selected by remember { mutableStateOf<SavedResearchQuestion?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Ask about this snapshot", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Ask about this snapshot",
+            modifier = Modifier.semantics { heading() },
+            style = MaterialTheme.typography.titleMedium,
+        )
         Text("Answers use only this saved report. No live lookup.")
         for (question in SavedResearchQuestion.entries) {
             if (question == SavedResearchQuestion.TIMING && answers.timing == null) continue
@@ -411,12 +425,17 @@ private fun SavedResearchQuestions(answers: GuidedAnswers) {
                 label = { Text(question.label) },
             )
         }
-        when (selected) {
-            SavedResearchQuestion.DECISION -> Text(answers.decision)
-            SavedResearchQuestion.COVERAGE -> Text(answers.coverage)
-            SavedResearchQuestion.LINE -> Text(answers.line)
-            SavedResearchQuestion.TIMING -> answers.timing?.let { Text(it) }
-            null -> Unit
+        val answer = when (selected) {
+            SavedResearchQuestion.DECISION -> answers.decision
+            SavedResearchQuestion.COVERAGE -> answers.coverage
+            SavedResearchQuestion.LINE -> answers.line
+            SavedResearchQuestion.TIMING -> answers.timing
+            null -> null
+        }
+        Box(modifier = Modifier.semantics(mergeDescendants = true) {
+            liveRegion = LiveRegionMode.Polite
+        }) {
+            answer?.let { Text(it) }
         }
     }
 }
@@ -424,7 +443,11 @@ private fun SavedResearchQuestions(answers: GuidedAnswers) {
 @Composable
 private fun EvidenceTiming(checks: Map<EvidenceKind, HistoricalEvidence>) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Evidence timing at cutoff", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Evidence timing at cutoff",
+            modifier = Modifier.semantics { heading() },
+            style = MaterialTheme.typography.titleMedium,
+        )
         Text("Timing alone does not establish qualification or current availability.")
         for (kind in EvidenceKind.entries) {
             val label = when (checks[kind]) {
