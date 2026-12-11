@@ -449,6 +449,59 @@ class RegisteredComparisonReviewTests(Fixture):
         self.assertIsNone(result["review_key"])
         self.assertNotIn("unregistered", stdout.getvalue())
 
+    @unittest.skipUnless(os.name == "posix", "local approval uses POSIX ownership")
+    def test_reviewed_result_command_reads_but_does_not_create_decision(self):
+        from contextlib import redirect_stdout
+        import io
+        from sportsodds.comparison_result import main
+
+        args = ["--db", str(self.store_path), "--catalog", str(self.catalog_path),
+                "--archive", str(self.archive_path), "--approval-dir", str(self.catalog_path.parent),
+                "gA", "gC"]
+
+        def invoke(expected):
+            with redirect_stdout(io.StringIO()) as stdout:
+                self.assertEqual(main(args, clock=lambda: DAY), expected)
+            return json.loads(stdout.getvalue())
+
+        denied = invoke(3)
+        self.assertFalse(denied["approved"])
+        self.assertIsNone(denied["comparison"])
+        self.assertFalse((self.catalog_path.parent / "comparison-review.json").exists())
+
+        decision = self.write_approval()
+        snapshots = [f.read_bytes() for f in (self.store_path, self.archive_path, decision)]
+        accepted = invoke(0)
+        self.assertTrue(accepted["approved"])
+        self.assertFalse(accepted["live_verified"])
+        self.assertEqual(accepted["comparison"]["game_ids"], ["gA", "gC"])
+        self.assertEqual(accepted["comparison"]["historical_tiers"], ["preferred", "preferred"])
+        self.assertNotIn("review_key", accepted)
+        self.assertEqual(snapshots, [f.read_bytes() for f in
+                                    (self.store_path, self.archive_path, decision)])
+
+        decision.unlink()
+        self.assertIsNone(invoke(3)["comparison"])
+
+    @unittest.skipUnless(os.name == "posix", "local approval uses POSIX ownership")
+    def test_reviewed_result_command_withholds_after_an_exact_archive_revision_changes(self):
+        from contextlib import redirect_stdout
+        import io
+        from sportsodds.comparison_result import main
+
+        self.write_approval()
+        with ManifestArchive(self.archive_path) as archive:
+            archive.record_trusted(self.manifests["P3"], known_at=AS_OF - timedelta(minutes=3),
+                                   source_ref="synthetic archive correction")
+        args = ["--db", str(self.store_path), "--catalog", str(self.catalog_path),
+                "--archive", str(self.archive_path), "--approval-dir", str(self.catalog_path.parent),
+                "gA", "gC"]
+        with redirect_stdout(io.StringIO()) as stdout:
+            self.assertEqual(main(args, clock=lambda: DAY), 3)
+        denied = json.loads(stdout.getvalue())
+        self.assertIsNone(denied["comparison"])
+        self.assertIn("reviewed evidence changed", " ".join(denied["reasons"]))
+
     def test_old_key_cannot_review_new_archive_revision_even_if_manifest_is_identical(self):
 
         preview = prepare_registered_review(*self.args())

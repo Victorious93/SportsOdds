@@ -43,6 +43,14 @@ Pass a third registered game ID for a triple. The JSON shows dependency links an
 
 For offline review under a dedicated POSIX operator account, `finish_locally_approved_review` reads a single `comparison-review.json` in an absolute, private (0700) operator-controlled directory with trusted parent directories. After reviewing the selected evidence, that operator can atomically replace a private regular file (0600) containing only `version: 1`, the exact `reviewed_key` from the registered preview, and an aware ISO 8601 `reviewed_at` timestamp. The decision is valid for 30 minutes and is checked again before a comparison is returned. Removing the file revokes it for subsequent checks. The reader does not create approvals, authenticate web users, or grant access to the archived reports. Do not wire this local file gate to a client endpoint.
 
+After that manual approval, the same operator can reread the reviewed historical result without rewriting the decision:
+
+```sh
+python -m sportsodds.comparison_result --db /path/stats.sqlite --catalog /path/selectors.json --archive /path/coverage.sqlite --approval-dir /path/private-review game-a game-b
+```
+
+Use the same ordered IDs as the preview. Code 0 emits historic qualification tiers after the decision and exact evidence are rechecked. Code 3 withholds the result, and code 1 means the registered evidence was unavailable. This command does not accept a review key directly, create approvals, include a publisher payload, or provide a web or mobile route.
+
 ### Only after the owner approves the build
 
 Verify the Android toolchain and dependencies, then compile the agreed APK from the reviewed revision. Record artifact signing and checksum. Test clean installs in an emulator and on a physical device, including offline or missing data, authorization failures, and screen-reader behavior. Python CI and an emulator run are not physical-device verification.
