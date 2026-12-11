@@ -42,10 +42,12 @@ internal enum class EvidenceKind(val key: String, val label: String) {
 
 internal enum class HistoricalEvidence { WITHIN_WINDOW, OUTSIDE_WINDOW, MISSING }
 
+internal enum class CoverageState { COMPLETE, METRICS_MISSING, ELIGIBILITY_UNVERIFIED, INCOMPLETE_UNSPECIFIED }
+
 internal data class StoredReport(
     val cutoff: OffsetDateTime, val player: String, val metric: String,
     val sport: String, val scope: String, val direction: String, val line: String?,
-    val status: String, val hits: Int?, val coverageComplete: Boolean,
+    val status: String, val hits: Int?, val coverageState: CoverageState,
     val evidenceFetchIds: List<Long>, val reasons: List<String>, val provenance: StoredProvenance,
     val guidedAnswers: GuidedAnswers?,
     val evidenceFreshness: Map<EvidenceKind, HistoricalEvidence>?,
@@ -135,8 +137,21 @@ internal object ScheduleClient {
             require(it.getInt("window") == 15)
             it.optInt("hits", -1).takeIf { count -> count >= 0 }?.also { count -> require(count <= 15) }
         }
-        val coverage = result.getJSONObject("coverage").getBoolean("complete")
-        require(status != "qualified_at_cutoff" || (coverage && line != null && hits != null && hits >= 13))
+        val coverage = result.getJSONObject("coverage")
+        val complete = coverage.get("complete") as? Boolean
+            ?: throw ScheduleFailure("The stored coverage details are invalid.")
+        val eligibilityComplete = if (coverage.has("eligibility_complete")) {
+            coverage.get("eligibility_complete") as? Boolean
+                ?: throw ScheduleFailure("The stored coverage details are invalid.")
+        } else null
+        require(!complete || eligibilityComplete != false)
+        val coverageState = when {
+            complete -> CoverageState.COMPLETE
+            eligibilityComplete == true -> CoverageState.METRICS_MISSING
+            eligibilityComplete == false -> CoverageState.ELIGIBILITY_UNVERIFIED
+            else -> CoverageState.INCOMPLETE_UNSPECIFIED
+        }
+        require(status != "qualified_at_cutoff" || (complete && line != null && hits != null && hits >= 13))
         val provenance = result.getJSONObject("provenance")
         val sources = provenance.getJSONArray("line_and_stat_fetch_ids")
         val reasonRows = result.getJSONArray("reasons")
@@ -146,7 +161,7 @@ internal object ScheduleClient {
         return StoredReport(
             cutoff, result.getString("player_id").take(128),
             result.getString("metric").take(128), sport, scope, direction, line,
-            status, hits, coverage, evidenceFetchIds,
+            status, hits, coverageState, evidenceFetchIds,
             List(reasonRows.length()) { reasonRows.getString(it).take(200) },
             verifiedProvenance(provenance, cutoff, line != null),
             readGuidedAnswers(result.optJSONObject("guided_answers")),

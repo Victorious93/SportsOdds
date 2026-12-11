@@ -345,7 +345,12 @@ private fun ResearchDetails(report: StoredReport) {
             ?: "No usable stored line at this cutoff.")
         Text(status, style = MaterialTheme.typography.titleMedium)
         report.hits?.let { Text("$it of 15 historical hits. This is not a future probability.") }
-        Text("Coverage complete: ${if (report.coverageComplete) "yes" else "no"}")
+        Text(when (report.coverageState) {
+            CoverageState.COMPLETE -> "Stored stats cover all 15 eligible games."
+            CoverageState.METRICS_MISSING -> "15 eligible games identified; some stored stats are missing."
+            CoverageState.ELIGIBILITY_UNVERIFIED -> "The newest 15 eligible games could not be verified."
+            CoverageState.INCOMPLETE_UNSPECIFIED -> "Coverage is incomplete; the server did not specify which check is missing."
+        })
         report.guidedAnswers?.let { SavedResearchQuestions(it) }
         report.evidenceFreshness?.let { EvidenceTiming(it) }
         var showReferences by remember(report) { mutableStateOf(false) }
