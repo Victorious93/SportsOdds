@@ -56,6 +56,7 @@ internal data class StoredReport(
 )
 
 internal class ScheduleFailure(message: String) : Exception(message)
+internal class MobileTokenRejected : Exception()
 
 internal object ScheduleClient {
     private const val MAX_BODY = 256 * 1024
@@ -314,7 +315,7 @@ internal object ScheduleClient {
             connection.setRequestProperty("Accept", "application/json")
             when (connection.responseCode) {
                 200 -> Unit
-                401 -> throw ScheduleFailure("The server rejected the mobile access token.")
+                401 -> throw MobileTokenRejected()
                 404 -> throw ScheduleFailure("No stored record is registered.")
                 503 -> throw ScheduleFailure("Stored data is unavailable on this server.")
                 else -> throw ScheduleFailure("The server did not return usable stored data.")

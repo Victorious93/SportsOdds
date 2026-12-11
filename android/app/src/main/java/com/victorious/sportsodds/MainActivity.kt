@@ -121,6 +121,13 @@ private fun ScheduleScreen() {
         error = null
     }
 
+    fun discardRejectedSession() {
+        val server = origin
+        clearSession()
+        origin = server
+        error = "The server rejected the token. Enter a current token to load stored data again."
+    }
+
     BackHandler(enabled = selected != null || registered != null) { closeReport() }
 
     Surface(modifier = Modifier.fillMaxSize()) {
@@ -172,6 +179,8 @@ private fun ScheduleScreen() {
                                     if (reportRevision == revision) report = received
                                 } catch (cancel: CancellationException) {
                                     throw cancel
+                                } catch (_: MobileTokenRejected) {
+                                    if (reportRevision == revision) discardRejectedSession()
                                 } catch (failure: ScheduleFailure) {
                                     if (reportRevision == revision) evidenceError = failure.message
                                 } catch (_: Exception) {
@@ -307,6 +316,8 @@ private fun ScheduleScreen() {
                                     if (listRevision == revision) slate = loaded
                                 } catch (cancel: CancellationException) {
                                     throw cancel
+                                } catch (_: MobileTokenRejected) {
+                                    if (listRevision == revision) discardRejectedSession()
                                 } catch (failure: ScheduleFailure) {
                                     if (listRevision == revision) error = failure.message
                                 } catch (_: Exception) {
@@ -342,6 +353,8 @@ private fun ScheduleScreen() {
                                 }
                             } catch (cancel: CancellationException) {
                                 throw cancel
+                            } catch (_: MobileTokenRejected) {
+                                if (listRevision == revision) discardRejectedSession()
                             } catch (failure: ScheduleFailure) {
                                 if (listRevision == revision) error = failure.message
                             } catch (_: Exception) {
