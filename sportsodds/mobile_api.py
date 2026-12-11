@@ -90,6 +90,9 @@ def create_app(db: str | Path, token: str | None = None, *,
         names = {name for name, _ in pairs}
         if len(pairs) != len(names) or not names <= _SCHEDULE_FILTERS:
             raise HTTPException(400, "Invalid schedule query", headers=no_store)
+        # The route takes a calendar date, not an instant Pydantic can coerce to one.
+        if day is not None and request.query_params["day"] != day.isoformat():
+            raise HTTPException(422, "Invalid stored-data request", headers=no_store)
         if not _ZONE.fullmatch(zone):
             raise HTTPException(400, "Unknown IANA timezone", headers=no_store)
         try:
