@@ -34,6 +34,14 @@ For the in-season path, first find a timely, rights-reviewed source that can ind
 
 Before benchmarking, verify a stable game and player crosswalk, distinguish doubleheader games and the dates on which suspended games were completed, and distinguish starts from relief using explicit role/order. Account for unknown or deduced rows; an absent pitcher row is not proof of non-participation without verified completeness for that game. The [MLB Games Started glossary](https://www.mlb.com/glossary/standard-stats/games-started) confirms that short starts still qualify as starts. The [MLB.com terms](https://www.mlb.com/official-information/terms-of-use) restrict automated interaction with covered MLB digital properties; do not treat an accessible endpoint or open-source wrapper as separate data authorization. The in-season evidence gap stays open.
 
+## SportsDataIO participation source check (2026-12-11)
+
+**A useful field, not an approved feed.** The [provider FAQ](https://sportsdata.io/help/faq) defines the `PlayerGame.Games` flag as positive or negative appearance evidence for a returned player-game record. That is closer to the required evidence than inferring play from a metric. It does not establish that the relevant edition returns an explicit record for every eligible player and game, that missing records mean non-participation, or that MLB starts and relief are separated correctly. Verify those conditions for the exact league and feed before any authorization.
+
+**Free and delayed editions do not close the strict pilot.** The [developer guide](https://sportsdata.io/developers) distinguishes the scrambled trial from next-day Discovery Lab data, and the [Discovery Lab page](https://discoverylab.sportsdata.io/) limits the free offer to last season. The trial is suitable for format checks, not factual evidence. Last season's data is not current-season evidence; a delayed record might be usable at a later cutoff only if its timing and scope are established, and cannot cover the freshest same-day context. Do not backdate a replay to the game time or assume all appearances are known before each cutoff.
+
+**Rights remain separate.** The [provider licensing FAQ](https://sportsdata.io/help/data-rights-and-licensing-questions) describes Discovery Lab as personal and non-commercial and requires a different license for public-facing use. A historical benchmark would still need its intended use, exact data rights and availability times reviewed separately. No account, trial, feed request, purchase, download, or authorization grant was made. Keep production eligibility and verified-news gates closed.
+
 ## Offline NBA and MLB stat batch planning
 
 `plan_bdl_batch` reads the exact independently published archive revision
