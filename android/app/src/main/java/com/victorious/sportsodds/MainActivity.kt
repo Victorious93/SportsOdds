@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
@@ -40,6 +41,10 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private data class RegistrationKey(val gameId: String, val sport: String, val cutoff: Instant)
+
+private fun RegisteredReport.markKey() = RegistrationKey(id, sport, cutoff.toInstant())
+
 @Composable
 private fun ScheduleScreen() {
     var origin by remember { mutableStateOf("") }
@@ -48,7 +53,8 @@ private fun ScheduleScreen() {
     var slate by remember { mutableStateOf<Slate?>(null) }
     var selected by remember { mutableStateOf<ScheduleGame?>(null) }
     var notebook by remember { mutableStateOf<List<RegisteredReport>?>(null) }
-    var reviewedVersions by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var reviewedVersions by remember { mutableStateOf<Map<RegistrationKey, String>>(emptyMap()) }
+    var showMarkedOnly by remember { mutableStateOf(false) }
     var registered by remember { mutableStateOf<RegisteredReport?>(null) }
     var loadingNotebook by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -139,7 +145,8 @@ private fun ScheduleScreen() {
                     }
                     report?.let { snapshot ->
                         if (registration != null) {
-                            val saved = reviewedVersions[gameId]
+                            val markKey = registration.markKey()
+                            val saved = reviewedVersions[markKey]
                             val current = snapshot.revisionTag
                             item {
                                 if (saved != null) {
@@ -152,11 +159,11 @@ private fun ScheduleScreen() {
                                 if (current != null && current != saved) {
                                     TextButton(
                                         enabled = saved != null || reviewedVersions.size < 128,
-                                        onClick = { reviewedVersions = reviewedVersions + (gameId to current) },
+                                        onClick = { reviewedVersions = reviewedVersions + (markKey to current) },
                                     ) { Text(if (saved == null) "Mark version for this session" else "Replace marked version") }
                                 }
                                 if (saved != null) {
-                                    TextButton(onClick = { reviewedVersions = reviewedVersions - gameId }) {
+                                    TextButton(onClick = { reviewedVersions = reviewedVersions - markKey }) {
                                         Text("Remove marked version")
                                     }
                                 }
@@ -185,6 +192,7 @@ private fun ScheduleScreen() {
                                 slate = null
                                 notebook = null
                                 reviewedVersions = emptyMap()
+                                showMarkedOnly = false
                                 error = null
                             }
                         }) { Text("Clear this session") }
@@ -195,7 +203,7 @@ private fun ScheduleScreen() {
                     OutlinedTextField(
                         value = origin, onValueChange = {
                             origin = it.take(512); slate = null; notebook = null
-                            reviewedVersions = emptyMap(); error = null
+                            reviewedVersions = emptyMap(); showMarkedOnly = false; error = null
                         },
                         modifier = Modifier.fillMaxWidth(), enabled = !busy,
                         label = { Text("HTTPS server origin") }, singleLine = true,
@@ -206,7 +214,7 @@ private fun ScheduleScreen() {
                     OutlinedTextField(
                         value = token, onValueChange = {
                             token = it.take(128); slate = null; notebook = null
-                            reviewedVersions = emptyMap(); error = null
+                            reviewedVersions = emptyMap(); showMarkedOnly = false; error = null
                         },
                         modifier = Modifier.fillMaxWidth(), enabled = !busy,
                         label = { Text("Mobile access token") }, singleLine = true,
@@ -261,7 +269,10 @@ private fun ScheduleScreen() {
                         busy = true; loadingNotebook = true; error = null; slate = null; notebook = null
                         scope.launch {
                             try {
-                                notebook = withContext(Dispatchers.IO) { ScheduleClient.notebook(server, secret) }
+                                val loaded = withContext(Dispatchers.IO) { ScheduleClient.notebook(server, secret) }
+                                val activeKeys = loaded.map { it.markKey() }.toSet()
+                                reviewedVersions = reviewedVersions.filterKeys { it in activeKeys }
+                                notebook = loaded
                             } catch (cancel: CancellationException) {
                                 throw cancel
                             } catch (failure: ScheduleFailure) {
@@ -280,17 +291,31 @@ private fun ScheduleScreen() {
                     Text(if (loadingNotebook) "Loading notebook…" else "Loading schedule…")
                 }
                 notebook?.let { rows ->
-                    val visible = rows.filter { league == null || it.sport == league }
+                    val inLeague = rows.filter { league == null || it.sport == league }
+                    val visible = if (showMarkedOnly) inLeague.filter { it.markKey() in reviewedVersions } else inLeague
                     item {
-                        Text("Registered snapshots", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            "Registered snapshots",
+                            modifier = Modifier.semantics { heading() },
+                            style = MaterialTheme.typography.titleLarge,
+                        )
                         Text("This list is not live and does not verify any report.")
-                        if (visible.isEmpty()) Text("No stored reports registered for this selection.")
+                        FilterChip(
+                            selected = showMarkedOnly,
+                            onClick = { showMarkedOnly = !showMarkedOnly },
+                            label = { Text("Marked this session") },
+                        )
+                        when {
+                            rows.isEmpty() -> Text("No stored reports are registered.")
+                            inLeague.isEmpty() -> Text("No stored reports are registered for this league.")
+                            visible.isEmpty() -> Text("No reports in this selection are marked this session.")
+                        }
                     }
                     items(visible, key = { it.id }) { row ->
                         OutlinedCard(onClick = { registered = row }, modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text("${row.sport} · Game ${row.id}")
-                                if (row.id in reviewedVersions) Text("Version marked this session")
+                                if (row.markKey() in reviewedVersions) Text("Version marked this session")
                                 Text(row.cutoff.format(DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm XXX")))
                             }
                         }
