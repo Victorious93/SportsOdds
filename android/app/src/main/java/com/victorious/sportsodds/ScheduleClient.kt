@@ -75,7 +75,7 @@ internal object ScheduleClient {
         val query = Uri.Builder().appendQueryParameter("zone", zone).apply {
             if (sport != null) appendQueryParameter("sport", sport)
         }.build().encodedQuery
-        return decode(request(origin, token, "/v1/games", query), sport)
+        return decode(request(origin, token, "/v1/games", query), sport, zone)
     }
 
     fun notebook(origin: String, token: String): List<RegisteredReport> {
@@ -308,11 +308,16 @@ internal object ScheduleClient {
         }
     }
 
-    private fun decode(body: String, sport: String?): Slate {
+    private fun decode(body: String, sport: String?, requestedZone: String): Slate {
         val result = JSONObject(body)
-        require(result.getString("source") == "stored")
+        if (result.opt("source") != "stored" || result.opt("freshness_verified") != false) {
+            throw ScheduleFailure("The server did not return a stored, non-live schedule.")
+        }
         val day = LocalDate.parse(result.getString("date"))
-        val zone = ZoneId.of(result.getString("timezone"))
+        if (result.opt("timezone") != requestedZone) {
+            throw ScheduleFailure("The stored schedule did not match the requested time zone.")
+        }
+        val zone = ZoneId.of(requestedZone)
         val games = result.getJSONArray("games")
         require(games.length() in 0..200)
         val rows = List(games.length()) { i ->
