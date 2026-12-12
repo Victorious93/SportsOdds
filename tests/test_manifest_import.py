@@ -134,6 +134,32 @@ class ManifestImportTests(unittest.TestCase):
         self.assertEqual({r["coverage"] for r in records}, {"verified"})
         self.assertEqual(next(r["hits"] for r in records if r["direction"] == "over"), 15)
 
+    def test_same_source_evidence_cannot_publish_at_a_new_time(self):
+        body = self.approve()
+        first = self.publisher.publish("authorized", "grant", body)
+        instant_retry = self.publisher.publish("authorized", "grant", body)
+        self.assertEqual(instant_retry.revision_id, first.revision_id)
+        self.now += timedelta(minutes=2)
+        self.approve(body=body, grant_id="second-grant")
+        with self.assertRaises(PublicationDenied):
+            self.publisher.publish("authorized", "second-grant", body)
+        latest = self.archive.read_revision("player", "2026", CUTOFF, known_by=CUTOFF)
+        self.assertEqual((latest.revision_id, latest.known_at), (first.revision_id, first.known_at))
+
+    def test_earlier_source_evidence_cannot_replace_a_distinct_correction(self):
+        original = self.approve()
+        self.publisher.publish("authorized", "grant", original)
+        self.now += timedelta(minutes=2)
+        corrected = self.approve(self.payload | {"universe_complete": False},
+                                 grant_id="corrected", revision="corrected-revision")
+        latest = self.publisher.publish("authorized", "corrected", corrected)
+        self.now += timedelta(minutes=2)
+        with self.assertRaises(PublicationDenied):
+            self.publisher.publish("authorized", "grant", original)
+        selected = self.archive.read_revision("player", "2026", CUTOFF, known_by=CUTOFF)
+        self.assertEqual(selected.revision_id, latest.revision_id)
+        self.assertFalse(selected.manifest.universe_complete)
+
     def test_never_backdates_a_late_admission(self):
         body = self.approve()
         self.now = CUTOFF + timedelta(minutes=5)
