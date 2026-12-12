@@ -157,13 +157,35 @@ class ManifestArchive:
                             single_publication=False)
 
     def record_admitted(self, manifest: CoverageManifest, *, known_at: datetime,
-                        source_ref: str) -> int:
-        """Archive a digest-bound admitted artifact without assigning a second publication time."""
+                        source_ref: str, consent_db: sqlite3.Connection) -> int:
+        """Archive an admitted artifact while the publisher holds the consent writer lock."""
+        if not consent_db.in_transaction:
+            raise ValueError("active consent transaction required")
         return self._record(manifest, known_at=known_at, source_ref=source_ref,
-                            single_publication=True)
+                            single_publication=True, consent_db=consent_db)
+
+    @contextmanager
+    def _write(self, consent_db: sqlite3.Connection | None):
+        if consent_db is not None:
+            archive_path = self._db.execute("PRAGMA database_list").fetchone()[2]
+            consent_path = consent_db.execute("PRAGMA database_list").fetchone()[2]
+            # Separate :memory: connections are distinct. A shared disk database
+            # must use the existing writer rather than lock itself on another connection.
+            if (consent_db is self._db or
+                    (archive_path and consent_path and Path(archive_path).samefile(consent_path))):
+                yield consent_db
+                return
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            yield self._db
+            self._db.execute("COMMIT")
+        except BaseException:
+            self._db.rollback()
+            raise
 
     def _record(self, manifest: CoverageManifest, *, known_at: datetime,
-                source_ref: str, single_publication: bool) -> int:
+                source_ref: str, single_publication: bool,
+                consent_db: sqlite3.Connection | None = None) -> int:
         if self._read_only:
             raise ValueError("manifest archive is read-only")
         body = _body(manifest)
@@ -174,15 +196,14 @@ class ManifestArchive:
             raise ValueError("invalid manifest knowledge timestamp")
         digest = _digest(body, stamp, source_ref)
         key = (manifest.player_id, manifest.season, manifest.scope.value, cutoff)
-        self._db.execute("BEGIN IMMEDIATE")
-        try:
-            prior_sport = self._db.execute(
+        with self._write(consent_db) as db:
+            prior_sport = db.execute(
                 "SELECT sport FROM coverage_manifest_revisions WHERE player_id=? LIMIT 1",
                 (manifest.player_id,),
             ).fetchone()
             if prior_sport and prior_sport[0] != manifest.sport.value:
                 raise ValueError("canonical player cannot change sport")
-            prior = self._db.execute("""
+            prior = db.execute("""
                 SELECT revision_id, sha256, body, source_ref FROM coverage_manifest_revisions
                 WHERE player_id=? AND season=? AND scope=? AND cutoff=? AND known_at=?
             """, (*key, stamp)).fetchone()
@@ -191,28 +212,24 @@ class ManifestArchive:
                     raise ValueError("conflicting revision at the same knowledge timestamp")
                 revision_id = prior[0]
             else:
-                if single_publication and self._db.execute("""
+                if single_publication and db.execute("""
                     SELECT 1 FROM coverage_manifest_revisions
                     WHERE player_id=? AND season=? AND scope=? AND cutoff=? AND source_ref=?
                     LIMIT 1
                 """, (*key, source_ref)).fetchone() is not None:
                     raise ValueError("coverage artifact already published")
-                latest = self._db.execute("""
+                latest = db.execute("""
                     SELECT MAX(known_at) FROM coverage_manifest_revisions
                     WHERE player_id=? AND season=? AND scope=? AND cutoff=?
                 """, key).fetchone()[0]
                 if latest is not None and stamp <= latest:
                     raise ValueError("correction must have a later knowledge timestamp")
-                revision_id = self._db.execute("""
+                revision_id = db.execute("""
                     INSERT INTO coverage_manifest_revisions
                     (player_id,sport,season,scope,cutoff,known_at,source_ref,body,sha256)
                     VALUES (?,?,?,?,?,?,?,?,?)
                 """, (manifest.player_id, manifest.sport.value, manifest.season,
                        manifest.scope.value, cutoff, stamp, source_ref, body, digest)).lastrowid
-            self._db.execute("COMMIT")
-        except BaseException:
-            self._db.rollback()
-            raise
         return revision_id
 
     def read_revision(self, player_id: str, season: str, cutoff: datetime, *,
