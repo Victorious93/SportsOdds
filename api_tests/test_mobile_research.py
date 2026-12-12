@@ -217,6 +217,7 @@ class MobileResearchTest(TestCase):
         self.assertEqual(data["status"], "qualified_at_cutoff")
         provenance = data["provenance"]
         self.assertEqual(provenance.get("news_check_fetch_id"), winner)
+        self.assertEqual(datetime.fromisoformat(provenance["news_check_known_at"]), self.cutoff)
         self.assertEqual(provenance["context_checked_at"]["news"], at.isoformat())
         self.assertNotIn(winner, provenance["line_and_stat_fetch_ids"])
         for private in ("fixture:", "Private review note", "Other player's headline", "example.test"):
@@ -267,6 +268,7 @@ class MobileResearchTest(TestCase):
         self.assertIn("news check missing or stale", data["reasons"])
         self.assertNotIn("news", data["provenance"]["context_checked_at"])
         self.assertNotIn("news_check_fetch_id", data["provenance"])
+        self.assertNotIn("news_check_known_at", data["provenance"])
         self.assertEqual(self.db.read_bytes(), before)
 
     def test_legacy_snapshot_does_not_assume_odds_api_timestamp(self):
@@ -290,6 +292,8 @@ class MobileResearchTest(TestCase):
         self.assertEqual(data["status"], "withheld")
         self.assertIn("news", data["provenance"]["context_checked_at"])
         self.assertEqual(data["provenance"].get("news_check_fetch_id"), news_id)
+        self.assertEqual(data["provenance"]["news_check_known_at"],
+                         data["provenance"]["context_checked_at"]["news"])
 
     def test_corrected_value_and_stale_line_disqualify(self):
         store = Store(self.db)

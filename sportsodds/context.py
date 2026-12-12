@@ -25,6 +25,7 @@ class ContextEvidence:
     news_check_fetch_id: int | None = None
     availability_check_fetch_id: int | None = None
     matchup_check_fetch_id: int | None = None
+    news_check_known_at: datetime | None = None
 
     def covered(self, as_of: datetime, max_age) -> tuple[str, ...]:
         """Checks at or before the cutoff and within the age limit, in rule order."""
@@ -43,10 +44,11 @@ def context_checks(store: Store, player_id: str, game_id: str, as_of: datetime) 
     part = store.latest_participation_evidence(player_id, game_id, as_of)
     if part is not None:
         times["matchup"] = part[1]
-    news = store.latest_news_evidence(player_id, as_of)
+    news = store.latest_news_review(player_id, as_of)
     if news is not None:
         times["news"] = news[0]
     return ContextEvidence(times, None if avail is None else avail[0],
                            news_check_fetch_id=None if news is None else news[1],
                            availability_check_fetch_id=None if avail is None else avail[3],
-                           matchup_check_fetch_id=None if part is None else part[2])
+                           matchup_check_fetch_id=None if part is None else part[2],
+                           news_check_known_at=None if news is None else news[2])
