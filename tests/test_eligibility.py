@@ -87,6 +87,48 @@ class EligibilityTests(unittest.TestCase):
         self.assertIn("g02",w.expected_game_ids)
         self.assertEqual(w.missing_game_ids,("g02",))
 
+    def test_same_start_played_games_cannot_be_split_by_game_id(self):
+        m,v=self.fixture(Sport.MLB,Scope.STARTS)
+        boundary=m.events[14]
+        tied=replace(m.events[15],scheduled_at=boundary.scheduled_at,known_at=boundary.known_at)
+        stat=replace(v[15],known_at=tied.known_at,
+                     observation=replace(v[15].observation,played_at=tied.scheduled_at))
+        for events in (m.events[:15]+(tied,)+m.events[16:],
+                       tuple(reversed(m.events[:15]+(tied,)+m.events[16:]))):
+            with self.subTest():
+                w=assemble_window(replace(m,events=events),"metric",v[:15]+(stat,)+v[16:])
+                self.assertFalse(w.eligibility_complete)
+                self.assertFalse(w.complete)
+                self.assertEqual(w.expected_game_ids,tuple(e.game_id for e in m.events[:14]))
+                self.assertIn("ambiguous event order at 15-game boundary",w.reasons)
+                with self.assertRaises(ValueError):
+                    w.summaries(m.sport,Decimal(5),NOW)
+
+    def test_same_start_unknown_role_at_boundary_blocks_window(self):
+        m,v=self.fixture(Sport.MLB,Scope.RELIEF)
+        # g00 sorts behind g15 under the old opaque-ID tie breaker.
+        boundary=m.events[14]
+        tied=replace(m.events[15],game_id="g00",status=Eligibility.UNKNOWN,
+                     scheduled_at=boundary.scheduled_at,known_at=boundary.known_at)
+        w=assemble_window(replace(m,events=m.events[:15]+(tied,)+m.events[16:]),
+                          "metric",v[:15]+v[16:])
+        self.assertFalse(w.eligibility_complete)
+        self.assertFalse(w.complete)
+        self.assertIn("unknown eligibility or role in potential window",w.reasons)
+
+    def test_equal_times_wholly_inside_or_outside_window_are_allowed(self):
+        m,v=self.fixture(Sport.MLB)
+        for left,right in ((0,1),(15,16)):
+            with self.subTest(left=left,right=right):
+                tied=replace(m.events[right],scheduled_at=m.events[left].scheduled_at,
+                             known_at=m.events[left].known_at)
+                stat=replace(v[right],known_at=tied.known_at,
+                             observation=replace(v[right].observation,played_at=tied.scheduled_at))
+                events=m.events[:right]+(tied,)+m.events[right+1:]
+                w=assemble_window(replace(m,events=events),"metric",v[:right]+(stat,)+v[right+1:])
+                self.assertTrue(w.complete)
+                self.assertEqual(set(w.expected_game_ids),{e.game_id for e in m.events[:15]})
+
     def test_reject_event_attestation_from_future_or_before_game(self):
         m,v=self.fixture()
         for at in (NOW+timedelta(seconds=1),m.events[0].scheduled_at):
