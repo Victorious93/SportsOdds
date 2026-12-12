@@ -462,6 +462,34 @@ class MobileResearchTest(TestCase):
         self.assertEqual(result.json(), {"detail": "Stored research unavailable"})
         self.assertEqual(self.db.read_bytes(), before)
 
+    def test_future_instant_in_selected_statistic_is_refused(self):
+        # A non-UTC legacy timestamp sorts before cutoff but represents a later instant.
+        self.assert_invalid_saved_statistic_refused("2026-12-05T11:59:00.000000-01:00", "10")
+
+    def test_nonfinite_selected_statistic_is_refused(self):
+        retrieved = (self.cutoff - timedelta(minutes=1)).isoformat(timespec="microseconds")
+        self.assert_invalid_saved_statistic_refused(retrieved, "Infinity")
+
+    def assert_invalid_saved_statistic_refused(self, retrieved, value):
+        self.publish_through_admission()
+        self.select_archive()
+        valid = self.response()
+        self.assertEqual(valid.status_code, 200, valid.text)
+        self.assertEqual(valid.json()["status"], "qualified_at_cutoff")
+        with contextlib.closing(Store(self.db)) as store:
+            with store._tx():
+                fetch_id = store.db.execute(
+                    "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
+                    ("fixture", "fixture:invalid-statistic", retrieved),
+                ).lastrowid
+                store.db.execute("INSERT INTO observations VALUES (?, ?, ?, ?, ?)",
+                                 ("p", "g01", "metric", value, fetch_id))
+        before = self.db.read_bytes()
+        result = self.response()
+        self.assertEqual(result.status_code, 503, result.text)
+        self.assertEqual(result.json(), {"detail": "Stored research unavailable"})
+        self.assertEqual(self.db.read_bytes(), before)
+
     def drop_recent_snapshot_columns(self):
         # Model an operator-owned replay created before the two migrations.
         db = sqlite3.connect(self.db)
