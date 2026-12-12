@@ -88,7 +88,8 @@ def assemble_window(manifest: CoverageManifest, metric: str,
 
     Unknown events that could enter the window block completeness. Unknown
     older events are reported but do not block an already established newest
-    15. Role-specific manifests must use independently verified role evidence.
+    15. If equal timestamps straddle the boundary, opaque IDs cannot establish
+    which event belongs. Role-specific manifests need independent role evidence.
     No claim that the provided universe is genuinely complete is made here.
     """
     m=manifest
@@ -131,19 +132,18 @@ def assemble_window(manifest: CoverageManifest, metric: str,
             raise ValueError("invalid, unlisted or duplicate metric evidence")
         stats[row.game_id]=ev
     ordered=sorted(m.events,key=lambda e:(e.scheduled_at,e.game_id),reverse=True)
-    selected=[]
-    excluded=[]
-    unknown=[]
-    blocking_unknown=[]
-    for event in ordered:
-        if event.status is Eligibility.EXCLUDED:
-            excluded.append(event.game_id)
-        elif event.status is Eligibility.UNKNOWN:
-            unknown.append(event.game_id)
-            if len(selected)<WINDOW:
-                blocking_unknown.append(event.game_id)
-        elif len(selected)<WINDOW:
-            selected.append(event)
+    eligible=[event for event in ordered if event.status is Eligibility.ELIGIBLE]
+    selected=eligible[:WINDOW]
+    excluded=[event.game_id for event in ordered if event.status is Eligibility.EXCLUDED]
+    unknown_events=[event for event in ordered if event.status is Eligibility.UNKNOWN]
+    unknown=[event.game_id for event in unknown_events]
+    boundary=selected[-1].scheduled_at if len(selected)==WINDOW else None
+    blocking_unknown=any(boundary is None or event.scheduled_at>=boundary
+                         for event in unknown_events)
+    ambiguous_boundary=(len(eligible)>WINDOW and eligible[WINDOW].scheduled_at==boundary)
+    if ambiguous_boundary:
+        # Keep only definitely included games in the diagnostic projection.
+        selected=[event for event in selected if event.scheduled_at!=boundary]
     rows=[]
     missing=[]
     refs={m.universe_source}
@@ -159,8 +159,10 @@ def assemble_window(manifest: CoverageManifest, metric: str,
     reasons=[]
     if not m.universe_complete:
         reasons.append("event universe not independently verified")
-    if len(rows)<WINDOW:
+    if len(eligible)<WINDOW:
         reasons.append("fewer than 15 eligible games")
+    if ambiguous_boundary:
+        reasons.append("ambiguous event order at 15-game boundary")
     if blocking_unknown:
         reasons.append("unknown eligibility or role in potential window")
     eligibility_complete = not reasons
