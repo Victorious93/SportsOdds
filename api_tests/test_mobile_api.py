@@ -45,6 +45,24 @@ class MobileApiTest(unittest.TestCase):
         self.assertEqual(body["games"][0]["game_id"], "g1")
         self.assertFalse(body["freshness_verified"])
 
+    def test_explicit_slate_day_stays_pinned_when_server_crosses_local_midnight(self):
+        with TestClient(create_app(
+            self.path, self.token,
+            clock=lambda: datetime(2026, 1, 2, 5, 0, tzinfo=timezone.utc),
+        )) as after_midnight:
+            zone = {"zone": "America/New_York"}
+            default = after_midnight.get("/v1/games", headers=self.headers, params=zone)
+            pinned = after_midnight.get(
+                "/v1/games", headers=self.headers, params={**zone, "day": "2026-01-01"},
+            )
+        self.assertEqual(default.status_code, 200)
+        self.assertEqual(default.json()["date"], "2026-01-02")
+        self.assertEqual(default.json()["games"], [])
+        self.assertEqual(pinned.status_code, 200)
+        self.assertEqual(pinned.json()["date"], "2026-01-01")
+        self.assertEqual(pinned.json()["timezone"], "America/New_York")
+        self.assertEqual([game["game_id"] for game in pinned.json()["games"]], ["g1"])
+
     def test_no_hidden_demo_or_path_leak(self):
         r = self.client.get("/v1/games?sport=MLB", headers=self.headers)
         self.assertEqual(r.status_code, 200)
