@@ -1,7 +1,9 @@
+from contextlib import redirect_stdout
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from hashlib import sha256
+import io
 import json
 import sqlite3
 from pathlib import Path
@@ -16,6 +18,7 @@ from sportsodds.manifest_import import ManifestPublisher, PURPOSE
 from sportsodds.manifest_store import ManifestArchive
 from sportsodds.mobile_api import create_app
 from sportsodds.session_policy import Session
+from sportsodds.stored_research_preflight import main as preflight
 from sportsodds.store import Store
 
 
@@ -436,6 +439,43 @@ class MobileResearchTest(TestCase):
         self.assertNotIn("synthetic", r.text)
         self.assertEqual((self.db.read_bytes(), self.archive.read_bytes()), before)
         self.assertEqual(self.client.get(self.url).status_code, 401)
+
+    def call_preflight(self, game="target"):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = preflight(["--db", str(self.db), "--catalog", str(self.catalog),
+                              "--archive", str(self.archive), game], clock=self.now)
+        return code, json.loads(output.getvalue())
+
+    def test_preflight_checks_exact_admitted_snapshot_without_disclosing_or_writing(self):
+        self.publish_through_admission()
+        self.select_archive()
+        files = self.db, self.catalog, self.archive
+        before = [path.read_bytes() for path in files]
+        code, result = self.call_preflight()
+        self.assertEqual(code, 0)
+        self.assertEqual(result, {
+            "mode": "stored_research_preflight", "live_verified": False,
+            "state": "evaluated", "coverage": "complete",
+            "evidence_freshness": {key: "within_window" for key in
+                                ("line", "injury", "availability", "matchup", "news")},
+        })
+        self.assertEqual([path.read_bytes() for path in files], before)
+
+    def test_preflight_distinguishes_withheld_from_unavailable_and_never_falls_back(self):
+        self.publish_through_admission()
+        self.select_archive(metric="not-stored")
+        code, result = self.call_preflight()
+        self.assertEqual(code, 3)
+        self.assertEqual(result["state"], "withheld")
+        self.assertEqual(result["coverage"], "metrics_missing")
+        self.assertEqual(result["evidence_freshness"]["line"], "missing")
+        self.assertNotIn("not-stored", json.dumps(result))
+        self.assertEqual(self.call_preflight("unregistered")[0], 1)
+        self.publish()  # version 1 has complete inline data, but cannot stand in for the archive.
+        self.assertEqual(self.call_preflight(), (1, {
+            "mode": "stored_research_preflight", "live_verified": False, "state": "unavailable",
+        }))
 
     def test_late_publication_and_cutoff_substitution_never_used(self):
         self.publish_through_admission(late=True)
