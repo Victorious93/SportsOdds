@@ -100,6 +100,9 @@ class NewsReviewPublisher:
         """
         if type(body) is not bytes or not 1 <= len(body) <= MAX_BYTES:
             raise NewsReviewDenied("invalid news review size or type")
+        store = self._admission.store
+        if store.db.in_transaction:
+            raise NewsReviewDenied("news review publication requires its own authorization transaction")
         try:
             requested_at = self._admission.clock()
             admitted = self._admission.admit(self._tenant, session_id, grant_id, PURPOSE,
@@ -115,7 +118,6 @@ class NewsReviewPublisher:
             reviewed_at, players = _parse(admitted.body)
             if not grant.coverage_start <= reviewed_at <= grant.coverage_end:
                 raise ValueError("review time outside approved coverage")
-            store = self._admission.store
             # Store transactions are serialized for this SQLite database.
             with store._tx():
                 known_at = self._admission.clock()
