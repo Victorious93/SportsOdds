@@ -247,6 +247,13 @@ def _ts(value: datetime) -> str:
     return value.astimezone(timezone.utc).isoformat(timespec="microseconds")
 
 
+def _valid_news_article(headline: object, url: object) -> bool:
+    return (isinstance(headline, str) and bool(headline.strip())
+            and len(headline) <= 300 and "\n" not in headline
+            and isinstance(url, str) and url.startswith("https://")
+            and len(url) <= 2000 and not any(c.isspace() for c in url))
+
+
 def _valid_empty_news_note(note: object) -> bool:
     return isinstance(note, str) and 1 <= len(note) <= 300 and bool(note.strip()) and note.isprintable()
 
@@ -722,10 +729,7 @@ class Store:
                     "INSERT INTO news_checks (player_id, fetch_id, empty_review_note, reviewed_at) VALUES (?, ?, ?, ?)",
                     (player_id, fetch_id, notes.get(player_id), review_timestamp))
             for player_id, headline, url, published_at in items:
-                if (player_id not in checked_players or not isinstance(headline, str)
-                        or not headline.strip() or len(headline) > 300 or "\n" in headline
-                        or not isinstance(url, str) or not url.startswith("https://")
-                        or len(url) > 2000 or any(c.isspace() for c in url)
+                if (player_id not in checked_players or not _valid_news_article(headline, url)
                         or published_at.utcoffset() is None or published_at > review_time):
                     raise ValueError(f"invalid news item for {player_id}")
                 self.db.execute("INSERT INTO news_items (player_id, headline, url, published_at, "
@@ -767,13 +771,15 @@ class Store:
         if empty_note is not None and not _valid_empty_news_note(empty_note):
             raise ValueError("invalid stored no-material-news review")
         # Validate only the items belonging to this player and selected review.
-        # An imported snapshot may contain an item that could not yet have been reviewed.
-        for (published,) in self.db.execute(
-            "SELECT published_at FROM news_items WHERE player_id = ? AND fetch_id = ?",
+        # Imported snapshots must meet the same article shape and time checks as writes.
+        for headline, url, published in self.db.execute(
+            "SELECT headline, url, published_at FROM news_items WHERE player_id = ? AND fetch_id = ?",
             (player_id, row[1]),
         ):
             if empty_note is not None:
                 raise ValueError("stored no-material-news review contains an article")
+            if not _valid_news_article(headline, url):
+                raise ValueError("invalid stored news article")
             published_at = datetime.fromisoformat(published)
             if published_at.utcoffset() is None or published_at > reviewed_at:
                 raise ValueError("invalid stored news item chronology")
