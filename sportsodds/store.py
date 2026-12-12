@@ -736,17 +736,22 @@ class Store:
 
     def latest_news_evidence(self, player_id: str, as_of: datetime) -> tuple[datetime, int] | None:
         """(review time, fetch_id) of the newest qualifying review known at the cutoff."""
+        review = self.latest_news_review(player_id, as_of)
+        return None if review is None else review[:2]
+
+    def latest_news_review(self, player_id: str, as_of: datetime) -> tuple[datetime, int, datetime] | None:
+        """(review time, fetch_id, known time) from the same selected row."""
         reviewed = "n.empty_review_note IS NOT NULL OR " if self._empty_news_review else ""
         effective = "COALESCE(n.reviewed_at, f.retrieved_at)" if self._news_review_time else "f.retrieved_at"
         row = self.db.execute(
-            f"SELECT {effective} AS reviewed, f.fetch_id FROM news_checks n "
+            f"SELECT {effective} AS reviewed, f.fetch_id, f.retrieved_at FROM news_checks n "
             "JOIN fetches f ON f.fetch_id = n.fetch_id "
             "WHERE n.player_id = ? AND f.retrieved_at <= ? "
             f"AND ({reviewed}EXISTS (SELECT 1 FROM news_items i "
             "WHERE i.player_id = n.player_id AND i.fetch_id = n.fetch_id)) "
             "ORDER BY reviewed DESC, f.fetch_id DESC LIMIT 1",
             (player_id, _ts(as_of))).fetchone()
-        return None if row is None else (datetime.fromisoformat(row[0]), row[1])
+        return None if row is None else (datetime.fromisoformat(row[0]), row[1], datetime.fromisoformat(row[2]))
 
     def news_items(self, player_id: str, as_of: datetime, retrieved_after: datetime | None = None
                    ) -> list[tuple[str, str, datetime, int]]:
