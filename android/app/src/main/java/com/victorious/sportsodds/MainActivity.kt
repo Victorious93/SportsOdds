@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,6 +20,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -547,16 +549,35 @@ private fun ResearchDetails(report: StoredReport, gameId: String) {
     }
 }
 
-private enum class SavedResearchQuestion(val label: String) {
-    DECISION("What was the decision?"),
-    COVERAGE("Was there enough history?"),
-    LINE("Which stored line was used?"),
-    TIMING("Which checks were missing or too old?"),
+private enum class SavedResearchQuestion(val label: String, val keyword: String) {
+    DECISION("What was the decision?", "decision"),
+    COVERAGE("Was there enough history?", "coverage"),
+    LINE("Which stored line was used?", "line"),
+    TIMING("Which checks were missing or too old?", "timing");
+
+    fun matches(input: String): Boolean = input.equals(keyword, ignoreCase = true) ||
+        input.equals(label.removeSuffix("?"), ignoreCase = true)
 }
 
 @Composable
 private fun SavedResearchQuestions(answers: GuidedAnswers) {
     var selected by remember { mutableStateOf<SavedResearchQuestion?>(null) }
+    var typed by remember { mutableStateOf("") }
+    var unsupported by remember { mutableStateOf(false) }
+    val available = SavedResearchQuestion.entries.filter {
+        it != SavedResearchQuestion.TIMING || answers.timing != null
+    }
+    val keywords = available.joinToString(", ") { it.keyword }
+
+    fun ask() {
+        val prompt = typed.trim().removeSuffix("?").trim()
+        if (prompt.isEmpty()) return
+        val question = available.firstOrNull { it.matches(prompt) }
+        selected = question
+        unsupported = question == null
+        typed = ""
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
             "Ask about this snapshot",
@@ -564,15 +585,33 @@ private fun SavedResearchQuestions(answers: GuidedAnswers) {
             style = MaterialTheme.typography.titleMedium,
         )
         Text("Answers use only this saved report. No live lookup.")
-        for (question in SavedResearchQuestion.entries) {
-            if (question == SavedResearchQuestion.TIMING && answers.timing == null) continue
+        for (question in available) {
             FilterChip(
                 selected = selected == question,
-                onClick = { selected = if (selected == question) null else question },
+                onClick = {
+                    selected = if (selected == question) null else question
+                    unsupported = false
+                },
                 label = { Text(question.label) },
             )
         }
-        val answer = when (selected) {
+        OutlinedTextField(
+            value = typed,
+            onValueChange = { typed = it.take(120) },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            label = { Text("Type a saved question") },
+            supportingText = { Text("Use a question above or type: $keywords.") },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { ask() }),
+        )
+        TextButton(onClick = { ask() }, enabled = typed.isNotBlank()) {
+            Text("Ask saved report")
+        }
+
+        val answer = if (unsupported) {
+            "This saved report answers only the questions above."
+        } else when (selected) {
             SavedResearchQuestion.DECISION -> answers.decision
             SavedResearchQuestion.COVERAGE -> answers.coverage
             SavedResearchQuestion.LINE -> answers.line
