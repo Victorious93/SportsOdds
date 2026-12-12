@@ -4,9 +4,11 @@ from datetime import datetime
 from decimal import DecimalException
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
+import stat
 
 from .covered_research import covered_research
 from .eligibility import CoverageManifest, Eligibility, Event, Scope
@@ -85,7 +87,12 @@ def _text(data, key, limit=128):
 
 
 def _reports(catalog: Path, expected_version: int):
-    with catalog.open("rb") as stream:
+    # Check the opened object, not a path that could be replaced between
+    # checking and reading. A mistaken FIFO path must never wait for a writer.
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    with os.fdopen(os.open(catalog, flags), "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError("catalog must be a regular file")
         raw = stream.read(MAX_BYTES + 1)
     if len(raw) > MAX_BYTES:
         raise ValueError("catalog too large")
