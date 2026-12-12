@@ -759,6 +759,15 @@ class Store:
         if (reviewed_at.utcoffset() is None or known_at.utcoffset() is None
                 or not reviewed_at <= known_at <= as_of):
             raise ValueError("invalid stored news review chronology")
+        # Validate only the items belonging to this player and selected review.
+        # An imported snapshot may contain an item that could not yet have been reviewed.
+        for (published,) in self.db.execute(
+            "SELECT published_at FROM news_items WHERE player_id = ? AND fetch_id = ?",
+            (player_id, row[1]),
+        ):
+            published_at = datetime.fromisoformat(published)
+            if published_at.utcoffset() is None or published_at > reviewed_at:
+                raise ValueError("invalid stored news item chronology")
         return reviewed_at, row[1], known_at
 
     def news_items(self, player_id: str, as_of: datetime, retrieved_after: datetime | None = None

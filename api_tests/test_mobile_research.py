@@ -1,3 +1,4 @@
+import contextlib
 from contextlib import redirect_stdout
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -249,6 +250,36 @@ class MobileResearchTest(TestCase):
         response = self.response()
         self.assertEqual(response.status_code, 503, response.text)
         self.assertNotIn("fixture:corrupt-review", response.text)
+        self.assertNotIn("qualified_at_cutoff", response.text)
+        self.assertEqual(self.db.read_bytes(), before)
+
+    def test_article_published_after_saved_review_cannot_qualify_or_fall_back(self):
+        self.publish_through_admission()
+        self.select_archive()
+        current = self.response()
+        self.assertEqual(current.status_code, 200, current.text)
+        self.assertEqual(current.json()["status"], "qualified_at_cutoff")
+        reviewed = self.cutoff - timedelta(minutes=5)
+        known = self.cutoff - timedelta(minutes=2)
+        with contextlib.closing(Store(self.db)) as store, store._tx():
+            fetch_id = store.db.execute(
+                "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
+                ("fixture", "fixture:late-article", known.isoformat(timespec="microseconds")),
+            ).lastrowid
+            store.db.execute(
+                "INSERT INTO news_checks (player_id, fetch_id, reviewed_at) VALUES (?, ?, ?)",
+                ("p", fetch_id, reviewed.isoformat(timespec="microseconds")),
+            )
+            store.db.execute(
+                "INSERT INTO news_items (player_id, headline, url, published_at, fetch_id) "
+                "VALUES (?, ?, ?, ?, ?)",
+                ("p", "Synthetic late headline", "https://example.test/late",
+                 (reviewed + timedelta(microseconds=1)).isoformat(timespec="microseconds"), fetch_id),
+            )
+        before = self.db.read_bytes()
+        response = self.response()
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertNotIn("Synthetic late headline", response.text)
         self.assertNotIn("qualified_at_cutoff", response.text)
         self.assertEqual(self.db.read_bytes(), before)
 
