@@ -283,6 +283,39 @@ class MobileResearchTest(TestCase):
         self.assertNotIn("qualified_at_cutoff", response.text)
         self.assertEqual(self.db.read_bytes(), before)
 
+    def test_unusable_saved_empty_news_attestation_cannot_qualify(self):
+        self.publish_through_admission()
+        self.select_archive()
+        self.assertEqual(self.response().json()["status"], "qualified_at_cutoff")
+        samples = (
+            ("  ", False),
+            (b"malformed synthetic attestation", False),
+            ("Synthetic no-news attestation conflicts with item.", True),
+        )
+        for index, (note, includes_article) in enumerate(samples):
+            with self.subTest(index=index):
+                stamp = (self.cutoff - timedelta(minutes=4-index)).isoformat(timespec="microseconds")
+                with contextlib.closing(Store(self.db)) as store, store._tx():
+                    fetch_id = store.db.execute(
+                        "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
+                        ("fixture", "fixture:malformed-attestation", stamp),
+                    ).lastrowid
+                    store.db.execute(
+                        "INSERT INTO news_checks (player_id, fetch_id, empty_review_note, reviewed_at) "
+                        "VALUES (?, ?, ?, ?)", ("p", fetch_id, note, stamp),
+                    )
+                    if includes_article:
+                        store.db.execute(
+                            "INSERT INTO news_items (player_id, headline, url, published_at, fetch_id) "
+                            "VALUES (?, ?, ?, ?, ?)", ("p", "Synthetic headline", "https://example.test",
+                                                       stamp, fetch_id),
+                        )
+                before = self.db.read_bytes()
+                response = self.response()
+                self.assertEqual(response.status_code, 503, response.text)
+                self.assertNotIn("fixture:malformed-attestation", response.text)
+                self.assertEqual(self.db.read_bytes(), before)
+
     def test_line_audit_uses_market_time_and_exact_cutoff_fetch(self):
         key = ("p", "target", "metric")
         market_time = self.cutoff - timedelta(minutes=31)
