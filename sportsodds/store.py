@@ -582,17 +582,11 @@ class Store:
 
         Games with no participation known by ``as_of`` are omitted, not guessed.
         """
-        cutoff = _ts(as_of)
         out = {}
         for game_id in dict.fromkeys(game_ids):
-            row = self.db.execute(
-                "SELECT pa.team_id, g.home_team_id, g.away_team_id FROM participations pa "
-                "JOIN fetches f ON f.fetch_id = pa.fetch_id JOIN games g ON g.game_id = pa.game_id "
-                "WHERE pa.player_id = ? AND pa.game_id = ? AND f.retrieved_at <= ? "
-                "ORDER BY f.retrieved_at DESC, pa.fetch_id DESC LIMIT 1",
-                (player_id, game_id, cutoff)).fetchone()
-            if row:
-                team, home, away = row
+            row = self._matchup_evidence(player_id, game_id, as_of)
+            if row is not None:
+                team, home, away, _, _ = row
                 out[game_id] = (team, away if team == home else home, team == home)
         return out
 
@@ -814,13 +808,32 @@ class Store:
     def latest_participation_evidence(self, player_id: str, game_id: str, as_of: datetime
                                       ) -> tuple[str, datetime, int] | None:
         """(team_id, retrieved_at, fetch_id) from the same point-in-time row."""
+        row = self._matchup_evidence(player_id, game_id, as_of)
+        return None if row is None else (row[0], row[3], row[4])
+
+    def _matchup_evidence(self, player_id: str, game_id: str, as_of: datetime
+                          ) -> tuple[str, str, str, datetime, int] | None:
         row = self.db.execute(
-            "SELECT pa.team_id, f.retrieved_at, pa.fetch_id FROM participations pa "
+            "SELECT pa.team_id, g.home_team_id, g.away_team_id, f.retrieved_at, pa.fetch_id, "
+            "p.sport, g.sport, t.sport FROM participations pa "
             "JOIN fetches f ON f.fetch_id = pa.fetch_id "
+            "LEFT JOIN games g ON g.game_id = pa.game_id "
+            "LEFT JOIN players p ON p.player_id = pa.player_id "
+            "LEFT JOIN teams t ON t.team_id = pa.team_id "
             "WHERE pa.player_id = ? AND pa.game_id = ? AND f.retrieved_at <= ? "
             "ORDER BY f.retrieved_at DESC, pa.fetch_id DESC LIMIT 1",
             (player_id, game_id, _ts(as_of))).fetchone()
-        return None if row is None else (row[0], datetime.fromisoformat(row[1]), row[2])
+        if row is None:
+            return None
+        team, home, away, retrieved, fetch_id, player_sport, game_sport, team_sport = row
+        known = datetime.fromisoformat(retrieved)
+        # Validate the selected row after ranking it. Filtering malformed rows in
+        # SQL would silently revive older matchup evidence.
+        if (not isinstance(team, str) or not isinstance(home, str) or not isinstance(away, str)
+                or game_sport is None or player_sport != game_sport or team_sport != game_sport
+                or team not in (home, away) or known.utcoffset() is None or known > as_of):
+            raise ValueError("invalid stored matchup evidence")
+        return team, home, away, known, fetch_id
 
     # Watchlists ------------------------------------------------------------
     def add_watch(self, tenant_id: str, player_id: str, game_id: str, metric: str,

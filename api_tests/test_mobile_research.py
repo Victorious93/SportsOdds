@@ -407,6 +407,33 @@ class MobileResearchTest(TestCase):
                 self.assertEqual(result.json(), {"detail": "Stored research unavailable"})
                 self.assertEqual(self.db.read_bytes(), before)
 
+    def test_wrong_team_matchup_evidence_cannot_qualify_or_fall_back(self):
+        self.publish_through_admission()
+        self.select_archive()
+        valid = self.response()
+        self.assertEqual(valid.status_code, 200, valid.text)
+        self.assertEqual(valid.json()["status"], "qualified_at_cutoff")
+
+        at = self.cutoff - timedelta(minutes=2)
+        with contextlib.closing(Store(self.db)) as store:
+            store.add_team("unrelated", Sport.NBA, "Synthetic unrelated team")
+            with self.assertRaises(ValueError):
+                store.record_participations("fixture", "fixture:other-team", at,
+                                            [("p", "target", "unrelated")])
+            with store._tx():
+                fetch_id = store.db.execute(
+                    "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
+                    ("fixture", "fixture:other-team", at.isoformat(timespec="microseconds")),
+                ).lastrowid
+                store.db.execute("INSERT INTO participations VALUES (?, ?, ?, ?)",
+                                 ("p", "target", "unrelated", fetch_id))
+
+        before = self.db.read_bytes()
+        result = self.response()
+        self.assertEqual(result.status_code, 503, result.text)
+        self.assertEqual(result.json(), {"detail": "Stored research unavailable"})
+        self.assertEqual(self.db.read_bytes(), before)
+
     def drop_recent_snapshot_columns(self):
         # Model an operator-owned replay created before the two migrations.
         db = sqlite3.connect(self.db)
