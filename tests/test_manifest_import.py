@@ -1,9 +1,14 @@
+import contextlib
+import io
+from pathlib import Path
+import tempfile
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from hashlib import sha256
 import json
 import unittest
 
+from sportsodds import manifest_import as checker
 from sportsodds.artifacts import ArtifactAdmission, ArtifactGrant
 from sportsodds.backtest import run_universe
 from sportsodds.history import Sport
@@ -60,6 +65,40 @@ class ManifestImportTests(unittest.TestCase):
         g = ArtifactGrant(**(defaults | overrides))
         self.admission.approve(g)
         return body
+
+    def test_preview_fingerprints_exact_bytes_without_verifying_eligibility(self):
+        body = json.dumps(self.payload).encode()
+        value = checker.preview_coverage_manifest(body)
+        self.assertEqual(value, {
+            "status": "shape_valid_not_approved", "sha256": sha256(body).hexdigest(),
+            "event_count": 15,
+        })
+        self.assertNotEqual(checker.preview_coverage_manifest(body + b" ")["sha256"], value["sha256"])
+
+    def test_preview_rejects_invalid_structure_and_archive_rules(self):
+        for variant in (self.payload | {"scope": "starts"},
+                        self.payload | {"events": self.events + self.events[:1]},
+                        self.payload | {"events": [self.events[0] | {"value": 1}]}):
+            with self.subTest(), self.assertRaisesRegex(
+                    PublicationDenied, "^Invalid offline coverage manifest$"):
+                checker.preview_coverage_manifest(json.dumps(variant).encode())
+        with self.assertRaises(PublicationDenied):
+            checker.preview_coverage_manifest(b"x" * (checker.MAX_BYTES + 1))
+
+    def test_preview_cli_does_not_echo_content_or_write_approval(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "private-file.json"
+            path.write_text(json.dumps(self.payload))
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                self.assertEqual(checker.main([str(path)]), 0)
+                self.assertEqual(checker.main([str(path.with_name("missing"))]), 1)
+            self.assertEqual(json.loads(out.getvalue())["status"], "shape_valid_not_approved")
+            self.assertNotIn("fixture:", out.getvalue())
+            self.assertEqual(err.getvalue().strip(), "Offline coverage manifest unavailable")
+            self.assertEqual(list(Path(directory).iterdir()), [path])
+        self.assertIsNone(self.archive.manifest_at("player", "2026", CUTOFF))
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM artifact_admission_audit").fetchone(), (0,))
 
     def test_admitted_manifest_powers_existing_strict_replay(self):
         body = self.approve()

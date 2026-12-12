@@ -1,13 +1,18 @@
-"""Server-only publication of admitted, independent coverage evidence."""
+"""Offline format preview and server-only publication of coverage evidence."""
+import argparse
 from dataclasses import dataclass
 from datetime import datetime
+from hashlib import sha256
 import json
+import os
 import re
+import stat
+import sys
 
 from .artifacts import ArtifactAdmission
 from .eligibility import CoverageManifest, Eligibility, Event, Scope
 from .history import Sport
-from .manifest_store import ManifestArchive
+from .manifest_store import ManifestArchive, validate_archive_manifest
 
 PURPOSE = "coverage-manifest"
 MAX_BYTES = 1024 * 1024
@@ -77,6 +82,22 @@ def _parse(body: bytes) -> CoverageManifest:
                             _timestamp(data["verified_at"]), data["universe_complete"])
 
 
+def preview_coverage_manifest(body: bytes) -> dict:
+    """Validate archive shape and fingerprint bytes, without approval or publication."""
+    try:
+        if type(body) is not bytes or not 1 <= len(body) <= MAX_BYTES:
+            raise ValueError("invalid size or type")
+        manifest = _parse(body)
+        validate_archive_manifest(manifest)
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        raise PublicationDenied("Invalid offline coverage manifest") from None
+    return {
+        "status": "shape_valid_not_approved",
+        "sha256": sha256(body).hexdigest(),
+        "event_count": len(manifest.events),
+    }
+
+
 @dataclass(frozen=True)
 class PublishedManifest:
     revision_id: int
@@ -136,3 +157,24 @@ class ManifestPublisher:
         except (TypeError, ValueError, OverflowError, RecursionError):
             raise PublicationDenied("coverage artifact not publishable") from None
         return PublishedManifest(revision, result.audit_id, known_at)
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Check a saved coverage manifest without approving it.")
+    parser.add_argument("file", help="Local offline coverage manifest JSON")
+    args = parser.parse_args(argv)
+    try:
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+        with os.fdopen(os.open(args.file, flags), "rb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise OSError("not a regular file")
+            result = preview_coverage_manifest(stream.read(MAX_BYTES + 1))
+    except (OSError, ValueError):
+        print("Offline coverage manifest unavailable", file=sys.stderr)
+        return 1
+    print(json.dumps(result, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
