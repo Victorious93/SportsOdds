@@ -30,6 +30,16 @@ class NewsReviewPreviewTest(TestCase):
                     review.NewsReviewDenied, "^Invalid offline news review$"):
                 review.preview_news_review(body)
 
+    def test_timestamp_must_be_representable_in_store_utc(self):
+        original = b"2026-12-11T12:00:00+00:00"
+        for stamp in (b"0001-01-01T00:00:00+01:00", b"9999-12-31T23:59:59-01:00"):
+            with self.subTest(stamp=stamp), self.assertRaisesRegex(
+                    review.NewsReviewDenied, "^Invalid offline news review$"):
+                review.preview_news_review(self.payload.replace(original, stamp))
+        stamp = b"2026-12-11T07:00:00-05:00"
+        result = review.preview_news_review(self.payload.replace(original, stamp))
+        self.assertEqual(result["reviewed_at"], stamp.decode())
+
     def test_cli_neither_echoes_evidence_nor_creates_an_approval(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "review.json"

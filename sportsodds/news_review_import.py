@@ -5,7 +5,7 @@ This module accepts no network client, discovery result, or publisher content.
 """
 import argparse
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from hashlib import sha256
 import json
 import os
@@ -51,6 +51,8 @@ def _parse(body: bytes) -> tuple[datetime, dict[str, str]]:
     at = datetime.fromisoformat(stamp)
     if at.utcoffset() is None:
         raise ValueError("review time must include an offset")
+    # The evidence store serializes UTC; reject unrepresentable instants here too.
+    at.astimezone(timezone.utc)
     return at, players
 
 
