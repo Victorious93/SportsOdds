@@ -59,6 +59,20 @@ class ReviewedNewsImportTest(TestCase):
             self.publisher.publish("operator", "grant2", body)
         self.assertEqual(self.store.db.execute("SELECT count(*) FROM news_checks").fetchone(), (1,))
 
+    def test_publication_requires_committed_grant_and_its_own_transaction(self):
+        body = self.body()
+        with self.store._tx():
+            self.approve(body)
+            with self.assertRaises(NewsReviewDenied):
+                self.publisher.publish("operator", "grant", body)
+            self.assertIsNone(self.store.latest_news_evidence("p1", NOW))
+            self.assertEqual(self.store.db.execute(
+                "SELECT COUNT(*) FROM artifact_admission_audit").fetchone(), (0,))
+
+        # The same evidence succeeds once the independent approval is committed.
+        receipt = self.publisher.publish("operator", "grant", body)
+        self.assertEqual(self.store.latest_news_evidence("p1", NOW), (REVIEWED, receipt.fetch_id))
+
     def test_no_grant_wrong_session_digest_purpose_source_or_revoked_are_denied(self):
         body = self.body()
         with self.assertRaises(NewsReviewDenied):
