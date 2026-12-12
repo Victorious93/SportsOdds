@@ -26,6 +26,16 @@ From the repository, run `python -m sportsodds.news_review_import /path/to/revie
 
 A valid format says nothing about whether an independent review occurred, who can publish it, whether the source rights are sufficient, or whether those bytes can be used at the stored cutoff. Publication still requires the existing matching grant, source, tenant, session, consent and timing checks. Search results and discovery-only articles are not valid inputs.
 
+## Redacted local preflight for one saved report
+
+On the server, with files the operator is authorized to read:
+
+```sh
+python -m sportsodds.stored_research_preflight --db /path/stats.sqlite --catalog /path/selectors.json --archive /path/coverage.sqlite game-a
+```
+
+This uses the same exact-cutoff, read-only evidence path as the mobile report and requires a selector-only catalog. It has no fallback to inline evidence. Code 0 means the report was evaluated, not that it qualified. Code 3 means the result was withheld; code 1 means the report was unavailable. The JSON shows only coverage and freshness states when available, not player or game identities, paths, lines, hit counts, source text, or a prediction. It does not publish evidence, approve comparisons, contact providers, or replace a rights review.
+
 ## Remaining gates
 
 ### Before asking the owner to authorize the first Android build
