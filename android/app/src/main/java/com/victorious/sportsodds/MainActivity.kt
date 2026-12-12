@@ -53,12 +53,31 @@ private data class MarkedReport(
     val status: String,
     val coverage: CoverageState,
     val hits: Int?,
+    val evidenceIds: Set<Long>,
+    val provenance: StoredProvenance,
 )
+
+private fun StoredEvidenceRef?.identity() = this?.let { it.id to it.checkedAt.toInstant() }
 
 private fun MarkedReport.changedFields(current: StoredReport): List<String> = buildList {
     if (status != current.status) add("decision")
     if (coverage != current.coverageState) add("coverage")
     if (hits != current.hits) add("historical hit count")
+    val now = current.provenance
+    if (evidenceIds != current.evidenceFetchIds.toSet() ||
+        provenance.lineFetchId != now.lineFetchId ||
+        provenance.lineFreshnessAt?.toInstant() != now.lineFreshnessAt?.toInstant()
+    ) add("line or statistic evidence")
+    if (provenance.coverageRevisionId != now.coverageRevisionId ||
+        provenance.coverageVerifiedAt.toInstant() != now.coverageVerifiedAt.toInstant() ||
+        provenance.coverageKnownAt?.toInstant() != now.coverageKnownAt?.toInstant()
+    ) add("eligibility evidence")
+    if (provenance.availability.identity() != now.availability.identity()) add("injury or availability evidence")
+    if (provenance.matchup.identity() != now.matchup.identity()) add("matchup evidence")
+    if (provenance.newsCheckFetchId != now.newsCheckFetchId ||
+        provenance.newsReviewedAt?.toInstant() != now.newsReviewedAt?.toInstant() ||
+        provenance.newsKnownAt?.toInstant() != now.newsKnownAt?.toInstant()
+    ) add("news review evidence")
 }
 
 @Composable
@@ -212,7 +231,7 @@ private fun ScheduleScreen() {
                                     if (current != null && current != saved.revision) {
                                         val fields = saved.changedFields(snapshot)
                                         Text(if (fields.isEmpty()) {
-                                            "Decision, coverage and hit count are unchanged. Other stored evidence or report details may differ."
+                                            "No change identified in the tracked fields. Other stored details may differ."
                                         } else {
                                             "Changed since marked: ${fields.joinToString(", ")}."
                                         })
@@ -222,7 +241,10 @@ private fun ScheduleScreen() {
                                     TextButton(
                                         enabled = saved != null || reviewedVersions.size < 128,
                                         onClick = {
-                                            val mark = MarkedReport(current, snapshot.status, snapshot.coverageState, snapshot.hits)
+                                            val mark = MarkedReport(
+                                                current, snapshot.status, snapshot.coverageState, snapshot.hits,
+                                                snapshot.evidenceFetchIds.toSet(), snapshot.provenance,
+                                            )
                                             reviewedVersions = reviewedVersions + (markKey to mark)
                                         },
                                     ) { Text(if (saved == null) "Mark version for this session" else "Replace marked version") }
