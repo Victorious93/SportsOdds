@@ -258,6 +258,13 @@ def _valid_empty_news_note(note: object) -> bool:
     return isinstance(note, str) and 1 <= len(note) <= 300 and bool(note.strip()) and note.isprintable()
 
 
+def _valid_availability_reason(reason: object) -> bool:
+    return reason is None or (
+        isinstance(reason, str) and len(reason) <= 200
+        and "\n" not in reason and "\r" not in reason
+    )
+
+
 class Store:
     # Writable stores migrate before reading. Read-only replay instances may
     # carry an older schema; missing columns must not be taken as evidence.
@@ -668,8 +675,7 @@ class Store:
                 ok = self.db.execute("SELECT 1 FROM players p JOIN games g ON g.sport = p.sport "
                                      "WHERE p.player_id = ? AND g.game_id = ?",
                                      (player_id, game_id)).fetchone()
-                if (not ok or status not in self.AVAILABILITY_STATUSES or (reason is not None and (
-                        not isinstance(reason, str) or len(reason) > 200 or "\n" in reason))):
+                if not ok or status not in self.AVAILABILITY_STATUSES or not _valid_availability_reason(reason):
                     raise ValueError(f"invalid availability report {player_id}/{game_id}")
                 self.db.execute("INSERT INTO availability_reports VALUES (?, ?, ?, ?, ?)",
                                 (player_id, game_id, status, reason, fetch_id))
@@ -684,7 +690,18 @@ class Store:
             "WHERE a.player_id = ? AND a.game_id = ? AND f.retrieved_at <= ? "
             "ORDER BY f.retrieved_at DESC, a.fetch_id DESC LIMIT 1",
             (player_id, game_id, _ts(as_of))).fetchone()
-        return None if row is None else (row[0], row[1], datetime.fromisoformat(row[2]), row[3])
+        if row is None:
+            return None
+        status, reason, retrieved, fetch_id = row
+        if not isinstance(retrieved, str):
+            raise ValueError("invalid stored availability evidence")
+        known = datetime.fromisoformat(retrieved)
+        # Validate after selection. A malformed correction must not revive an
+        # older availability report that happens to qualify.
+        if (status not in self.AVAILABILITY_STATUSES or not _valid_availability_reason(reason)
+                or known.utcoffset() is None or known > as_of):
+            raise ValueError("invalid stored availability evidence")
+        return status, reason, known, fetch_id
 
     def record_news(self, provider_id: str, source_ref: str, retrieved_at: datetime,
                     checked_players: list[str],
