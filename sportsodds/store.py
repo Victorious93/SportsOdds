@@ -751,7 +751,15 @@ class Store:
             "WHERE i.player_id = n.player_id AND i.fetch_id = n.fetch_id)) "
             "ORDER BY reviewed DESC, f.fetch_id DESC LIMIT 1",
             (player_id, _ts(as_of))).fetchone()
-        return None if row is None else (datetime.fromisoformat(row[0]), row[1], datetime.fromisoformat(row[2]))
+        if row is None:
+            return None
+        reviewed_at, known_at = datetime.fromisoformat(row[0]), datetime.fromisoformat(row[2])
+        # Read-only replay can consume imported snapshots that never passed ingestion.
+        # An impossible selected review cannot fall back to older qualifying evidence.
+        if (reviewed_at.utcoffset() is None or known_at.utcoffset() is None
+                or not reviewed_at <= known_at <= as_of):
+            raise ValueError("invalid stored news review chronology")
+        return reviewed_at, row[1], known_at
 
     def news_items(self, player_id: str, as_of: datetime, retrieved_after: datetime | None = None
                    ) -> list[tuple[str, str, datetime, int]]:

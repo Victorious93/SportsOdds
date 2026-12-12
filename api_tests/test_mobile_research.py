@@ -226,6 +226,32 @@ class MobileResearchTest(TestCase):
         for private in ("fixture:", "Private review note", "Other player's headline", "example.test"):
             self.assertNotIn(private, response.text)
 
+    def test_impossible_saved_news_chronology_cannot_qualify_or_fall_back(self):
+        self.publish_through_admission()
+        self.select_archive()
+        store = Store(self.db)
+        try:
+            # A malformed snapshot says a newer review occurred after it became known.
+            known = (self.cutoff - timedelta(minutes=5)).isoformat(timespec="microseconds")
+            reviewed = (self.cutoff - timedelta(minutes=2)).isoformat(timespec="microseconds")
+            with store._tx():
+                newer = store.db.execute(
+                    "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
+                    ("fixture", "fixture:corrupt-review", known),
+                ).lastrowid
+                store.db.execute(
+                    "INSERT INTO news_checks (player_id, fetch_id, empty_review_note, reviewed_at) "
+                    "VALUES (?, ?, ?, ?)", ("p", newer, "Synthetic review.", reviewed),
+                )
+        finally:
+            store.close()
+        before = self.db.read_bytes()
+        response = self.response()
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertNotIn("fixture:corrupt-review", response.text)
+        self.assertNotIn("qualified_at_cutoff", response.text)
+        self.assertEqual(self.db.read_bytes(), before)
+
     def test_line_audit_uses_market_time_and_exact_cutoff_fetch(self):
         key = ("p", "target", "metric")
         market_time = self.cutoff - timedelta(minutes=31)
