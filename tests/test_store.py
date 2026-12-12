@@ -142,6 +142,28 @@ class IngestionTests(unittest.TestCase):
         with self.assertRaises(sqlite3.IntegrityError):
             self.s.add_game("x", Sport.NBA, "2026-27", NOW, "T1", "T1")
 
+    def test_direct_statistic_reads_reject_a_future_instant(self):
+        self.assert_corrupt_selected_statistic_refused("2026-11-30T23:59:00.000000-01:00", "10")
+
+    def test_direct_statistic_reads_reject_nonfinite_values(self):
+        self.assert_corrupt_selected_statistic_refused(
+            (NOW - timedelta(minutes=1)).isoformat(timespec="microseconds"), "Infinity")
+
+    def assert_corrupt_selected_statistic_refused(self, retrieved, value):
+        self.s.record_fetch("fixture", "baseline", NOW - timedelta(minutes=10),
+                            [("P1", "g0", "pts", Decimal("7"))])
+        self.assertEqual(self.s.latest_value("P1", "g0", "pts", NOW)[0], Decimal("7"))
+        with self.s._tx():
+            fetch = self.s.db.execute(
+                "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
+                ("fixture", "selected", retrieved)).lastrowid
+            self.s.db.execute("INSERT INTO observations VALUES (?, ?, ?, ?, ?)",
+                              ("P1", "g0", "pts", value, fetch))
+        with self.assertRaisesRegex(ValueError, "invalid stored statistic"):
+            self.s.latest_value("P1", "g0", "pts", NOW)
+        with self.assertRaisesRegex(ValueError, "invalid stored statistic"):
+            self.s.observations("P1", "pts", "2026-27", NOW)
+
     def test_fetch_rejects_bad_rows_atomically(self):
         for rows in ([("B1", "g0", "pts", Decimal(1))],
                      [("P1", "g0", "pts", Decimal("NaN"))],
