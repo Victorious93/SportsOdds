@@ -283,6 +283,45 @@ class MobileResearchTest(TestCase):
         self.assertNotIn("qualified_at_cutoff", response.text)
         self.assertEqual(self.db.read_bytes(), before)
 
+    def test_malformed_saved_article_cannot_qualify_or_fall_back(self):
+        self.publish_through_admission()
+        self.select_archive()
+        at = self.cutoff - timedelta(minutes=2)
+        with contextlib.closing(Store(self.db)) as store:
+            fetch_id = store.record_news(
+                "fixture", "fixture:article-review", at, ["p"],
+                [("p", "Synthetic headline", "https://example.test/review", at)],
+            )
+        valid = self.response()
+        self.assertEqual(valid.status_code, 200, valid.text)
+        self.assertEqual(valid.json()["status"], "qualified_at_cutoff")
+        self.assertEqual(valid.json()["provenance"]["news_check_fetch_id"], fetch_id)
+        for index, (headline, url) in enumerate((
+            ("  ", "https://example.test/review"),
+            ("Synthetic headline", "https://example.test/malformed article"),
+        )):
+            with self.subTest(headline=headline, url=url):
+                with contextlib.closing(Store(self.db)) as store, store._tx():
+                    stamp = (at + timedelta(seconds=index + 1)).isoformat(timespec="microseconds")
+                    newer = store.db.execute(
+                        "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
+                        ("fixture", "fixture:malformed-article", stamp),
+                    ).lastrowid
+                    store.db.execute(
+                        "INSERT INTO news_checks (player_id, fetch_id, reviewed_at) VALUES (?, ?, ?)",
+                        ("p", newer, stamp),
+                    )
+                    store.db.execute(
+                        "INSERT INTO news_items (player_id, headline, url, published_at, fetch_id) "
+                        "VALUES (?, ?, ?, ?, ?)", ("p", headline, url, stamp, newer),
+                    )
+                before = self.db.read_bytes()
+                response = self.response()
+                self.assertEqual(response.status_code, 503, response.text)
+                self.assertNotIn("example.test", response.text)
+                self.assertNotIn("qualified_at_cutoff", response.text)
+                self.assertEqual(self.db.read_bytes(), before)
+
     def test_unusable_saved_empty_news_attestation_cannot_qualify(self):
         self.publish_through_admission()
         self.select_archive()
