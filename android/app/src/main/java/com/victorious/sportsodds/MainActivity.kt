@@ -157,7 +157,7 @@ private fun ScheduleScreen() {
         if (game != null || registration != null) {
             val gameId = game?.id ?: requireNotNull(registration).id
             LazyColumn(
-                modifier = Modifier.fillMaxSize().safeDrawingPadding(),
+                modifier = Modifier.fillMaxSize().safeDrawingPadding().imePadding(),
                 contentPadding = PaddingValues(20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -214,9 +214,20 @@ private fun ScheduleScreen() {
                             }
                         }) { Text("Load stored research") }
                     }
-                    if (evidenceBusy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                    evidenceError?.let { message ->
-                        item { Text(message, color = MaterialTheme.colorScheme.error) }
+                    item {
+                        Column(
+                            modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (evidenceBusy) {
+                                LinearProgressIndicator(Modifier.fillMaxWidth())
+                                Text("Loading stored research…")
+                            } else {
+                                evidenceError?.let { message ->
+                                    Text(message, color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
                     }
                     report?.let { snapshot ->
                         if (registration != null) {
