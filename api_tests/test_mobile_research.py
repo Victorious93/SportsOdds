@@ -379,6 +379,34 @@ class MobileResearchTest(TestCase):
         self.assertEqual(data["line"], "5.0")
         self.assertNotIn("fixture:", response.text)
 
+    def test_impossible_line_observation_cannot_qualify_or_fall_back(self):
+        self.publish_through_admission()
+        self.select_archive()
+        current = self.response()
+        self.assertEqual(current.status_code, 200, current.text)
+        self.assertEqual(current.json()["status"], "qualified_at_cutoff")
+        for index, observed in enumerate((
+            (self.cutoff - timedelta(minutes=1)).isoformat(timespec="microseconds"),
+            "",
+        )):
+            with self.subTest(observed=observed):
+                retrieved = (self.cutoff - timedelta(minutes=4-index)).isoformat(timespec="microseconds")
+                with contextlib.closing(Store(self.db)) as store, store._tx():
+                    fetch_id = store.db.execute(
+                        "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
+                        ("fixture", "fixture:invalid-line-chronology", retrieved),
+                    ).lastrowid
+                    store.db.execute(
+                        "INSERT INTO line_snapshots "
+                        "(player_id, game_id, metric, line, fetch_id, observed_at) VALUES (?, ?, ?, ?, ?, ?)",
+                        ("p", "target", "metric", "5.0", fetch_id, observed),
+                    )
+                before = self.db.read_bytes()
+                result = self.response()
+                self.assertEqual(result.status_code, 503, result.text)
+                self.assertEqual(result.json(), {"detail": "Stored research unavailable"})
+                self.assertEqual(self.db.read_bytes(), before)
+
     def drop_recent_snapshot_columns(self):
         # Model an operator-owned replay created before the two migrations.
         db = sqlite3.connect(self.db)
