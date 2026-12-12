@@ -434,39 +434,33 @@ class MobileResearchTest(TestCase):
         self.assertEqual(result.json(), {"detail": "Stored research unavailable"})
         self.assertEqual(self.db.read_bytes(), before)
 
-    def test_malformed_exact_availability_cannot_qualify_or_fall_back(self):
+    def test_malformed_exact_availability_reason_cannot_qualify_or_fall_back(self):
+        retrieved = (self.cutoff - timedelta(minutes=1)).isoformat(timespec="microseconds")
+        self.assert_bad_saved_availability_refused(retrieved, "synthetic\nsecond line")
+
+    def test_late_exact_availability_cannot_qualify_or_fall_back(self):
+        # The serialized clock sorts before the cutoff, but the instant is later.
+        self.assert_bad_saved_availability_refused("2026-12-05T11:59:00.000000-01:00", None)
+
+    def assert_bad_saved_availability_refused(self, retrieved, reason):
         self.publish_through_admission()
         self.select_archive()
         valid = self.response()
         self.assertEqual(valid.status_code, 200, valid.text)
         self.assertEqual(valid.json()["status"], "qualified_at_cutoff")
-        for retrieved, reason in (
-            ((self.cutoff - timedelta(minutes=1)).isoformat(timespec="microseconds"),
-             "synthetic\nsecond line"),
-            # SQLite orders the serialized clock value before the cutoff; the
-            # represented instant is actually later than the report cutoff.
-            ("2026-12-05T11:59:00.000000-01:00", None),
-        ):
-            with self.subTest(retrieved=retrieved):
-                with contextlib.closing(Store(self.db)) as store:
-                    with store._tx():
-                        fetch_id = store.db.execute(
-                            "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
-                            ("fixture", "fixture:malformed-availability", retrieved),
-                        ).lastrowid
-                        store.db.execute("INSERT INTO availability_reports VALUES (?, ?, ?, ?, ?)",
-                                         ("p", "target", "available", reason, fetch_id))
-                try:
-                    before = self.db.read_bytes()
-                    result = self.response()
-                    self.assertEqual(result.status_code, 503, result.text)
-                    self.assertEqual(result.json(), {"detail": "Stored research unavailable"})
-                    self.assertEqual(self.db.read_bytes(), before)
-                finally:
-                    with contextlib.closing(Store(self.db)) as store:
-                        with store._tx():
-                            store.db.execute("DELETE FROM availability_reports WHERE fetch_id = ?", (fetch_id,))
-                            store.db.execute("DELETE FROM fetches WHERE fetch_id = ?", (fetch_id,))
+        with contextlib.closing(Store(self.db)) as store:
+            with store._tx():
+                fetch_id = store.db.execute(
+                    "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
+                    ("fixture", "fixture:malformed-availability", retrieved),
+                ).lastrowid
+                store.db.execute("INSERT INTO availability_reports VALUES (?, ?, ?, ?, ?)",
+                                 ("p", "target", "available", reason, fetch_id))
+        before = self.db.read_bytes()
+        result = self.response()
+        self.assertEqual(result.status_code, 503, result.text)
+        self.assertEqual(result.json(), {"detail": "Stored research unavailable"})
+        self.assertEqual(self.db.read_bytes(), before)
 
     def drop_recent_snapshot_columns(self):
         # Model an operator-owned replay created before the two migrations.
