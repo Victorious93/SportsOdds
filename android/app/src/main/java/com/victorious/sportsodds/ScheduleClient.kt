@@ -27,6 +27,7 @@ internal data class StoredProvenance(
     val coverageVerifiedAt: OffsetDateTime,
     val coverageRevisionId: Long?, val coverageKnownAt: OffsetDateTime?,
     val newsReviewedAt: OffsetDateTime?, val newsCheckFetchId: Long?,
+    val newsKnownAt: OffsetDateTime?,
     val lineFreshnessAt: OffsetDateTime?, val lineFetchId: Long?,
     val availability: StoredEvidenceRef?, val matchup: StoredEvidenceRef?,
 )
@@ -255,6 +256,13 @@ internal object ScheduleClient {
         val newsId = optionalEvidenceId(row, "news_check_fetch_id")
         require(newsId == null || newsAt != null)
         require(newsAt == null || !newsAt.isAfter(cutoff))
+        val newsKnownAt = if (row.has("news_check_known_at")) {
+            val reviewedAt = requireNotNull(newsAt)
+            require(newsId != null)
+            OffsetDateTime.parse(row.getString("news_check_known_at")).also {
+                require(!it.isBefore(reviewedAt) && !it.isAfter(cutoff))
+            }
+        } else null
         val lineId = optionalEvidenceId(row, "line_fetch_id")
         val lineAt = if (row.has("line_freshness_at")) {
             OffsetDateTime.parse(row.getString("line_freshness_at"))
@@ -274,7 +282,9 @@ internal object ScheduleClient {
             require(injuryAt.isEqual(availability.checkedAt))
         }
         val matchup = contextReference("matchup_check_fetch_id", "matchup")
-        return StoredProvenance(verified, coverageId, coverageKnown, newsAt, newsId, lineAt, lineId, availability, matchup)
+        return StoredProvenance(
+            verified, coverageId, coverageKnown, newsAt, newsId, newsKnownAt, lineAt, lineId, availability, matchup,
+        )
     }
 
     private fun optionalEvidenceId(row: JSONObject, key: String): Long? {

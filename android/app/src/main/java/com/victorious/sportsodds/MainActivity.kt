@@ -512,8 +512,11 @@ private fun ResearchDetails(report: StoredReport, gameId: String) {
         provenance.matchup?.let {
             Text("Stored matchup check: ${it.checkedAt.format(formatter)} · evidence #${it.id}")
         }
-        if (provenance.newsReviewedAt != null) {
-            Text("Stored news review: ${provenance.newsReviewedAt.format(formatter)}")
+        provenance.newsReviewedAt?.let { reviewedAt ->
+            Text("Stored news review: ${reviewedAt.format(formatter)}")
+            provenance.newsKnownAt?.takeUnless { it.isEqual(reviewedAt) }?.let {
+                Text("News review available to SportsOdds: ${it.format(formatter)}")
+            }
             provenance.newsCheckFetchId?.let { Text("News evidence reference #$it") }
         } else {
             Text("No verified news review recorded at this cutoff.")
