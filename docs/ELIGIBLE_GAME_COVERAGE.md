@@ -42,6 +42,14 @@ Before benchmarking, verify a stable game and player crosswalk, distinguish doub
 
 **Rights remain separate.** The [provider licensing FAQ](https://sportsdata.io/help/data-rights-and-licensing-questions) describes Discovery Lab as personal and non-commercial and requires a different license for public-facing use. A historical benchmark would still need its intended use, exact data rights and availability times reviewed separately. No account, trial, feed request, purchase, download, or authorization grant was made. Keep production eligibility and verified-news gates closed.
 
+## Sportradar participation source check (2026-12-12)
+
+**Strong technical candidate for the NFL, not an approved feed.** The [NFL Game Roster reference](https://developer.sportradar.com/football/reference/nfl-game-roster) describes complete game rosters and separates deactivated, did-not-play, played and started states. The [NFL game status guide](https://developer.sportradar.com/football/docs/nfl-ig-game-status-workflow) says participation is validated at `closed`, after `complete`. A prospective pilot should use only captured closed-game evidence, reconcile the full schedule and relevant roster memberships, and keep an unknown if any identity or game is missing. It must retain actual acquisition times and digests. A game marked closed today is not evidence of what was known at an earlier cutoff.
+
+**NBA and MLB need separate acceptance.** The [NBA roster guide](https://developer.sportradar.com/basketball/docs/nba-ig-rosters) separates actual play from an active roster entry and documents explicit non-playing reasons. The [NBA FAQ](https://developer.sportradar.com/basketball/reference/nba-faq) also documents temporarily unmapped players. Do not turn absence or active-but-unplayed status into evidence of appearance. The [MLB lineup guide](https://developer.sportradar.com/baseball/docs/mlb-ig-tracking-lineups-game-rosters) documents inning and substitution sequence. Verify actual pitched roles rather than probable starters or nominal positions, reconcile suspensions and doubleheaders, and establish coverage without relying on metric rows. These documented fields do not prove completeness.
+
+**No free production entitlement established.** The [non-betting terms](https://developer.sportradar.com/sportradar-updates/page/master-terms-and-conditions-for-non-betting-services) restrict trials to internal, non-commercial testing and evaluation. The [account guide](https://developer.sportradar.com/getting-started/docs/your-account) describes 30 days, not an ongoing free feed. Before any production use, confirm the exact edition and written rights for this research use, retention and derived results. No account, trial, provider data, spend, key or grant was used. Do not enable ingestion or close the coverage gate based on this review.
+
 ## Offline NBA and MLB stat batch planning
 
 `plan_bdl_batch` reads the exact independently published archive revision
