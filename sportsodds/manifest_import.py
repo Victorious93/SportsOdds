@@ -153,7 +153,7 @@ class ManifestPublisher:
                 raise ValueError("publication time outside admission window")
             ref = (f"admitted:{grant.source_id}/{grant.revision}/{grant.asset_id}"
                    f"#sha256:{grant.sha256}")
-            revision = self._archive.record_trusted(manifest, known_at=known_at, source_ref=ref)
+            revision = self._archive.record_admitted(manifest, known_at=known_at, source_ref=ref)
         except (TypeError, ValueError, OverflowError, RecursionError):
             raise PublicationDenied("coverage artifact not publishable") from None
         return PublishedManifest(revision, result.audit_id, known_at)

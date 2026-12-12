@@ -153,6 +153,17 @@ class ManifestArchive:
         Exact replays of a previous insert are idempotent; conflicting
         content at the same timestamp is refused.
         """
+        return self._record(manifest, known_at=known_at, source_ref=source_ref,
+                            single_publication=False)
+
+    def record_admitted(self, manifest: CoverageManifest, *, known_at: datetime,
+                        source_ref: str) -> int:
+        """Archive a digest-bound admitted artifact without assigning a second publication time."""
+        return self._record(manifest, known_at=known_at, source_ref=source_ref,
+                            single_publication=True)
+
+    def _record(self, manifest: CoverageManifest, *, known_at: datetime,
+                source_ref: str, single_publication: bool) -> int:
         if self._read_only:
             raise ValueError("manifest archive is read-only")
         body = _body(manifest)
@@ -180,6 +191,12 @@ class ManifestArchive:
                     raise ValueError("conflicting revision at the same knowledge timestamp")
                 revision_id = prior[0]
             else:
+                if single_publication and self._db.execute("""
+                    SELECT 1 FROM coverage_manifest_revisions
+                    WHERE player_id=? AND season=? AND scope=? AND cutoff=? AND source_ref=?
+                    LIMIT 1
+                """, (*key, source_ref)).fetchone() is not None:
+                    raise ValueError("coverage artifact already published")
                 latest = self._db.execute("""
                     SELECT MAX(known_at) FROM coverage_manifest_revisions
                     WHERE player_id=? AND season=? AND scope=? AND cutoff=?
