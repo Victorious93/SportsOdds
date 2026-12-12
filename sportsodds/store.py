@@ -532,7 +532,14 @@ class Store:
         # earlier offer or invent freshness for the most recent capture.
         if observed is None and provider_id == ODDS_API_PROVIDER_ID:
             return None
-        return Decimal(line), datetime.fromisoformat(observed or retrieved), fetch_id
+        known_at = datetime.fromisoformat(retrieved)
+        observed_at = known_at if observed is None else datetime.fromisoformat(observed)
+        # Saved snapshots may not have been written by record_lines. An
+        # impossible selected market time cannot be replaced with an older line.
+        if (known_at.utcoffset() is None or observed_at.utcoffset() is None
+                or not observed_at <= known_at <= as_of):
+            raise ValueError("invalid stored line chronology")
+        return Decimal(line), observed_at, fetch_id
 
     def latest_value(self, player_id: str, game_id: str, metric: str,
                      as_of: datetime) -> tuple[Decimal | None, int] | None:

@@ -34,7 +34,7 @@ On the server, with files the operator is authorized to read:
 python -m sportsodds.stored_research_preflight --db /path/stats.sqlite --catalog /path/selectors.json --archive /path/coverage.sqlite game-a
 ```
 
-This uses the same exact-cutoff, read-only evidence path as the mobile report and requires a selector-only catalog. It has no fallback to inline evidence. Code 0 means the report was evaluated, not that it qualified. Code 3 means the result was withheld; code 1 means the report was unavailable. The JSON shows only coverage and freshness states when available, not player or game identities, paths, lines, hit counts, source text, or a prediction. It does not publish evidence, approve comparisons, contact providers, or replace a rights review.
+This uses the same exact-cutoff, read-only evidence path as the mobile report and requires a selector-only catalog. It has no fallback to inline evidence. Code 0 means the report was evaluated, not that it qualified. Code 3 means the result was withheld; code 1 means the report was unavailable. A market timestamp later than its own retrieval, or a present but invalid timestamp, makes the report unavailable without retrying an older line. The JSON shows only coverage and freshness states when available, not player or game identities, paths, lines, hit counts, source text, or a prediction. It does not publish evidence, approve comparisons, contact providers, or replace a rights review.
 
 ## Remaining gates
 
