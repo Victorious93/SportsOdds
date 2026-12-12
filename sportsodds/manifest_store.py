@@ -4,6 +4,7 @@ Only a trusted publisher with independently verified participation evidence
 may write here. Shape, chronology and integrity checks are not authorization
 or a guarantee that the upstream evidence is correct.
 """
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -153,15 +154,17 @@ class ManifestArchive:
         Exact replays of a previous insert are idempotent; conflicting
         content at the same timestamp is refused.
         """
-        return self._record(manifest, known_at=known_at, source_ref=source_ref,
-                            single_publication=False)
+        revision, _ = self._record(manifest, publication_time=lambda: known_at,
+                                   source_ref=source_ref, single_publication=False)
+        return revision
 
-    def record_admitted(self, manifest: CoverageManifest, *, known_at: datetime,
-                        source_ref: str, consent_db: sqlite3.Connection) -> int:
-        """Archive an admitted artifact while the publisher holds the consent writer lock."""
+    def record_admitted(self, manifest: CoverageManifest, *,
+                        publication_time: Callable[[], datetime], source_ref: str,
+                        consent_db: sqlite3.Connection) -> tuple[int, datetime]:
+        """Sample the authorized publication time only after acquiring the archive writer."""
         if not consent_db.in_transaction:
             raise ValueError("active consent transaction required")
-        return self._record(manifest, known_at=known_at, source_ref=source_ref,
+        return self._record(manifest, publication_time=publication_time, source_ref=source_ref,
                             single_publication=True, consent_db=consent_db)
 
     @contextmanager
@@ -183,20 +186,22 @@ class ManifestArchive:
             self._db.rollback()
             raise
 
-    def _record(self, manifest: CoverageManifest, *, known_at: datetime,
+    def _record(self, manifest: CoverageManifest, *, publication_time: Callable[[], datetime],
                 source_ref: str, single_publication: bool,
-                consent_db: sqlite3.Connection | None = None) -> int:
+                consent_db: sqlite3.Connection | None = None) -> tuple[int, datetime]:
         if self._read_only:
             raise ValueError("manifest archive is read-only")
         body = _body(manifest)
         if not _text(source_ref):
             raise ValueError("trusted source reference required")
-        stamp, cutoff = _time(known_at), _time(manifest.cutoff)
-        if stamp < _time(manifest.verified_at) or known_at > datetime.now(timezone.utc):
-            raise ValueError("invalid manifest knowledge timestamp")
-        digest = _digest(body, stamp, source_ref)
+        cutoff = _time(manifest.cutoff)
         key = (manifest.player_id, manifest.season, manifest.scope.value, cutoff)
         with self._write(consent_db) as db:
+            known_at = publication_time()
+            stamp = _time(known_at)
+            if stamp < _time(manifest.verified_at) or known_at > datetime.now(timezone.utc):
+                raise ValueError("invalid manifest knowledge timestamp")
+            digest = _digest(body, stamp, source_ref)
             prior_sport = db.execute(
                 "SELECT sport FROM coverage_manifest_revisions WHERE player_id=? LIMIT 1",
                 (manifest.player_id,),
@@ -230,7 +235,7 @@ class ManifestArchive:
                     VALUES (?,?,?,?,?,?,?,?,?)
                 """, (manifest.player_id, manifest.sport.value, manifest.season,
                        manifest.scope.value, cutoff, stamp, source_ref, body, digest)).lastrowid
-        return revision_id
+        return revision_id, known_at
 
     def read_revision(self, player_id: str, season: str, cutoff: datetime, *,
                       known_by: datetime, scope: Scope = Scope.ALL) -> ManifestRevision | None:

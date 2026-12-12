@@ -229,6 +229,39 @@ class ManifestImportTests(unittest.TestCase):
                     self.assertEqual(archive.read_revision("player", "2026", CUTOFF,
                                                            known_by=CUTOFF).revision_id, receipt.revision_id)
 
+    def test_archive_writer_wait_cannot_backdate_or_extend_approval(self):
+        for expired in (False, True):
+            with self.subTest(expired=expired), ManifestArchive() as archive:
+                self.now = CUTOFF - timedelta(minutes=10)
+                expires = CUTOFF + timedelta(minutes=2)
+                acquired_writer_at = expires if expired else CUTOFF + timedelta(minutes=1)
+                grant_id = f"lock-wait-{expired}"
+                body = self.approve(grant_id=grant_id, expires_at=expires)
+                publisher = ManifestPublisher(self.admission, archive, tenant_id="tenant",
+                                              trusted_source_ids=frozenset({SOURCE}))
+                write = archive._write
+
+                @contextlib.contextmanager
+                def after_writer_wait(consent_db):
+                    with write(consent_db) as db:
+                        self.now = acquired_writer_at
+                        yield db
+
+                with patch.object(archive, "_write", side_effect=after_writer_wait):
+                    if expired:
+                        with self.assertRaises(PublicationDenied):
+                            publisher.publish("authorized", grant_id, body)
+                    else:
+                        receipt = publisher.publish("authorized", grant_id, body)
+                        self.assertEqual(receipt.known_at, acquired_writer_at)
+                self.assertIsNone(archive.manifest_at("player", "2026", CUTOFF))
+                revision = archive.read_revision("player", "2026", CUTOFF, known_by=expires)
+                if expired:
+                    self.assertIsNone(revision)
+                else:
+                    self.assertEqual((revision.revision_id, revision.known_at),
+                                     (receipt.revision_id, acquired_writer_at))
+
     def test_nested_publication_cannot_use_uncommitted_consent(self):
         body = self.approve()
         with self.store._tx():

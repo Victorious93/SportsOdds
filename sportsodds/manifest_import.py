@@ -152,12 +152,15 @@ class ManifestPublisher:
                 for event in manifest.events
             ):
                 raise ValueError("evidence falls outside the source attestation")
-            # Hold the consent writer lock until publication has committed.
-            # For a combined database, the archive writes in this transaction.
-            with store._tx():
+            def publication_time() -> datetime:
                 known_at = self._admission.clock()
                 if not requested_at <= known_at < grant.expires_at:
                     raise ValueError("publication time outside admission window")
+                return known_at
+
+            # Hold the consent writer lock until publication has committed.
+            # For a combined database, the archive writes in this transaction.
+            with store._tx():
                 if store.db.execute("""
                     SELECT 1 FROM artifact_grants AS g
                     JOIN sessions AS s ON s.session_id = g.session_id AND s.tenant_id = g.tenant_id
@@ -169,8 +172,8 @@ class ManifestPublisher:
                     raise ValueError("coverage approval no longer current")
                 ref = (f"admitted:{grant.source_id}/{grant.revision}/{grant.asset_id}"
                        f"#sha256:{grant.sha256}")
-                revision = self._archive.record_admitted(
-                    manifest, known_at=known_at, source_ref=ref, consent_db=store.db)
+                revision, known_at = self._archive.record_admitted(
+                    manifest, publication_time=publication_time, source_ref=ref, consent_db=store.db)
         except (TypeError, ValueError, OverflowError, RecursionError, OSError, sqlite3.Error):
             raise PublicationDenied("coverage artifact not publishable") from None
         return PublishedManifest(revision, result.audit_id, known_at)
