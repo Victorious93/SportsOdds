@@ -71,6 +71,11 @@ def _body(manifest: CoverageManifest) -> str:
     return body
 
 
+def validate_archive_manifest(manifest: CoverageManifest) -> None:
+    """Check the archive's content and serialization rules without opening a database."""
+    _body(manifest)
+
+
 def _digest(body: str, known_at: str, source_ref: str) -> str:
     envelope = json.dumps([known_at, source_ref], ensure_ascii=True, separators=(",", ":"))
     return sha256((envelope + "\n" + body).encode("ascii")).hexdigest()
