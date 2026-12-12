@@ -247,6 +247,10 @@ def _ts(value: datetime) -> str:
     return value.astimezone(timezone.utc).isoformat(timespec="microseconds")
 
 
+def _valid_empty_news_note(note: object) -> bool:
+    return isinstance(note, str) and 1 <= len(note) <= 300 and bool(note.strip()) and note.isprintable()
+
+
 class Store:
     # Writable stores migrate before reading. Read-only replay instances may
     # carry an older schema; missing columns must not be taken as evidence.
@@ -704,8 +708,7 @@ class Store:
         with_items = {player for player, _, _, _ in items}
         for player, note in notes.items():
             if (player not in checked_players or player in with_items
-                    or not isinstance(note, str) or not note.strip() or not note.isprintable()
-                    or len(note) > 300):
+                    or not _valid_empty_news_note(note)):
                 raise ValueError("invalid no-material-news review")
         with self._tx():
             cur = self.db.execute(
@@ -743,8 +746,9 @@ class Store:
         """(review time, fetch_id, known time) from the same selected row."""
         reviewed = "n.empty_review_note IS NOT NULL OR " if self._empty_news_review else ""
         effective = "COALESCE(n.reviewed_at, f.retrieved_at)" if self._news_review_time else "f.retrieved_at"
+        note_column = "n.empty_review_note" if self._empty_news_review else "NULL"
         row = self.db.execute(
-            f"SELECT {effective} AS reviewed, f.fetch_id, f.retrieved_at FROM news_checks n "
+            f"SELECT {effective} AS reviewed, f.fetch_id, f.retrieved_at, {note_column} FROM news_checks n "
             "JOIN fetches f ON f.fetch_id = n.fetch_id "
             "WHERE n.player_id = ? AND f.retrieved_at <= ? "
             f"AND ({reviewed}EXISTS (SELECT 1 FROM news_items i "
@@ -759,12 +763,17 @@ class Store:
         if (reviewed_at.utcoffset() is None or known_at.utcoffset() is None
                 or not reviewed_at <= known_at <= as_of):
             raise ValueError("invalid stored news review chronology")
+        empty_note = row[3]
+        if empty_note is not None and not _valid_empty_news_note(empty_note):
+            raise ValueError("invalid stored no-material-news review")
         # Validate only the items belonging to this player and selected review.
         # An imported snapshot may contain an item that could not yet have been reviewed.
         for (published,) in self.db.execute(
             "SELECT published_at FROM news_items WHERE player_id = ? AND fetch_id = ?",
             (player_id, row[1]),
         ):
+            if empty_note is not None:
+                raise ValueError("stored no-material-news review contains an article")
             published_at = datetime.fromisoformat(published)
             if published_at.utcoffset() is None or published_at > reviewed_at:
                 raise ValueError("invalid stored news item chronology")
