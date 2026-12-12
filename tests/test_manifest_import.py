@@ -6,7 +6,9 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from hashlib import sha256
 import json
+import sqlite3
 import unittest
+from unittest.mock import patch
 
 from sportsodds import manifest_import as checker
 from sportsodds.artifacts import ArtifactAdmission, ArtifactGrant
@@ -178,6 +180,60 @@ class ManifestImportTests(unittest.TestCase):
         self.admission.revoke("tenant", "grant")
         with self.assertRaises(PublicationDenied):
             self.publisher.publish("authorized", "grant", body)
+        self.assertIsNone(self.archive.manifest_at("player", "2026", CUTOFF))
+
+
+    def test_publish_refuses_consent_withdrawn_after_byte_admission(self):
+        for revoke in (True, False):
+            with self.subTest(revoke=revoke):
+                grant_id = "grant-revoked" if revoke else "session-disabled"
+                body = self.approve(grant_id=grant_id)
+                admit = self.admission.admit
+
+                def admit_then_withdraw(*args, **kwargs):
+                    result = admit(*args, **kwargs)
+                    self.assertTrue(result.allowed)
+                    if revoke:
+                        self.assertTrue(self.admission.revoke("tenant", grant_id))
+                    else:
+                        self.store.save_session(Session("authorized", "tenant", frozenset(), False))
+                    return result
+
+                with patch.object(self.admission, "admit", side_effect=admit_then_withdraw):
+                    with self.assertRaises(PublicationDenied):
+                        self.publisher.publish("authorized", grant_id, body)
+                self.assertIsNone(self.archive.manifest_at("player", "2026", CUTOFF))
+
+    def test_publication_holds_the_consent_writer_for_combined_and_separate_files(self):
+        for combined in (True, False):
+            with self.subTest(combined=combined), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "store.sqlite"
+                archive_path = path if combined else Path(directory) / "archive.sqlite"
+                with contextlib.closing(Store(path)) as store, ManifestArchive(archive_path) as archive:
+                    store.save_session(Session("authorized", "tenant", frozenset(), True))
+                    self.admission = ArtifactAdmission(store, clock=lambda: self.now)
+                    publisher = ManifestPublisher(self.admission, archive, tenant_id="tenant",
+                                                  trusted_source_ids=frozenset({SOURCE}))
+                    body = self.approve()
+                    original_record = archive.record_admitted
+
+                    def checked_record(*args, **kwargs):
+                        self.assertTrue(store.db.in_transaction)
+                        with contextlib.closing(sqlite3.connect(path, timeout=0)) as other:
+                            with self.assertRaises(sqlite3.OperationalError):
+                                other.execute("BEGIN IMMEDIATE")
+                        return original_record(*args, **kwargs)
+
+                    with patch.object(archive, "record_admitted", side_effect=checked_record):
+                        receipt = publisher.publish("authorized", "grant", body)
+                    self.assertEqual(archive.read_revision("player", "2026", CUTOFF,
+                                                           known_by=CUTOFF).revision_id, receipt.revision_id)
+
+    def test_nested_publication_cannot_use_uncommitted_consent(self):
+        body = self.approve()
+        with self.store._tx():
+            with self.assertRaises(PublicationDenied):
+                self.publisher.publish("authorized", "grant", body)
         self.assertIsNone(self.archive.manifest_at("player", "2026", CUTOFF))
 
     def test_distinct_source_and_purpose_cannot_publish_coverage(self):

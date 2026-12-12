@@ -6,6 +6,7 @@ from hashlib import sha256
 import json
 import os
 import re
+import sqlite3
 import stat
 import sys
 
@@ -130,6 +131,9 @@ class ManifestPublisher:
         """
         if type(body) is not bytes or not 1 <= len(body) <= MAX_BYTES:
             raise PublicationDenied("invalid coverage artifact size or type")
+        store = self._admission.store
+        if store.db.in_transaction:
+            raise PublicationDenied("coverage publication requires its own authorization transaction")
         try:
             requested_at = self._admission.clock()
             result = self._admission.admit(self._tenant, session_id, grant_id, PURPOSE,
@@ -148,13 +152,26 @@ class ManifestPublisher:
                 for event in manifest.events
             ):
                 raise ValueError("evidence falls outside the source attestation")
-            known_at = self._admission.clock()
-            if not requested_at <= known_at < grant.expires_at:
-                raise ValueError("publication time outside admission window")
-            ref = (f"admitted:{grant.source_id}/{grant.revision}/{grant.asset_id}"
-                   f"#sha256:{grant.sha256}")
-            revision = self._archive.record_admitted(manifest, known_at=known_at, source_ref=ref)
-        except (TypeError, ValueError, OverflowError, RecursionError):
+            # Hold the consent writer lock until publication has committed.
+            # For a combined database, the archive writes in this transaction.
+            with store._tx():
+                known_at = self._admission.clock()
+                if not requested_at <= known_at < grant.expires_at:
+                    raise ValueError("publication time outside admission window")
+                if store.db.execute("""
+                    SELECT 1 FROM artifact_grants AS g
+                    JOIN sessions AS s ON s.session_id = g.session_id AND s.tenant_id = g.tenant_id
+                    WHERE g.grant_id = ? AND g.tenant_id = ? AND g.session_id = ?
+                      AND g.purpose = ? AND g.source_id = ? AND g.digest = ?
+                      AND g.revoked_at IS NULL AND s.enabled = 1
+                """, (grant.grant_id, self._tenant, session_id, PURPOSE,
+                      grant.source_id, grant.sha256)).fetchone() is None:
+                    raise ValueError("coverage approval no longer current")
+                ref = (f"admitted:{grant.source_id}/{grant.revision}/{grant.asset_id}"
+                       f"#sha256:{grant.sha256}")
+                revision = self._archive.record_admitted(
+                    manifest, known_at=known_at, source_ref=ref, consent_db=store.db)
+        except (TypeError, ValueError, OverflowError, RecursionError, OSError, sqlite3.Error):
             raise PublicationDenied("coverage artifact not publishable") from None
         return PublishedManifest(revision, result.audit_id, known_at)
 
