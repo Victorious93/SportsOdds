@@ -8,7 +8,7 @@ are new fetches, and reads take the most recent fetch per game.
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from .history import Observation, Sport
 from .policy import ProviderBudget
@@ -263,6 +263,25 @@ def _valid_availability_reason(reason: object) -> bool:
         isinstance(reason, str) and len(reason) <= 200
         and "\n" not in reason and "\r" not in reason
     )
+
+
+def _selected_statistic(value: object, retrieved: object, as_of: datetime) -> Decimal | None:
+    if not isinstance(retrieved, str):
+        raise ValueError("invalid stored statistic timestamp")
+    known = datetime.fromisoformat(retrieved)
+    if known.utcoffset() is None or known > as_of:
+        raise ValueError("invalid stored statistic timestamp")
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("invalid stored statistic value")
+    try:
+        parsed = Decimal(value)
+    except InvalidOperation:
+        raise ValueError("invalid stored statistic value") from None
+    if not parsed.is_finite():
+        raise ValueError("invalid stored statistic value")
+    return parsed
 
 
 class Store:
@@ -556,7 +575,7 @@ class Store:
         recorded with no value (for example, did not play).
         """
         row = self._latest("observations", "value", player_id, game_id, metric, as_of)
-        return None if row is None else (None if row[0] is None else Decimal(row[0]), row[2])
+        return None if row is None else (_selected_statistic(row[0], row[1], as_of), row[2])
 
     def record_participations(self, provider_id: str, source_ref: str, retrieved_at: datetime,
                               rows: list[tuple[str, str, str]]) -> int:
@@ -950,7 +969,7 @@ class Store:
         cutoff = _ts(as_of)
         rows = self.db.execute(
             """
-            SELECT g.game_id, g.scheduled_at, o.value, o.fetch_id
+            SELECT g.game_id, g.scheduled_at, o.value, o.fetch_id, f.retrieved_at
             FROM observations o
             JOIN fetches f ON f.fetch_id = o.fetch_id
             JOIN games g ON g.game_id = o.game_id
@@ -963,5 +982,5 @@ class Store:
                   AND (f2.retrieved_at > f.retrieved_at
                        OR (f2.retrieved_at = f.retrieved_at AND f2.fetch_id > f.fetch_id)))
             """, (player_id, metric, season, cutoff, cutoff, cutoff)).fetchall()
-        return [(Observation(gid, datetime.fromisoformat(at), None if v is None else Decimal(v)), fid)
-                for gid, at, v, fid in rows]
+        return [(Observation(gid, datetime.fromisoformat(at), _selected_statistic(v, retrieved, as_of)), fid)
+                for gid, at, v, fid, retrieved in rows]
