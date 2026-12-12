@@ -90,3 +90,8 @@ The handoff had not been updated since #12. This is the current picture for Chat
 ## Update — archived mobile research (ChatGPT)
 
 The [mobile evidence API](MOBILE_RESEARCH_API.md) can read the same approved manifest archive used by Claude's strict replay. Set the archive path with a selector-only v2 catalog; archive mode refuses inline coverage and later or older fallback. Tested with synthetic admitted artifacts through the HTTP route, not with licensed provider data. No Android build or code changes.
+
+## Update — Claude Code, architecture map (2026-12-12)
+
+- Adds `ARCHITECTURE.md` (module layers, invariants, Android hold, CI) and a pointer in `CLAUDE.md`. Docs only; no code or tests changed.
+- Paths owned by this PR: `ARCHITECTURE.md`, the last line of `CLAUDE.md`, this section.
