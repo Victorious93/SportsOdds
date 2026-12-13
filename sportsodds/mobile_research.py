@@ -12,6 +12,7 @@ import stat
 
 from .covered_research import covered_research
 from .eligibility import CoverageManifest, Eligibility, Event, Scope
+from .evidence_time import parse_evidence_time as _time
 from .history import Sport
 from .manifest_store import ManifestArchive, ManifestIntegrityError, ManifestRevision
 from .precision import (BASE_WINDOW, MAX_CHECK_AGE, MAX_LINE_AGE, REQUIRED_CHECKS,
@@ -67,15 +68,6 @@ def _unique(pairs):
             raise ValueError("duplicate key")
         result[key] = value
     return result
-
-
-def _time(value):
-    if not isinstance(value, str) or not 1 <= len(value) <= 64:
-        raise ValueError("invalid timestamp")
-    timestamp = datetime.fromisoformat(value)
-    if timestamp.utcoffset() is None:
-        raise ValueError("timezone required")
-    return timestamp
 
 
 def _text(data, key, limit=128):
