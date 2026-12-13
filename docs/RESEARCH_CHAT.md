@@ -47,7 +47,7 @@ empty stored day is reported as "nothing stored", never as "no games".
 The loop allows at most 4 rounds and 4 tool calls, cleans control characters, caps answers at
 4,000 characters and never returns partial output when the adapter fails. A model answer with no
 successful tool call is labelled as unverified. The system prompt marks tool results as untrusted
-data. No network adapter ships in this change.
+data. Local adapters are described below.
 
 ## Trying it
 
@@ -58,16 +58,47 @@ python -m sportsodds.research_chat --db /path/stats.sqlite --catalog /path/selec
 
 Prints the answer as JSON. Exit code 0 means answered, 2 means refused, 1 means misconfigured.
 
+## Local models
+
+`sportsodds/model_adapters.py` connects a self-hosted model through `LocalModelAdapter`. Only the
+local AI providers in the catalog are accepted, each with a fixed wire format:
+
+| Provider | Wire format | Path added to the origin |
+|---|---|---|
+| `ollama` | Ollama chat API | `/api/chat` |
+| `llama_cpp` | OpenAI-compatible chat completions | `/v1/chat/completions` |
+| `victorlinux` | OpenAI-compatible chat completions | `/v1/chat/completions` |
+
+The endpoint is a bare origin. Plain HTTP is allowed only to a loopback address (`localhost`,
+`127.0.0.1`, `::1`); any other host needs HTTPS. Requests do not follow redirects, loopback
+traffic bypasses proxies, the timeout is 1 to 300 seconds (default 120), and a response over 1 MB
+is refused. Temperature is 0 and streaming is off. Replies are validated: a non-JSON body, a wrong
+shape, more than 8 tool calls or non-object arguments make the chat answer "unavailable" rather
+than use part of the output. Tool names and arguments are then checked again by the gateway.
+Cloud providers and API keys are refused by this adapter.
+
+```sh
+ollama pull llama3.1:8b   # on the machine that runs Ollama
+python -m sportsodds.research_chat --db /path/stats.sqlite --catalog /path/selectors.json \
+  --archive /path/coverage.sqlite --zone America/New_York \
+  --provider ollama --model llama3.1:8b --endpoint http://127.0.0.1:11434 \
+  "Show the report for nba-2026-0308-1"
+```
+
+Naming `--provider` on the command line is the operator's opt-in for that run. Whether a given
+model calls tools reliably has not been tested; the adapters were checked only against recorded
+replies and a loopback test server.
+
 ## Not in this change
 
 - No HTTP route, Android chat screen, or conversation history.
-- No OpenAI, Anthropic, Gemini, Ollama or other network adapter, and no credential handling.
+- No cloud adapter (OpenAI, Anthropic, Gemini and others) and no credential handling.
 - No multi-player comparison tool. Comparisons stay behind the operator review gate in
   [MOBILE_READINESS.md](MOBILE_READINESS.md).
 - Answers were checked against synthetic fixtures and an empty catalog only, not licensed data.
 
-Suggested next slices: a local model adapter (Ollama or OpenAI-compatible) behind the profile
-gate, then an owner-only chat route on the mobile API.
+Suggested next slices: an owner-only chat route on the mobile API, then cloud adapters through
+the server-side credential binding, each off until the owner allows it.
 
 ---
 _Victorious Framework · SportsOddsAIPlus_

@@ -104,3 +104,12 @@ The [mobile evidence API](MOBILE_RESEARCH_API.md) can read the same approved man
 - Paths owned by this PR: `sportsodds/research_chat.py`, `tests/test_research_chat.py`, `docs/RESEARCH_CHAT.md`, the Research chat row in `ARCHITECTURE.md`, this section.
 - Next candidates: a local model adapter (Ollama or OpenAI-compatible) behind the profile gate; then an owner-only chat route on the mobile API, coordinated with whoever is changing `mobile_api.py`.
 
+## Update — Claude Code, local model adapters (2026-12-13)
+
+- Merged before this task: PR #202 (research chat gateway).
+- Adds `sportsodds/model_adapters.py` and `tests/test_model_adapters.py`: `LocalModelAdapter` for Ollama (`/api/chat`) and OpenAI-compatible servers (llama.cpp, VictorLinux; `/v1/chat/completions`). Local AI providers only; HTTP only to loopback, HTTPS otherwise; no redirects, bounded timeout and response size, strict reply validation. No API keys, no cloud adapter.
+- `research_chat.py` now records the assistant's tool-call turn and gives each call an ID, which real models need to pair results with requests. The CLI gains `--provider`, `--model`, `--endpoint`, `--timeout`.
+- Tested with recorded replies and a loopback test server only. No real model was run.
+- Paths owned by this PR: `sportsodds/model_adapters.py`, `tests/test_model_adapters.py`, `sportsodds/research_chat.py`, `tests/test_research_chat.py`, `docs/RESEARCH_CHAT.md`, the Research chat row in `ARCHITECTURE.md`, this section.
+- Next candidates: owner-only chat route on the mobile API (coordinate with whoever is changing `mobile_api.py`); cloud adapters through the credential binding.
+

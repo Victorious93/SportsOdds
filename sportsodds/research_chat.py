@@ -138,6 +138,7 @@ class ToolResult:
 class ToolCall:
     name: str
     arguments: Mapping[str, Any] = field(default_factory=dict)
+    call_id: str | None = None  # set by the chat loop when the responder gives none
 
 
 @dataclass(frozen=True)
@@ -145,6 +146,8 @@ class Message:
     role: str  # "system", "user", "assistant" or "tool"
     content: str
     tool_name: str | None = None
+    call_id: str | None = None  # on a tool message: the call it answers
+    tool_calls: tuple[ToolCall, ...] = ()  # on an assistant message: the calls it made
 
 
 @dataclass(frozen=True)
@@ -402,16 +405,20 @@ class ResearchChat:
                     return self._refuse("tool_limit",
                                         "That question needs more lookups than allowed. "
                                         "Ask about one day or one report at a time.", calls)
-                for tool_call in turn.tool_calls:
-                    if not isinstance(tool_call, ToolCall):
-                        return self._refuse("responder_unavailable",
-                                            "The research assistant is unavailable right now.",
-                                            calls)
+                if not all(isinstance(c, ToolCall) for c in turn.tool_calls):
+                    return self._refuse("responder_unavailable",
+                                        "The research assistant is unavailable right now.", calls)
+                # Give every call a local ID so a model can pair results with requests.
+                planned = tuple(ToolCall(c.name, c.arguments, f"call_{calls + i + 1}")
+                                for i, c in enumerate(turn.tool_calls))
+                messages.append(Message("assistant", "", tool_calls=planned))
+                for tool_call in planned:
                     calls += 1
                     result = self._gateway.call(tool_call)
                     if result.ok:
                         citations.extend(result.citations)
-                    messages.append(Message("tool", result.as_message_content(), result.name))
+                    messages.append(Message("tool", result.as_message_content(), result.name,
+                                            call_id=tool_call.call_id))
                 continue
             text = _clean(turn.text, MAX_ANSWER_CHARS)
             if text is None:
@@ -526,19 +533,36 @@ def _phrase_report(data: Mapping[str, Any]) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m sportsodds.research_chat",
-        description="Ask the model-free research assistant about stored evidence.")
+        description="Ask the research assistant about stored evidence.")
     parser.add_argument("--db", required=True, help="Stored schedule and statistics database")
     parser.add_argument("--catalog", help="Selector-only research catalog (JSON)")
     parser.add_argument("--archive", help="Coverage archive database")
     parser.add_argument("--zone", default="UTC", help="IANA timezone for schedule days")
+    parser.add_argument("--provider", choices=("ollama", "llama_cpp", "victorlinux"),
+                        help="Use a self-hosted model instead of the model-free responder")
+    parser.add_argument("--model", help="Model ID on that server, e.g. llama3.1:8b")
+    parser.add_argument("--endpoint", help="Model server origin, e.g. http://127.0.0.1:11434")
+    parser.add_argument("--timeout", type=float, default=120, help="Model timeout in seconds")
     parser.add_argument("question")
     args = parser.parse_args(argv)
     try:
         gateway = ToolGateway(ChatSources(args.db, args.catalog, args.archive, args.zone))
+        if args.provider is None:
+            if args.model or args.endpoint:
+                raise ValueError("--model and --endpoint need --provider")
+            chat = ResearchChat(gateway)
+        else:
+            from .model_adapters import LocalModelAdapter  # avoids an import cycle
+            if not args.model or not args.endpoint:
+                raise ValueError("--provider needs --model and --endpoint")
+            # Naming a local provider on the command line is the operator's opt-in.
+            profile = ModelProfile(args.provider, args.model, enabled=True)
+            adapter = LocalModelAdapter(profile, args.endpoint, timeout=args.timeout)
+            chat = ResearchChat(gateway, adapter, profile=profile)
     except ValueError as exc:
         print(json.dumps({"error": str(exc)}), file=sys.stderr)
         return 1
-    answer = ResearchChat(gateway).ask(args.question)
+    answer = chat.ask(args.question)
     print(json.dumps(answer.to_dict(), indent=2, sort_keys=True))
     return 2 if answer.refused else 0
 
