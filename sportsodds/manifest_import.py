@@ -12,6 +12,7 @@ import sys
 
 from .artifacts import ArtifactAdmission
 from .eligibility import CoverageManifest, Eligibility, Event, Scope, assemble_window
+from .evidence_time import parse_evidence_time as _timestamp
 from .history import Sport
 from .manifest_store import ManifestArchive, validate_archive_manifest
 
@@ -53,15 +54,6 @@ def _text(value):
             or any(ord(c) < 32 or ord(c) == 127 for c in value)):
         raise ValueError("invalid source text")
     return value
-
-
-def _timestamp(value):
-    if not isinstance(value, str) or len(value) > 64:
-        raise ValueError("invalid timestamp")
-    ts = datetime.fromisoformat(value)
-    if ts.utcoffset() is None:
-        raise ValueError("timestamp must include an offset")
-    return ts
 
 
 def _parse(body: bytes) -> CoverageManifest:
