@@ -142,6 +142,66 @@ class MobileApiTest(unittest.TestCase):
                 self.assertEqual(result.headers["Cache-Control"], "no-store")
                 self.assertNotIn("games", result.json())
 
+
+    def test_chat_is_opt_in_and_remains_owner_only(self):
+        route = "/v1/research-chat"
+        question = {"question": "NBA games today"}
+        self.assertEqual(self.client.post(route, headers=self.headers, json=question).status_code, 404)
+        with TestClient(create_app(self.path, self.token, clock=self.clock, research_chat_enabled=True)) as client:
+            self.assertEqual(client.post(route, content=b"x" * 5000).status_code, 401)
+            self.assertEqual(client.post(route, headers=list(self.headers.items()) * 2, json=question).status_code, 401)
+            self.assertEqual(client.get(route, headers=self.headers).status_code, 405)
+            before = self.path.read_bytes()
+            answer = client.post(route, headers=self.headers, json=question)
+            self.assertEqual(answer.status_code, 200)
+            self.assertEqual(answer.headers["Cache-Control"], "no-store")
+            body = answer.json()
+            self.assertEqual(body["mode"], "stored_evidence")
+            self.assertEqual(body["responder"], "deterministic")
+            self.assertFalse(body["live_verified"])
+            self.assertTrue(body["grounded"])
+            self.assertIn("Away at Home (g1)", body["text"])
+            self.assertEqual(body["citations"], [{"source": "stored_schedule", "day": "2026-01-02"}])
+            self.assertEqual(self.path.read_bytes(), before)
+
+    def test_chat_validation_refuses_unknown_duplicate_and_oversized_requests(self):
+        secret = "SENTINEL-QUESTION-DO-NOT-REFLECT"
+        packets = (
+            ("", "application/json", ('{"question":"%s","scope":"another-owner"}' % secret).encode(), 422),
+            ("", "application/json", ('{"question":"%s","question":"NBA games today"}' % secret).encode(), 422),
+            ("", "application/json", b'{"question":42}', 422),
+            ("", "application/json", b'{"question":"\\ud800"}', 422),
+            ("", "application/json", b"[" * 1100 + b"0" + b"]" * 1100, 422),
+            ("", "application/json", b'{"question":"  "}', 422),
+            ("", "application/json", b'{"question":"' + b'x' * 501 + b'"}', 422),
+            ("", "application/json", secret.encode() * 250, 413),
+            ("", "text/plain", secret.encode(), 415),
+            ("?question=" + secret, "application/json", b'{"question":"NBA games today"}', 400),
+        )
+        with TestClient(create_app(self.path, self.token, clock=self.clock, research_chat_enabled=True)) as client:
+            for query, media_type, body, status in packets:
+                with self.subTest(status=status, size=len(body)):
+                    result = client.post("/v1/research-chat" + query, content=body,
+                                         headers={**self.headers, "Content-Type": media_type})
+                    self.assertEqual(result.status_code, status)
+                    self.assertEqual(result.headers["Cache-Control"], "no-store")
+                    self.assertNotIn(secret, result.text)
+
+    def test_chat_honors_live_owner_revocation_and_never_actuates_a_wager(self):
+        self.set_file_token(self.token)
+        with TestClient(create_app(self.path, token_file=self.token_file(), clock=self.clock,
+                                   research_chat_enabled=True)) as client:
+            route = "/v1/research-chat"
+            refused = client.post(route, headers=self.headers, json={"question": "Place a bet for me"})
+            self.assertEqual(refused.status_code, 200)
+            self.assertEqual(refused.headers["Cache-Control"], "no-store")
+            self.assertEqual(refused.json()["refused"], "out_of_scope")
+            self.assertEqual(refused.json()["tool_calls"], 0)
+            self.token_file().unlink()
+            revoked = client.post(route, headers=self.headers, json={"question": "games today"})
+            self.assertEqual(revoked.status_code, 401)
+            self.assertEqual(revoked.headers["Cache-Control"], "no-store")
+
     def test_fails_startup_without_token(self):
         with self.assertRaises(ValueError):
             create_app(self.path, "")
