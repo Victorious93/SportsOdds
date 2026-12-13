@@ -11,7 +11,7 @@ import stat
 import sys
 
 from .artifacts import ArtifactAdmission
-from .eligibility import CoverageManifest, Eligibility, Event, Scope
+from .eligibility import CoverageManifest, Eligibility, Event, Scope, assemble_window
 from .history import Sport
 from .manifest_store import ManifestArchive, validate_archive_manifest
 
@@ -83,20 +83,27 @@ def _parse(body: bytes) -> CoverageManifest:
                             _timestamp(data["verified_at"]), data["universe_complete"])
 
 
-def preview_coverage_manifest(body: bytes) -> dict:
+def preview_coverage_manifest(body: bytes, *, include_window: bool = False) -> dict:
     """Validate archive shape and fingerprint bytes, without approval or publication."""
     try:
         if type(body) is not bytes or not 1 <= len(body) <= MAX_BYTES:
             raise ValueError("invalid size or type")
         manifest = _parse(body)
         validate_archive_manifest(manifest)
+        window = assemble_window(manifest, "_manifest_preview", ()) if include_window else None
     except (TypeError, ValueError, OverflowError, RecursionError):
         raise PublicationDenied("Invalid offline coverage manifest") from None
-    return {
+    result = {
         "status": "shape_valid_not_approved",
         "sha256": sha256(body).hexdigest(),
         "event_count": len(manifest.events),
     }
+    if window is not None:
+        result["claimed_window"] = {
+            "status": "unambiguous_from_claims" if window.eligibility_complete else "withheld",
+            "selected_candidate_count": len(window.expected_game_ids),
+        }
+    return result
 
 
 @dataclass(frozen=True)
@@ -181,6 +188,7 @@ class ManifestPublisher:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Check a saved coverage manifest without approving it.")
+    parser.add_argument("--window", action="store_true", help="Summarize the candidate window from manifest claims only")
     parser.add_argument("file", help="Local offline coverage manifest JSON")
     args = parser.parse_args(argv)
     try:
@@ -188,7 +196,7 @@ def main(argv=None) -> int:
         with os.fdopen(os.open(args.file, flags), "rb") as stream:
             if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
                 raise OSError("not a regular file")
-            result = preview_coverage_manifest(stream.read(MAX_BYTES + 1))
+            result = preview_coverage_manifest(stream.read(MAX_BYTES + 1), include_window=args.window)
     except (OSError, ValueError):
         print("Offline coverage manifest unavailable", file=sys.stderr)
         return 1
