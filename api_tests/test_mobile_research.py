@@ -98,6 +98,7 @@ class MobileResearchTest(TestCase):
                          "This is not a live result or a forecast.")
         self.assertEqual(d["line"], "5.0")
         self.assertEqual(len(d["provenance"]["line_and_stat_fetch_ids"]), 16)
+        self.assertIn(d["provenance"]["line_fetch_id"], d["provenance"]["line_and_stat_fetch_ids"])
         self.assertEqual(len(d["provenance"]["context_checked_at"]), 4)
         self.assertEqual(d["evidence_freshness"], {
             name: "within_window" for name in ("line", "injury", "availability", "matchup", "news")
