@@ -236,7 +236,7 @@ internal object ScheduleClient {
         if (row == null) return null
 
         fun answer(key: String): String? = (row.opt(key) as? String)?.takeIf { text ->
-            text.length in 1..280 && text.isNotBlank() && text.none { it.isISOControl() }
+            text.length in 1..280 && text.isNotBlank() && text.none { Character.isISOControl(it) }
         }
 
         return GuidedAnswers(
@@ -318,7 +318,7 @@ internal object ScheduleClient {
         require(result.opt("mode") == "stored_evidence" && result.opt("live_verified") == false)
         require(result.opt("responder") == "deterministic")
         val text = requireNotNull(result.opt("text") as? String)
-        require(text.isNotBlank() && text.codePointCount(0, text.length) <= 4_000)
+        require(text.isNotBlank() && Character.codePointCount(text, 0, text.length) <= 4_000)
         require(text.none { it.isISOControl() && it != '\n' && it != '\t' })
         val grounded = requireNotNull(result.opt("grounded") as? Boolean)
         val toolCalls = requireNotNull(result.opt("tool_calls") as? Int)
@@ -329,7 +329,7 @@ internal object ScheduleClient {
             is String -> { require(value.isNotBlank() && value.length <= 40); true }
             else -> throw IllegalArgumentException("Invalid stored chat refusal")
         }
-        require(citations.length() == if (grounded) 1 else 0)
+        require(citations.length() == (if (grounded) 1 else 0))
         require(!grounded || (!refused && toolCalls == 1))
         val citation = if (!grounded) null else chatCitation(citations.getJSONObject(0))
         return ResearchChatAnswer(text, citation, grounded, refused)
@@ -355,7 +355,7 @@ internal object ScheduleClient {
                 require(values.length() in 1..128)
                 List(values.length()) { evidenceId(values.get(it)) }
             }
-            require(row.length() == if (ids.isEmpty()) 3 else 4)
+            require(row.length() == (if (ids.isEmpty()) 3 else 4))
             val suffix = if (ids.isEmpty()) "" else " · evidence ${ids.joinToString(", ")}"
             "Source: saved report $game · cutoff $cutoff$suffix"
         }
