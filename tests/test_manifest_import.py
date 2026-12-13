@@ -77,6 +77,28 @@ class ManifestImportTests(unittest.TestCase):
         })
         self.assertNotEqual(checker.preview_coverage_manifest(body + b" ")["sha256"], value["sha256"])
 
+    def test_optional_window_reports_only_redacted_manifest_claims(self):
+        def window(payload):
+            result = checker.preview_coverage_manifest(json.dumps(payload).encode(), include_window=True)
+            self.assertEqual(result["status"], "shape_valid_not_approved")
+            return result["claimed_window"]
+
+        self.assertEqual(window(self.payload),
+                         {"status": "unambiguous_from_claims", "selected_candidate_count": 15})
+        self.assertEqual(window(self.payload | {"events": self.events[:-1]}),
+                         {"status": "withheld", "selected_candidate_count": 14})
+        self.assertEqual(window(self.payload | {"universe_complete": False})["status"], "withheld")
+        newest = self.events[0] | {"game_id": "unknown-new", "status": "unknown"}
+        self.assertEqual(window(self.payload | {"events": self.events + [newest]})["status"], "withheld")
+        older = CUTOFF - timedelta(days=16)
+        old = newest | {"game_id": "unknown-old", "scheduled_at": older.isoformat(),
+                        "known_at": (older + timedelta(hours=4)).isoformat()}
+        self.assertEqual(window(self.payload | {"events": self.events + [old]})["status"],
+                         "unambiguous_from_claims")
+        tied = self.events[-1] | {"game_id": "tied-game"}
+        self.assertEqual(window(self.payload | {"events": self.events + [tied]}),
+                         {"status": "withheld", "selected_candidate_count": 14})
+
     def test_preview_rejects_invalid_structure_and_archive_rules(self):
         for variant in (self.payload | {"scope": "starts"},
                         self.payload | {"events": self.events + self.events[:1]},
@@ -93,9 +115,11 @@ class ManifestImportTests(unittest.TestCase):
             path.write_text(json.dumps(self.payload))
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                self.assertEqual(checker.main([str(path)]), 0)
+                self.assertEqual(checker.main(["--window", str(path)]), 0)
                 self.assertEqual(checker.main([str(path.with_name("missing"))]), 1)
             self.assertEqual(json.loads(out.getvalue())["status"], "shape_valid_not_approved")
+            self.assertEqual(json.loads(out.getvalue())["claimed_window"]["selected_candidate_count"], 15)
+            self.assertNotIn("history-", out.getvalue())
             self.assertNotIn("fixture:", out.getvalue())
             self.assertEqual(err.getvalue().strip(), "Offline coverage manifest unavailable")
             self.assertEqual(list(Path(directory).iterdir()), [path])
