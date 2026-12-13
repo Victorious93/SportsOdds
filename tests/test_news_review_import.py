@@ -59,6 +59,27 @@ class ReviewedNewsImportTest(TestCase):
             self.publisher.publish("operator", "grant2", body)
         self.assertEqual(self.store.db.execute("SELECT count(*) FROM news_checks").fetchone(), (1,))
 
+    def test_selected_noncanonical_timestamp_cannot_outrank_a_newer_review(self):
+        latest = self.store.record_news(
+            SOURCE_ID, "newer", NOW, ["p1"], [],
+            reviewed_empty={"p1": "Synthetic newer review"}, reviewed_at=REVIEWED,
+        )
+        self.assertEqual(self.store.latest_news_evidence("p1", NOW), (REVIEWED, latest))
+
+        # An imported non-UTC string for 07:10 UTC sorts ahead of the real
+        # newest review at 07:18 UTC, despite representing an earlier instant.
+        with self.store._tx():
+            imported = self.store.db.execute(
+                "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
+                (SOURCE_ID, "legacy-import", NOW.isoformat(timespec="microseconds")),
+            ).lastrowid
+            self.store.db.execute(
+                "INSERT INTO news_checks (player_id, fetch_id, empty_review_note, reviewed_at) VALUES (?, ?, ?, ?)",
+                ("p1", imported, "Synthetic older review", "2026-12-09T08:10:00.000000+01:00"),
+            )
+        with self.assertRaisesRegex(ValueError, "invalid stored news review chronology"):
+            self.store.latest_news_evidence("p1", NOW)
+
     def test_publication_requires_committed_grant_and_its_own_transaction(self):
         body = self.body()
         with self.store._tx():
