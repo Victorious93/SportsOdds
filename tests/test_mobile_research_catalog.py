@@ -1,13 +1,15 @@
 """Offline safety checks for the operator-owned research catalog."""
 from datetime import datetime, timezone
+import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from sportsodds.mobile_research import list_registered_research
+from sportsodds.mobile_research import ResearchUnavailable, list_registered_research, read_research
 
 
 class CatalogFileTests(unittest.TestCase):
@@ -18,6 +20,38 @@ class CatalogFileTests(unittest.TestCase):
             result = list_registered_research(catalog, datetime.now(timezone.utc),
                                               archive_path=Path(folder) / "archive.sqlite")
             self.assertEqual(result["reports"], [])
+
+    def test_cutoff_precision_cannot_round_future_report_into_index_or_lookup(self):
+        now = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            catalog = root / "catalog.json"
+            archive = root / "unopened.sqlite"
+            raw = {"cutoff": "2026-12-13T07:00:00.000000-05:00", "sport": "NFL",
+                   "scope": "all", "season": "2026", "player_id": "fixture-player",
+                   "metric": "passing_yards", "direction": "higher"}
+
+            def write(stamp):
+                catalog.write_text(json.dumps({"version": 2, "reports": {
+                    "synthetic-game": dict(raw, cutoff=stamp),
+                }}), encoding="utf-8")
+
+            write(raw["cutoff"])
+            result = list_registered_research(catalog, now, archive_path=archive)
+            self.assertEqual([entry["game_id"] for entry in result["reports"]], ["synthetic-game"])
+            write("2026-12-13T12:00:00.000001Z")
+            self.assertEqual(list_registered_research(catalog, now, archive_path=archive)["reports"], [])
+            for invalid in ("2026-12-13T12:00:00.0000009Z", "2026-12-13T11:00:00+00:60",
+                            "2026-12-13 12:00:00+00:00"):
+                with self.subTest(stamp=invalid):
+                    write(invalid)
+                    with self.assertRaisesRegex(ResearchUnavailable, "^Stored research index unavailable$"):
+                        list_registered_research(catalog, now, archive_path=archive)
+                    with patch("sportsodds.mobile_research.ManifestArchive") as opener:
+                        with self.assertRaisesRegex(ResearchUnavailable, "^Stored research unavailable$"):
+                            read_research(root / "store.sqlite", catalog, "synthetic-game", now,
+                                          archive_path=archive)
+                        opener.assert_not_called()
 
     @unittest.skipUnless(hasattr(os, "mkfifo") and hasattr(os, "O_NONBLOCK"), "POSIX FIFO required")
     def test_nonregular_catalog_is_unavailable_without_waiting_for_a_writer(self):
