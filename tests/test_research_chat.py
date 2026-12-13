@@ -239,6 +239,37 @@ class ModelChatTests(unittest.TestCase):
         self.assertEqual(json.loads(messages[-1].content)["data"]["game_id"], REPORT["game_id"])
         self.assertIs(tools, TOOLS)
 
+
+    def test_citation_does_not_let_model_invent_news(self):
+        model = ScriptedModel(
+            ModelTurn(tool_calls=(ToolCall("stored_report", {"game_id": REPORT["game_id"]}),)),
+            ModelTurn(text="Breaking news: p1 is injured and ruled out."))
+        answer = ResearchChat(self.gateway, model, profile=LOCAL).ask("What does the saved report say?")
+        self.assertTrue(answer.grounded)
+        self.assertIn("14 hits in 15 eligible games", answer.text)
+        self.assertNotIn("ruled out", answer.text)
+        self.assertEqual([c.source for c in answer.citations], ["stored_report"])
+
+    def test_last_failed_lookup_does_not_borrow_an_older_citation(self):
+        model = ScriptedModel(
+            ModelTurn(tool_calls=(ToolCall("stored_report_index"),)),
+            ModelTurn(tool_calls=(ToolCall("stored_report", {"game_id": "nba-2099-1"}),)),
+            ModelTurn(text="That report has verified news."))
+        answer = ResearchChat(self.gateway, model, profile=LOCAL).ask("report for nba-2099-1")
+        self.assertEqual(answer.refused, "no_stored_evidence")
+        self.assertFalse(answer.grounded)
+        self.assertEqual(answer.citations, ())
+        self.assertNotIn("verified news", answer.text)
+
+    def test_requested_report_id_cannot_be_replaced_by_another(self):
+        model = ScriptedModel(
+            ModelTurn(tool_calls=(ToolCall("stored_report", {"game_id": REPORT["game_id"]}),)),
+            ModelTurn(text="These numbers apply to the requested game."))
+        answer = ResearchChat(self.gateway, model, profile=LOCAL).ask("report for nba-2099-1")
+        self.assertEqual(answer.refused, "no_stored_evidence")
+        self.assertFalse(answer.grounded)
+        self.assertEqual(answer.citations, ())
+
     def test_model_without_saved_evidence_cannot_return_claims(self):
         model = ScriptedModel(ModelTurn(text="LeBron averages 40 points."))
         answer = ResearchChat(self.gateway, model, profile=LOCAL).ask("Stats?")
