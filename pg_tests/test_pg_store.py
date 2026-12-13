@@ -8,6 +8,7 @@ PGUSER, PGPASSWORD); see test_pg_schema_live for the skip and
 SPORTSODDS_REQUIRE_PG rules.
 """
 import atexit
+import hashlib
 from datetime import datetime, timezone
 import importlib
 import os
@@ -28,16 +29,31 @@ except ImportError:
     HAVE_DRIVER = False
 AVAILABLE = bool(os.environ.get("PGHOST")) and shutil.which("psql") is not None and HAVE_DRIVER
 
-# Suites that exercise only the core Store API. Modules that add their own
-# SQLite tables or triggers (reference, artifacts, checkpoints, the nflverse and
-# Odds API importers, manifest and news review imports) or use the SQLite
-# backup API are step 4 of docs/POSTGRES.md and are not listed yet.
+# Suites that run on the store and its module tables. Not listed yet (see
+# docs/POSTGRES.md): suites that also need manifest_store's own SQLite archive
+# or the SQLite backup API (test_manifest_import, test_nfl_pipeline,
+# test_nba_mlb_pipeline, test_comparison), and test_mobile_schedule, whose
+# module opens its own SQLite file.
 SHARED_SUITES = (
     "test_store", "test_alerts", "test_availability", "test_backtest", "test_calibration",
     "test_context", "test_covered_research", "test_ingest", "test_manifest_store",
     "test_operations", "test_participation", "test_report", "test_research_chat", "test_roles",
     "test_stat_import", "test_strict_replay", "test_universe",
+    "test_approved_stat_batch", "test_artifacts", "test_chadwick_import", "test_checkpoints",
+    "test_news_review_import", "test_nflverse_injuries",
+    "test_nflverse_rosters", "test_nflverse_schedule", "test_nflverse_stats",
+    "test_odds_api_nfl", "test_reference", "test_reference_dispatch",
 )
+
+# Tests in the shared suites that check SQLite itself, skipped here by name.
+SQLITE_ONLY = {
+    "test_odds_api_nfl.ImportTests.test_legacy_odds_snapshot_is_not_assumed_fresh":
+        "upgrades a SQLite file written by an older schema",
+    "test_context.NewsStoreTests.test_legacy_empty_checks_do_not_qualify_after_upgrade":
+        "upgrades a SQLite file written by an older schema",
+    "test_research_chat.StoredSnapshotIntegrationTests.test_cli_answers_from_stored_schedule":
+        "the chat CLI reads its schedule through mobile_schedule, which opens SQLite",
+}
 
 DATABASE = "sportsodds_store_" + secrets.token_hex(6)
 _opened = []
@@ -91,9 +107,12 @@ def open_store(schema: str | None = None):
 
 
 def _factory(path=":memory:", *args, **kwargs):
-    if path != ":memory:":
-        raise unittest.SkipTest("file-backed SQLite store")
-    return open_store()
+    # An in-memory store gets a fresh schema. A file path maps to a fixed
+    # schema, so a test that closes and reopens the same file sees its data.
+    if path == ":memory:":
+        return open_store()
+    digest = hashlib.sha256(str(Path(path).resolve()).encode()).hexdigest()[:16]
+    return open_store("f_" + digest)
 
 
 def load_tests(loader, standard_tests, pattern):
@@ -104,8 +123,21 @@ def load_tests(loader, standard_tests, pattern):
     for name in SHARED_SUITES:
         module = importlib.import_module(name)
         module.Store = _factory
-        suite.addTests(loader.loadTestsFromModule(module))
+        for test in _flatten(loader.loadTestsFromModule(module)):
+            reason = SQLITE_ONLY.get(test.id())
+            if reason is not None:
+                name = test._testMethodName
+                setattr(test, name, unittest.skip(reason)(getattr(test, name)))
+            suite.addTest(test)
     return suite
+
+
+def _flatten(suite):
+    for item in suite:
+        if isinstance(item, unittest.TestSuite):
+            yield from _flatten(item)
+        else:
+            yield item
 
 
 class PostgresOnlyTests(unittest.TestCase):

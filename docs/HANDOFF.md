@@ -128,3 +128,11 @@ The [mobile evidence API](MOBILE_RESEARCH_API.md) can read the same approved man
 - Open: step 4 (modules with their own SQLite tables, listed in [POSTGRES.md](POSTGRES.md)) and step 5 (data copy). Nothing uses PostgreSQL by default; the API and CLI still open SQLite.
 - Paths owned by this PR: `sportsodds/pg_store.py`, `requirements-postgres.txt`, `tests/test_pg_store_sql.py`, `pg_tests/test_pg_store.py`, the `line_universe` GROUP BY line in `sportsodds/store.py`, the `postgres-schema` job in `.github/workflows/ci.yml`, `docs/POSTGRES.md`, the Store row, CI section and open-items line in `ARCHITECTURE.md`, this section.
 
+## Update — Claude Code, PostgreSQL module tables (2026-12-13)
+
+- Stacked on the store backend PR (#221). `pg_schema` version 2 adds the tables that `reference`, `artifacts` and `checkpoints` create on first use, with their immutability triggers and SQLite's messages. Reapplying it upgrades a version 1 database.
+- `pg_store` treats those modules' SQLite `CREATE ... IF NOT EXISTS` statements as satisfied and refuses any other, and adds `RETURNING` for `artifact_admission_audit`.
+- `news_review_import` and `stat_import`: the `grant`/`session` table aliases in one query each are now `g`/`s` (`grant` is reserved in PostgreSQL). SQLite behaviour is unchanged.
+- Tests: the parity tests read the modules' DDL from their source. The PostgreSQL run grows to 29 suites (266 tests). Three SQLite-only tests are skipped by name there, with reasons. A store file path now maps to a fixed schema, so reopen tests run.
+- Open: standalone SQLite stores (`manifest_store`, `jobs`, `pacing`, `mobile_schedule`, `mobile_research`) and the data copy, listed in [POSTGRES.md](POSTGRES.md).
+- Paths owned by this PR: `sportsodds/pg_schema.py`, `sportsodds/pg_store.py`, the alias lines in `sportsodds/news_review_import.py` and `sportsodds/stat_import.py`, `tests/test_pg_schema.py`, `tests/test_pg_store_sql.py`, `pg_tests/`, `docs/POSTGRES.md`, the open-items line in `ARCHITECTURE.md`, this section.

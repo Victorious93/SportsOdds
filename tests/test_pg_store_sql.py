@@ -38,6 +38,19 @@ class RewriteTests(unittest.TestCase):
         self.assertEqual(_rewrite("insert into watches (a) values (?)")[1], "watch_id")
         self.assertIsNone(_rewrite("INSERT INTO observations VALUES (?)")[1])
 
+    def test_module_ddl_is_satisfied_by_the_schema(self):
+        no_op = ("SELECT 1 WHERE FALSE", None)
+        self.assertEqual(_rewrite("CREATE TABLE IF NOT EXISTS artifact_grants (x TEXT)"), no_op)
+        self.assertEqual(_rewrite("""CREATE TRIGGER IF NOT EXISTS bdl_reference_no_update
+            BEFORE UPDATE ON bdl_reference_records BEGIN
+            SELECT RAISE(ABORT,'reference evidence is immutable'); END"""), no_op)
+
+    def test_unknown_ddl_fails_closed(self):
+        for sql in ("CREATE TABLE IF NOT EXISTS worker_jobs (x TEXT)",
+                    "CREATE TRIGGER IF NOT EXISTS new_guard BEFORE DELETE ON fetches BEGIN END"):
+            with self.assertRaises(sqlite3.ProgrammingError):
+                _rewrite(sql)
+
 
 class ErrorMappingTests(unittest.TestCase):
     def test_codes_map_to_sqlite_classes(self):

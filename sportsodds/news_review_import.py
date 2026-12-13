@@ -121,13 +121,13 @@ class NewsReviewPublisher:
                 # Byte admission is audited separately. Publishing evidence is
                 # a new side effect and must use consent current at commit.
                 if store.db.execute("""
-                    SELECT 1 FROM artifact_grants AS grant
-                    JOIN sessions AS session ON session.session_id = grant.session_id
-                        AND session.tenant_id = grant.tenant_id
-                    WHERE grant.grant_id = ? AND grant.tenant_id = ?
-                      AND grant.session_id = ? AND grant.purpose = ?
-                      AND grant.source_id = ? AND grant.digest = ?
-                      AND grant.revoked_at IS NULL AND session.enabled = 1
+                    SELECT 1 FROM artifact_grants AS g
+                    JOIN sessions AS s ON s.session_id = g.session_id
+                        AND s.tenant_id = g.tenant_id
+                    WHERE g.grant_id = ? AND g.tenant_id = ?
+                      AND g.session_id = ? AND g.purpose = ?
+                      AND g.source_id = ? AND g.digest = ?
+                      AND g.revoked_at IS NULL AND s.enabled = 1
                 """, (grant.grant_id, self._tenant, session_id, PURPOSE,
                       SOURCE_ID, grant.sha256)).fetchone() is None:
                     raise ValueError("news review approval no longer current")
