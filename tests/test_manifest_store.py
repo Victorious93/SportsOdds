@@ -9,7 +9,7 @@ import unittest
 from sportsodds.backtest import run_universe
 from sportsodds.eligibility import CoverageManifest, Eligibility, Event, Scope
 from sportsodds.history import Sport
-from sportsodds.manifest_store import ManifestArchive, ManifestIntegrityError
+from sportsodds.manifest_store import ManifestArchive, ManifestIntegrityError, _body, _digest
 from sportsodds.store import Store
 
 CUTOFF = datetime(2026, 12, 3, 12, tzinfo=timezone.utc)
@@ -115,6 +115,28 @@ class ArchiveTests(unittest.TestCase):
                            (current,))
         with self.assertRaises(ManifestIntegrityError):
             self.a.manifest_at("p", "2026", CUTOFF)
+
+    def test_selected_revision_requires_canonical_utc_knowledge_time(self):
+        m = synthetic_manifest()
+        old = self.a.record_trusted(m, known_at=EARLY, source_ref="fixture:v1")
+        self.assertEqual(self.a.read_revision("p", "2026", CUTOFF, known_by=CUTOFF).revision_id, old)
+        body = _body(m)
+        ref = "fixture:noncanonical"
+        # This saved timestamp sorts before noon, but represents 12:59 UTC.
+        stamp = "2026-12-03T11:59:00.000000-01:00"
+        digest = _digest(body, stamp, ref)
+        self.a._db.execute(
+            """INSERT INTO coverage_manifest_revisions
+               (player_id,sport,season,scope,cutoff,known_at,source_ref,body,sha256)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            ("p", m.sport.value, m.season, m.scope.value, CUTOFF.isoformat(timespec="microseconds"),
+             stamp, ref, body, digest),
+        )
+        with ManifestArchive(self.path, read_only=True) as reader:
+            with self.assertRaisesRegex(ManifestIntegrityError, "^stored coverage manifest is invalid$"):
+                reader.read_revision("p", "2026", CUTOFF, known_by=CUTOFF)
+            # The original still exists at the earlier audit time; never substitute it at noon.
+            self.assertEqual(reader.read_revision("p", "2026", CUTOFF, known_by=EARLY).revision_id, old)
 
     def test_snapshot_callback_cannot_escape_its_lifetime(self):
         self.a.record_trusted(synthetic_manifest(), known_at=EARLY, source_ref="fixture:one")
