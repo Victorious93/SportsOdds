@@ -167,6 +167,22 @@ class DeterministicChatTests(unittest.TestCase):
         self.assertIn("Not a live feed", answer.text)
         self.assertEqual(answer.tool_calls, 1)
 
+    def test_two_league_schedule_question_requires_clarification_without_a_read(self):
+        answer = self.chat.ask("Which NBA and NFL games are stored for today?")
+        self.assertFalse(answer.grounded)
+        self.assertEqual(answer.citations, ())
+        self.assertEqual(answer.tool_calls, 0)
+        self.assertIn("one league or all leagues", answer.text)
+        self.assertEqual(self.readers.schedule_calls, [])
+
+    def test_all_supported_leagues_use_the_unfiltered_stored_schedule(self):
+        answer = self.chat.ask("Which NBA, NFL and MLB games are stored for today?")
+        self.assertTrue(answer.grounded)
+        self.assertEqual(answer.tool_calls, 1)
+        self.assertEqual(answer.citations[0].source, "stored_schedule")
+        self.assertIsNone(self.readers.schedule_calls[0][2])
+        self.assertIn("Not a live feed", answer.text)
+
     def test_empty_day_does_not_claim_no_games(self):
         answer = self.chat.ask("NFL schedule for tomorrow")
         self.assertIn("doesn't mean none are scheduled", answer.text)
