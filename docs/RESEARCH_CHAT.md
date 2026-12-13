@@ -5,15 +5,16 @@ First slice of blueprint step 4, the read-only AI research tool gateway. Module:
 
 ## What it does
 
-A question goes through a bounded loop: a responder asks for tool calls, the gateway runs them
-against stored evidence, and the responder answers from the results. Every answer carries:
+A question goes through a bounded loop: a responder plans tool calls, the gateway reads stored
+evidence, and fixed formatters render the result. The optional model never supplies the displayed
+claims. Every answer carries:
 
 - `mode: stored_evidence` and `live_verified: false`;
 - `citations`: the schedule day, report index, or report (game ID, saved cutoff, opaque line and
   statistic fetch IDs) that the answer used;
-- `grounded`: true only when at least one tool call succeeded;
-- `refused`: a reason code when the chat declined (`invalid_question`, `tool_limit`, `no_answer`,
-  `responder_unavailable`).
+- `grounded`: true only when the displayed answer renders a successful stored result;
+- `refused`: a reason code when the chat declined (for example `invalid_question`, `tool_limit`,
+  `no_answer`, `no_stored_evidence`, `out_of_scope`, or `responder_unavailable`).
 
 ## Tools
 
@@ -45,9 +46,12 @@ empty stored day is reported as "nothing stored", never as "no games".
 - for a non-local provider, also has `cloud_allowed=True` (default off).
 
 The loop allows at most 4 rounds and 4 tool calls, cleans control characters, caps answers at
-4,000 characters and never returns partial output when the adapter fails. A model answer with no
-successful cited tool result is withheld rather than returning unsourced model text. A recognized wagering request is refused before any model or tool call. The system prompt marks tool results as untrusted
-data. Local adapters are described below.
+4,000 characters and never returns partial output when the adapter fails. The adapter can choose
+which tools to call, but its final text only signals completion. The app renders and cites only
+the last successful result if it was also the final lookup. A failed final lookup, missing
+evidence, or different game ID from an explicitly requested report yields a refusal, even if an
+earlier lookup succeeded. A recognized wagering request is refused before any model or tool call.
+The system prompt marks tool results as untrusted data. Local adapters are described below.
 
 ## Trying it
 
