@@ -63,6 +63,18 @@ class MobileApiTest(unittest.TestCase):
         self.assertEqual(pinned.json()["timezone"], "America/New_York")
         self.assertEqual([game["game_id"] for game in pinned.json()["games"]], ["g1"])
 
+    def test_malformed_selected_schedule_timestamp_does_not_return_a_slate(self):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("UPDATE games SET scheduled_at = ? WHERE game_id = 'g1'",
+                       ("2026-01-02T01:00:00.0000001+00:00",))
+        before = self.path.read_bytes()
+        slate = self.client.get("/v1/games", headers=self.headers)
+        self.assertEqual(slate.status_code, 503)
+        self.assertEqual(slate.headers["Cache-Control"], "no-store")
+        self.assertNotIn("scheduled_at", slate.text)
+        self.assertNotIn("0000001", slate.text)
+        self.assertEqual(self.path.read_bytes(), before)
+
     def test_no_hidden_demo_or_path_leak(self):
         r = self.client.get("/v1/games?sport=MLB", headers=self.headers)
         self.assertEqual(r.status_code, 200)
