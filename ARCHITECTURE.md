@@ -37,7 +37,7 @@ Data flows top to bottom. Each layer only reads from the store; writes go throug
 | Evaluation | `backtest`, `calibration`, `alerts` | Chronological backtests with immutable records; count-only calibration and drift; material-change detection (no delivery). |
 | Reports and comparisons | `report`, `comparison`, `comparison_preview`, `comparison_result`, `registered_comparison`, `stored_research_preflight` | Point-in-time candidate reports; 2- and 3-item comparisons with dependence evidence; same-game and same-player comparisons refused. |
 | Read surface | `mobile_api`, `mobile_research`, `mobile_schedule` | Single-owner FastAPI entry point exposing stored evidence read-only to the mobile client. |
-| Research chat | `research_chat` | Evidence-only chat: fixed read-only tools over the read surface, a model-free default responder, and a fail-closed AI profile gate. See [`docs/RESEARCH_CHAT.md`](docs/RESEARCH_CHAT.md). |
+| Research chat | `research_chat`, `model_adapters` | Evidence-only chat: fixed read-only tools over the read surface, a model-free default responder, a fail-closed AI profile gate, and local Ollama / OpenAI-compatible adapters. See [`docs/RESEARCH_CHAT.md`](docs/RESEARCH_CHAT.md). |
 
 ## 3. Invariants that shape the code
 

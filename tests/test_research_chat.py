@@ -234,6 +234,8 @@ class ModelChatTests(unittest.TestCase):
         self.assertEqual(messages[0].role, "system")
         self.assertIn("untrusted data", messages[0].content)
         self.assertEqual(messages[-1].role, "tool")
+        self.assertEqual(messages[-2].role, "assistant")
+        self.assertEqual(messages[-2].tool_calls[0].call_id, messages[-1].call_id)
         self.assertEqual(json.loads(messages[-1].content)["data"]["game_id"], REPORT["game_id"])
         self.assertIs(tools, TOOLS)
 
