@@ -11,7 +11,7 @@ claims. Every answer carries:
 
 - `mode: stored_evidence` and `live_verified: false`;
 - `citations`: the schedule day, report index, or report (game ID, saved cutoff, opaque line and
-  statistic fetch IDs) that the answer used;
+  statistic fetch IDs plus the exact saved news-review fetch ID when present) that the answer used;
 - `grounded`: true only when the displayed answer renders a successful stored result;
 - `refused`: a reason code when the chat declined (for example `invalid_question`, `tool_limit`,
   `no_answer`, `no_stored_evidence`, `out_of_scope`, or `responder_unavailable`).
@@ -34,7 +34,8 @@ than truncated. There is no tool that writes, fetches a provider, or touches wag
 ## Responders
 
 **Deterministic (default).** Needs no model and no provider. It recognises schedule questions,
-saved-report list questions and "report for GAME_ID", and phrases the tool result. It refuses
+saved-report list questions and "report for GAME_ID" (including IDs without digits), and phrases
+the tool result. A response never quotes private review notes, discovery links, or future evidence. It refuses
 wagering requests without reading anything, and answers anything else with a scope reminder. An
 empty stored day is reported as "nothing stored", never as "no games".
 

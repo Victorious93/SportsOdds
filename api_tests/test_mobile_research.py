@@ -228,6 +228,44 @@ class MobileResearchTest(TestCase):
         for private in ("fixture:", "Private review note", "Other player's headline", "example.test"):
             self.assertNotIn(private, response.text)
 
+
+    def test_chat_cites_the_exact_saved_news_review_only(self):
+        self.publish_through_admission()
+        self.select_archive()
+        store = Store(self.db)
+        try:
+            reviewed = self.cutoff - timedelta(minutes=5)
+            exact = store.record_news("fixture", "fixture:exact-review", self.cutoff, ["p"], [],
+                                      reviewed_at=reviewed, reviewed_empty={"p": "Private review note"})
+            future = store.record_news("fixture", "fixture:future-review", self.cutoff + timedelta(minutes=1),
+                                       ["p"], [], reviewed_empty={"p": "Future review note"})
+        finally:
+            store.close()
+        app = create_app(self.db, "a" * 43, clock=self.now, research_catalog=self.catalog,
+                         research_archive=self.archive, research_chat_enabled=True)
+        with TestClient(app) as client:
+            report = client.get(self.url, headers=self.headers)
+            self.assertEqual(report.status_code, 200, report.text)
+            provenance = report.json()["provenance"]
+            self.assertEqual(provenance["news_check_fetch_id"], exact)
+            before = self.db.read_bytes()
+            chat = client.post("/v1/research-chat", headers=self.headers, json={"question": "report for target1"})
+            self.assertFalse(chat.json()["grounded"])
+            # The fixture report ID has no digits. Ask by its explicit game ID.
+            chat = client.post("/v1/research-chat", headers=self.headers, json={"question": "report for target"})
+            self.assertEqual(chat.status_code, 200)
+            body = chat.json()
+            self.assertTrue(body["grounded"])
+            self.assertIn("13 hits in 15 eligible games", body["text"])
+            citation, = body["citations"]
+            self.assertEqual(citation["game_id"], "target")
+            self.assertEqual(citation["as_of"], report.json()["as_of"])
+            self.assertEqual(citation["fetch_ids"], provenance["line_and_stat_fetch_ids"] + [exact])
+            self.assertNotIn(future, citation["fetch_ids"])
+            for private in ("fixture:", "Private review note", "Future review note"):
+                self.assertNotIn(private, chat.text)
+            self.assertEqual(self.db.read_bytes(), before)
+
     def test_impossible_saved_news_chronology_cannot_qualify_or_fall_back(self):
         self.publish_through_admission()
         self.select_archive()

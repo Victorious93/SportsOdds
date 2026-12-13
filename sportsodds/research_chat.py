@@ -339,8 +339,12 @@ class ToolGateway:
             return ToolResult("stored_report", False,
                               {"error": "unavailable", "game_id": game_id,
                                "detail": "Stored research unavailable."})
-        ids = report.get("provenance", {}).get("line_and_stat_fetch_ids", [])
-        fetch_ids = tuple(i for i in ids if type(i) is int)
+        provenance = report.get("provenance", {})
+        ids = provenance.get("line_and_stat_fetch_ids", [])
+        # This is the saved review chosen by read_research for this cutoff, not search
+        # results or some other provider record. Only its opaque reference leaves here.
+        cited = [*ids, provenance.get("news_check_fetch_id")]
+        fetch_ids = tuple(dict.fromkeys(i for i in cited if type(i) is int and i > 0))
         return ToolResult("stored_report", True, report,
                           (Citation("stored_report", game_id=report.get("game_id", game_id),
                                     as_of=report.get("as_of"), fetch_ids=fetch_ids),))
@@ -495,7 +499,13 @@ def _phrase_result(tool: str | None, data: Mapping[str, Any]) -> str:
 
 
 def _mentioned_game_id(question: str) -> str | None:
-    """A token after 'report' or 'game' that is shaped like a stored game ID."""
+    """An explicit report selector, or an ID-shaped token in a longer question."""
+    explicit = re.fullmatch(r"(?:saved\s+)?report\s+(?:for|id)\s+([A-Za-z0-9][A-Za-z0-9_.:-]{0,127})\??",
+                            question, re.IGNORECASE)
+    if explicit is not None:
+        game = explicit.group(1)
+        if game.lower() not in _RELATIVE_DAYS:
+            return game
     tokens = re.findall(r"[A-Za-z0-9][A-Za-z0-9_.:-]*", question)
     for previous, token in zip(tokens, tokens[1:]):
         token = token.rstrip(".:")
