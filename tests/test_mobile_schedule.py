@@ -51,8 +51,8 @@ class MobileScheduleTest(unittest.TestCase):
         self.assertFalse(result.truncated)
 
     def test_selected_schedule_timestamp_must_match_store_utc_format(self):
-        for stamp in ("2026-03-08T07:30:00.0000001+00:00",
-                      "2026-03-08T07:30:00.000000-03:00"):
+        for stamp in ("2026-03-08T07:29:00.0000001+00:00",
+                      "2026-03-08T07:29:00.000000-03:00"):
             with closing(sqlite3.connect(self.path)) as db, db:
                 db.execute("UPDATE games SET scheduled_at = ? WHERE game_id = 'a-tie'", (stamp,))
             before = self.path.read_bytes()
