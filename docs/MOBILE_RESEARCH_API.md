@@ -8,6 +8,8 @@ Set `SPORTSODDS_RESEARCH_ARCHIVE` to an existing, privately permissioned [covera
 
 Use the [authorized coverage publisher](MANIFEST_IMPORT.md) with tenant- and purpose-bound grants and an independently verified source. The archive filesystem remains part of the operator trust boundary. This API is still single-owner, and should only be configured with that owner's archive. No live collector is enabled.
 
+Catalog timestamps need a full date and time with seconds, a `Z` or `±HH:MM` offset, and at most six fractional digits. The service rejects a cutoff it cannot represent exactly instead of rounding it into an earlier evidence window.
+
 ## Browse registered snapshots
 
 `GET /v1/research` lists the owner's registered historical report selectors
