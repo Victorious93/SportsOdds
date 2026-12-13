@@ -46,7 +46,7 @@ empty stored day is reported as "nothing stored", never as "no games".
 
 The loop allows at most 4 rounds and 4 tool calls, cleans control characters, caps answers at
 4,000 characters and never returns partial output when the adapter fails. A model answer with no
-successful tool call is labelled as unverified. The system prompt marks tool results as untrusted
+successful cited tool result is withheld rather than returning unsourced model text. A recognized wagering request is refused before any model or tool call. The system prompt marks tool results as untrusted
 data. Local adapters are described below.
 
 ## Trying it
