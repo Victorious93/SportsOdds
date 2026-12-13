@@ -382,7 +382,19 @@ class MobileResearchTest(TestCase):
         for stamp in stamps:
             with self.subTest(stamp=stamp), contextlib.closing(Store(self.db)) as store:
                 with store._tx():
-                    store.db.execute("UPDATE news_items SET published_at=? WHERE fetch_id=?", (stamp, exact))
+                    # An imported snapshot may have appended a malformed replacement.
+                    newer = store.db.execute(
+                        "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
+                        ("fixture", "fixture:corrupt-article-stamp", canonical),
+                    ).lastrowid
+                    store.db.execute(
+                        "INSERT INTO news_checks (player_id, fetch_id, reviewed_at) VALUES (?, ?, ?)",
+                        ("p", newer, canonical),
+                    )
+                    store.db.execute(
+                        "INSERT INTO news_items (player_id, headline, url, published_at, fetch_id) VALUES (?, ?, ?, ?, ?)",
+                        ("p", "Synthetic timestamp article", "https://example.test/stamp", stamp, newer),
+                    )
                 before = self.db.read_bytes()
                 response = self.response()
                 self.assertEqual(response.status_code, 503, response.text)
