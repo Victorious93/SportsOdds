@@ -29,6 +29,8 @@ class RecordingPoster:
 
 
 REPORT = {"game_id": "nba-2026-0308-1", "as_of": "2026-03-08T16:00:00+00:00",
+          "player_id": "p1", "sport": "NBA", "direction": "over", "line": "21.5", "metric": "points",
+          "guided_answers": {"decision": "Met the research rule at the stored cutoff: 14 hits in 15 eligible games."},
           "provenance": {"line_and_stat_fetch_ids": [7]}}
 
 
@@ -96,7 +98,8 @@ class OllamaTests(unittest.TestCase):
             {"message": {"role": "assistant", "content": "It met the rule: 14 of 15."}})
         adapter = LocalModelAdapter(OLLAMA, "http://127.0.0.1:11434", post=poster)
         answer = ResearchChat(gateway(), adapter, profile=OLLAMA).ask("How did p1 do?")
-        self.assertEqual(answer.text, "It met the rule: 14 of 15.")
+        self.assertIn("14 hits in 15 eligible games", answer.text)
+        self.assertNotIn("It met the rule: 14 of 15.", answer.text)
         self.assertTrue(answer.grounded)
         url, first, timeout = poster.requests[0]
         self.assertEqual(url, "http://127.0.0.1:11434/api/chat")
@@ -137,7 +140,8 @@ class OpenAICompatibleTests(unittest.TestCase):
             {"choices": [{"message": {"role": "assistant", "content": "One stored game."}}]})
         adapter = LocalModelAdapter(LLAMA_CPP, "http://localhost:8080", post=poster)
         answer = ResearchChat(gateway(), adapter, profile=LLAMA_CPP).ask("Games today?")
-        self.assertEqual(answer.text, "One stored game.")
+        self.assertIn("Away at Home (nba-2026-0308-1)", answer.text)
+        self.assertNotIn("One stored game.", answer.text)
         self.assertTrue(answer.grounded)
         self.assertEqual(poster.requests[0][0], "http://localhost:8080/v1/chat/completions")
         self.assertEqual(poster.requests[0][1]["temperature"], 0)

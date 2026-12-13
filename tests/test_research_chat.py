@@ -314,15 +314,17 @@ class ModelChatTests(unittest.TestCase):
         self.assertEqual(answer.refused, "responder_unavailable")
         self.assertNotIn("secret", answer.text)
 
-    def test_model_text_is_cleaned_and_bounded(self):
+    def test_rendered_saved_text_is_cleaned_and_bounded(self):
+        self.readers.report = dict(REPORT, guided_answers={"decision": "Stored\x00\x1b decision: " + "y" * 10_000})
         model = ScriptedModel(
             ModelTurn(tool_calls=(ToolCall("stored_report", {"game_id": REPORT["game_id"]}),)),
-            ModelTurn(text="ok\x00\x1b" + "y" * 10_000))
+            ModelTurn(text="Untrusted prose."))
         answer = ResearchChat(self.gateway, model, profile=LOCAL).ask("hi")
         self.assertNotIn("\x00", answer.text)
         self.assertNotIn("\x1b", answer.text)
-        self.assertTrue(answer.text.startswith("ok"))
-        self.assertLess(len(answer.text), 4200)
+        self.assertNotIn("Untrusted prose", answer.text)
+        self.assertIn("Stored decision:", answer.text)
+        self.assertLessEqual(len(answer.text), 4000)
 
 
 class StoredSnapshotIntegrationTests(unittest.TestCase):
