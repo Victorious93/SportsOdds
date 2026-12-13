@@ -171,6 +171,31 @@ class IngestionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid stored statistic"):
             self.s.observations("P1", "pts", "2026-27", NOW)
 
+    def test_line_does_not_use_retrieval_offset_that_misranks_an_older_capture(self):
+        self.assert_corrupt_selected_line_refused(
+            "2026-11-30T23:59:00.000000+01:00", "2026-11-30T22:58:00.000000+00:00",
+        )
+
+    def test_line_does_not_round_market_time_down_to_retrieval(self):
+        self.assert_corrupt_selected_line_refused(
+            "2026-11-30T23:59:00.000000+00:00", "2026-11-30T23:59:00.0000009+00:00",
+        )
+
+    def assert_corrupt_selected_line_refused(self, retrieved, observed):
+        self.s.record_lines("fixture", "baseline-line", NOW - timedelta(minutes=10),
+                            [("P1", "g0", "pts", Decimal("7.5"))])
+        self.assertEqual(self.s.latest_line("P1", "g0", "pts", NOW)[0], Decimal("7.5"))
+        with self.s._tx():
+            fetch = self.s.db.execute(
+                "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
+                ("fixture", "selected-line", retrieved)).lastrowid
+            self.s.db.execute(
+                "INSERT INTO line_snapshots (player_id, game_id, metric, line, fetch_id, observed_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)", ("P1", "g0", "pts", "15.5", fetch, observed),
+            )
+        with self.assertRaisesRegex(ValueError, "invalid stored line chronology"):
+            self.s.latest_line("P1", "g0", "pts", NOW)
+
     def test_fetch_rejects_bad_rows_atomically(self):
         for rows in ([("B1", "g0", "pts", Decimal(1))],
                      [("P1", "g0", "pts", Decimal("NaN"))],
