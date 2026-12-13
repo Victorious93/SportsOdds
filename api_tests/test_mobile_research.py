@@ -361,6 +361,47 @@ class MobileResearchTest(TestCase):
                 self.assertNotIn("qualified_at_cutoff", response.text)
                 self.assertEqual(self.db.read_bytes(), before)
 
+    def test_saved_article_timestamp_must_match_store_format(self):
+        self.publish_through_admission()
+        self.select_archive()
+        reviewed = self.cutoff - timedelta(minutes=2)
+        with contextlib.closing(Store(self.db)) as store:
+            exact = store.record_news("fixture", "fixture:article-stamp", reviewed, ["p"],
+                                      [("p", "Synthetic timestamp article", "https://example.test/stamp", reviewed)])
+        valid = self.response()
+        self.assertEqual(valid.status_code, 200, valid.text)
+        self.assertEqual(valid.json()["status"], "qualified_at_cutoff")
+        self.assertEqual(valid.json()["provenance"]["news_check_fetch_id"], exact)
+        canonical = reviewed.isoformat(timespec="microseconds")
+        stamps = (
+            canonical.replace("+00:00", "Z"),
+            canonical.replace("T", " "),
+            canonical.replace("+00:00", "9+00:00"),
+            b"invalid binary timestamp",
+        )
+        for stamp in stamps:
+            with self.subTest(stamp=stamp), contextlib.closing(Store(self.db)) as store:
+                with store._tx():
+                    # An imported snapshot may have appended a malformed replacement.
+                    newer = store.db.execute(
+                        "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
+                        ("fixture", "fixture:corrupt-article-stamp", canonical),
+                    ).lastrowid
+                    store.db.execute(
+                        "INSERT INTO news_checks (player_id, fetch_id, reviewed_at) VALUES (?, ?, ?)",
+                        ("p", newer, canonical),
+                    )
+                    store.db.execute(
+                        "INSERT INTO news_items (player_id, headline, url, published_at, fetch_id) VALUES (?, ?, ?, ?, ?)",
+                        ("p", "Synthetic timestamp article", "https://example.test/stamp", stamp, newer),
+                    )
+                before = self.db.read_bytes()
+                response = self.response()
+                self.assertEqual(response.status_code, 503, response.text)
+                self.assertNotIn("example.test", response.text)
+                self.assertNotIn("qualified_at_cutoff", response.text)
+                self.assertEqual(self.db.read_bytes(), before)
+
     def test_unusable_saved_empty_news_attestation_cannot_qualify(self):
         self.publish_through_admission()
         self.select_archive()

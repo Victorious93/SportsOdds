@@ -820,8 +820,13 @@ class Store:
                 raise ValueError("stored no-material-news review contains an article")
             if not _valid_news_article(headline, url):
                 raise ValueError("invalid stored news article")
+            if not isinstance(published, str):
+                raise ValueError("invalid stored news item chronology")
             published_at = datetime.fromisoformat(published)
-            if published_at.utcoffset() is None or published_at > reviewed_at:
+            # The store writes fixed UTC microseconds. Parsing alone may round
+            # excess timestamp precision down onto the review cutoff.
+            if (published_at.utcoffset() is None or published_at > reviewed_at
+                    or published != _ts(published_at)):
                 raise ValueError("invalid stored news item chronology")
         return reviewed_at, row[1], known_at
 
