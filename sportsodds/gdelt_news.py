@@ -11,6 +11,7 @@ import sys
 import unicodedata
 from urllib.parse import urlencode, urlsplit
 
+from .evidence_time import parse_evidence_time
 from .transport import Request
 
 HOST = "api.gdeltproject.org"
@@ -131,12 +132,9 @@ def main(argv=None) -> int:
                         help="actual acquisition time in ISO 8601, with UTC offset")
     args = parser.parse_args(argv)
     try:
-        retrieved_at = datetime.fromisoformat(args.retrieved_at)
-        if retrieved_at.utcoffset() is None:
-            raise ValueError
-        retrieved_at = retrieved_at.astimezone(timezone.utc)
+        retrieved_at = parse_evidence_time(args.retrieved_at).astimezone(timezone.utc)
     except (ValueError, OverflowError):
-        print("GDELT preview refused: retrieval time must have a valid UTC offset", file=sys.stderr)
+        print("GDELT preview refused: retrieval time must be exact ISO 8601 with a valid offset", file=sys.stderr)
         return 2
     try:
         flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)

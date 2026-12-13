@@ -92,6 +92,20 @@ class GdeltDiscoveryTest(unittest.TestCase):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 parse_discovery(body(sample(url=url)), retrieved_at=NOW)
 
+    def test_preview_refuses_lossy_or_noncanonical_acquisition_time(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "sample.json"
+            path.write_bytes(body(sample()))
+            for stamp in ("2026-12-07T16:00:00.0000001Z", "2026-12-07 16:00:00Z",
+                          "2026-12-07T15:00:00+00:60", "2026-12-07T16:00:00-00:00:00"):
+                with self.subTest(stamp=stamp):
+                    r = subprocess.run([
+                        sys.executable, "-m", "sportsodds.gdelt_news", str(path),
+                        "--retrieved-at", stamp,
+                    ], capture_output=True, text=True, timeout=5, check=False)
+                    self.assertEqual(2, r.returncode)
+                    self.assertEqual("", r.stdout)
+
     def test_offline_preview_outputs_only_attributed_links_and_actual_acquisition_time(self):
         def run_preview(path, timestamp):
             return subprocess.run([
