@@ -52,7 +52,10 @@ credential, provider enrollment or automatic approval is introduced.
 
 The JSON is version 1 and contains only `version`, timezone-aware `reviewed_at`
 within the approved coverage interval, and a nonempty `players` map from
-canonical player IDs to short operator-authored review notes. No headlines,
+canonical player IDs to short operator-authored review notes. Use
+`YYYY-MM-DDTHH:MM:SS[.ffffff]` followed by `Z` or a numeric `±HH:MM`
+offset; fractional seconds, if supplied, must have one to six digits.
+Timestamps are refused rather than rounded into an approved window. No headlines,
 links or external publisher material are permitted in this input. The search
 itself must not be substituted for independent review. Publication requires the grant and operator session to remain active at the write. A prior admission audit records permission to inspect the bytes, not permission to publish after consent is withdrawn. The publication time
 controls visibility; the earlier review time controls freshness. An identical

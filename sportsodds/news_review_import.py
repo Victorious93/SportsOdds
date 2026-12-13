@@ -21,6 +21,11 @@ MAX_BYTES = 64 * 1024
 MAX_PLAYERS = 64
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
 
+_REVIEW_STAMP = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
+    r"(?:\.[0-9]{1,6})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])"
+)
+
 
 class NewsReviewDenied(ValueError):
     """Redacted refusal to publish a news review."""
@@ -41,13 +46,14 @@ def _parse(body: bytes) -> tuple[datetime, dict[str, str]]:
             or type(data["version"]) is not int or data["version"] != 1):
         raise ValueError("unknown schema")
     stamp, players = data["reviewed_at"], data["players"]
-    if (not isinstance(stamp, str) or not 1 <= len(stamp) <= 64
+    if (not isinstance(stamp, str) or not _REVIEW_STAMP.fullmatch(stamp)
             or type(players) is not dict or not 1 <= len(players) <= MAX_PLAYERS
             or any(not _ID.fullmatch(player) for player in players)):
         raise ValueError("invalid scope")
     if any(not isinstance(note, str) or not note.strip() or not note.isprintable()
            or len(note) > 300 for note in players.values()):
         raise ValueError("invalid review note")
+    # fromisoformat alone truncates sub-microsecond digits and normalizes some offsets.
     at = datetime.fromisoformat(stamp)
     if at.utcoffset() is None:
         raise ValueError("review time must include an offset")
