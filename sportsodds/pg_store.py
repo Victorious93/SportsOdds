@@ -1,0 +1,253 @@
+"""PostgreSQL backend for the research store (step 3 of the PostgreSQL port).
+
+``PostgresStore`` is ``Store`` running on PostgreSQL through pg8000, an
+optional, hash-pinned extra (``requirements-postgres.txt``). The base package
+stays stdlib-only: this module imports pg8000 only when a store is opened.
+
+``Store`` is written against the sqlite3 API. Rather than fork its ~1,000
+lines, ``PostgresStore`` keeps every method and swaps the connection for a
+small adapter that accepts the same calls:
+
+* ``?`` placeholders become pg8000 named parameters (string literals and
+  quoted identifiers are left alone);
+* ``INSERT OR IGNORE`` becomes ``INSERT ... ON CONFLICT DO NOTHING`` and
+  ``BEGIN IMMEDIATE`` becomes ``BEGIN``;
+* an ``INSERT`` into a table with an identity row ID gets ``RETURNING`` so
+  ``lastrowid`` works as it does in SQLite;
+* PostgreSQL errors are raised as the matching ``sqlite3`` exception classes
+  (constraint and trigger violations as ``IntegrityError``), so existing
+  ``except`` clauses keep working. Messages are kept short and carry no
+  parameters.
+
+The schema comes from ``pg_schema`` and is applied under an advisory lock on
+every open, so concurrent opens are safe. Quota reservation stays a single
+conditional ``UPDATE``: under READ COMMITTED, PostgreSQL re-checks the limit
+against the newest row after waiting on its lock, so concurrent reservations
+cannot overspend.
+
+Connections: a Unix socket or loopback host may run without TLS. Any other
+host requires TLS with certificate and host name verification. Passwords are
+taken from the caller or ``PGPASSWORD`` and never logged or stored.
+"""
+from __future__ import annotations
+
+from collections.abc import Iterator, Mapping, Sequence
+import ipaddress
+import os
+import re
+import sqlite3
+import ssl
+from typing import Any
+
+from .pg_schema import postgres_schema
+from .store import Store
+
+# Tables whose primary key is an identity row ID, mapped to that column.
+IDENTITY_KEYS = {"fetches": "fetch_id", "news_items": "item_id", "watches": "watch_id",
+                 "evaluations": "evaluation_id"}
+_SCHEMA_NAME = re.compile(r"[a-z_][a-z0-9_]{0,62}")
+_INSERT = re.compile(r"\s*INSERT\s+(OR\s+IGNORE\s+)?INTO\s+(\w+)", re.I)
+_LOCK_KEY = 0x50_4F_44_44  # arbitrary constant for the schema advisory lock
+
+
+def _translate(sql: str) -> tuple[str, int]:
+    """Replace ``?`` outside quotes with ``:pN``. Returns (sql, placeholder count)."""
+    out, count, i, n = [], 0, 0, len(sql)
+    while i < n:
+        ch = sql[i]
+        if ch in ("'", '"'):
+            end = i + 1
+            while end < n:
+                if sql[end] == ch:
+                    if end + 1 < n and sql[end + 1] == ch:  # doubled quote escape
+                        end += 2
+                        continue
+                    break
+                end += 1
+            out.append(sql[i:end + 1])
+            i = end + 1
+            continue
+        if ch == "?":
+            count += 1
+            out.append(f":p{count}")
+        elif ch == ":":
+            # A literal colon would be read as a pg8000 parameter; Store SQL has none.
+            raise sqlite3.ProgrammingError("unsupported ':' in store SQL")
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out), count
+
+
+def _rewrite(sql: str) -> tuple[str, str | None]:
+    """Apply the SQLite-to-PostgreSQL rewrites. Returns (sql, identity column or None)."""
+    stripped = sql.strip().rstrip(";")
+    if re.fullmatch(r"BEGIN\s+IMMEDIATE", stripped, re.I):
+        return "BEGIN", None
+    match = _INSERT.match(stripped)
+    if match is None:
+        return stripped, None
+    if match.group(1):
+        stripped = re.sub(r"INSERT\s+OR\s+IGNORE\s+INTO", "INSERT INTO", stripped, count=1,
+                          flags=re.I) + " ON CONFLICT DO NOTHING"
+    key = IDENTITY_KEYS.get(match.group(2).lower())
+    if key is not None and not re.search(r"\bRETURNING\b", stripped, re.I):
+        stripped += f" RETURNING {key}"
+        return stripped, key
+    return stripped, None
+
+
+def _sqlite_error(exc: Exception) -> sqlite3.Error:
+    """Map a pg8000 error to the sqlite3 class Store callers already handle."""
+    detail = exc.args[0] if exc.args and isinstance(exc.args[0], Mapping) else {}
+    code = str(detail.get("C", ""))
+    message = str(detail.get("M", "database error"))[:200]
+    if code.startswith("23"):
+        return sqlite3.IntegrityError(message)
+    if code.startswith("42"):
+        return sqlite3.ProgrammingError(message)
+    return sqlite3.OperationalError(message)
+
+
+class _Cursor:
+    """The part of sqlite3.Cursor that Store uses."""
+
+    def __init__(self, rows: list, rowcount: int, lastrowid: int | None, columns):
+        self._rows = [tuple(r) for r in rows]
+        self._pos = 0
+        self.rowcount = rowcount
+        self.lastrowid = lastrowid
+        self.description = None if not columns else tuple(
+            (c["name"], None, None, None, None, None, None) for c in columns)
+
+    def fetchone(self):
+        if self._pos >= len(self._rows):
+            return None
+        row = self._rows[self._pos]
+        self._pos += 1
+        return row
+
+    def fetchall(self) -> list:
+        rows = self._rows[self._pos:]
+        self._pos = len(self._rows)
+        return rows
+
+    def __iter__(self) -> Iterator[tuple]:
+        while (row := self.fetchone()) is not None:
+            yield row
+
+
+class _Connection:
+    """Accepts the sqlite3.Connection calls that Store makes, on pg8000."""
+
+    def __init__(self, native):
+        self._native = native
+        self._in_tx = False
+
+    @property
+    def in_transaction(self) -> bool:
+        return self._in_tx
+
+    def execute(self, sql: str, params: Sequence[Any] = ()) -> _Cursor:
+        rewritten, identity = _rewrite(sql)
+        statement, count = _translate(rewritten)
+        params = tuple(params)
+        if count != len(params):
+            raise sqlite3.ProgrammingError("placeholder count does not match parameters")
+        verb = statement.split(None, 1)[0].upper() if statement else ""
+        try:
+            rows = self._native.run(statement, **{f"p{i + 1}": v for i, v in enumerate(params)}) \
+                if params else self._native.run(statement)
+        except Exception as exc:  # pg8000 raises its own hierarchy
+            if verb in ("ROLLBACK", "COMMIT"):
+                self._in_tx = False
+            raise _sqlite_error(exc) from None
+        if verb == "BEGIN":
+            self._in_tx = True
+        elif verb in ("COMMIT", "ROLLBACK", "END"):
+            self._in_tx = False
+        rows = rows or []
+        lastrowid = rows[0][0] if identity and rows else None
+        rowcount = self._native.row_count
+        return _Cursor([] if identity else rows,
+                       -1 if rowcount is None else rowcount, lastrowid,
+                       None if identity else self._native.columns)
+
+    def executemany(self, sql: str, seq_of_params) -> _Cursor:
+        total = 0
+        for params in seq_of_params:
+            cur = self.execute(sql, params)
+            total += max(cur.rowcount, 0)
+        return _Cursor([], total, None, None)
+
+    def executescript(self, script: str) -> None:
+        try:
+            self._native.run(script)
+        except Exception as exc:
+            raise _sqlite_error(exc) from None
+
+    def close(self) -> None:
+        try:
+            self._native.close()
+        except Exception:
+            pass
+
+
+def _is_local(host: str) -> bool:
+    if host.startswith("/") or host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def connect(*, host: str | None = None, port: int | None = None, user: str | None = None,
+            database: str | None = None, password: str | None = None,
+            ssl_context: ssl.SSLContext | None = None, timeout: float = 10):
+    """Open a pg8000 native connection from arguments or libpq environment variables."""
+    try:
+        import pg8000.native
+    except ImportError:
+        raise RuntimeError("Install requirements-postgres.txt to use the PostgreSQL store") from None
+    host = host or os.environ.get("PGHOST") or "localhost"
+    port = int(port or os.environ.get("PGPORT") or 5432)
+    user = user or os.environ.get("PGUSER") or "postgres"
+    database = database or os.environ.get("PGDATABASE") or user
+    if password is None:
+        password = os.environ.get("PGPASSWORD")
+    kwargs: dict[str, Any] = {"user": user, "database": database, "password": password,
+                              "timeout": timeout, "application_name": "sportsodds"}
+    if host.startswith("/"):
+        kwargs["unix_sock"] = f"{host.rstrip('/')}/.s.PGSQL.{port}"
+    else:
+        kwargs.update(host=host, port=port)
+        if ssl_context is None and not _is_local(host):
+            ssl_context = ssl.create_default_context()  # verifies certificate and host name
+        kwargs["ssl_context"] = ssl_context
+    if ssl_context is not None and not (ssl_context.verify_mode == ssl.CERT_REQUIRED
+                                        and ssl_context.check_hostname):
+        raise ValueError("A remote PostgreSQL connection must verify the server certificate")
+    try:
+        return pg8000.native.Connection(**kwargs)
+    except Exception as exc:
+        raise sqlite3.OperationalError("PostgreSQL connection failed") from exc
+
+
+class PostgresStore(Store):
+    """``Store`` on PostgreSQL. Same methods, same append-only and quota rules."""
+
+    def __init__(self, *, schema: str | None = None, **connect_kwargs):
+        if schema is not None and not _SCHEMA_NAME.fullmatch(schema):
+            raise ValueError("Use a lower-case PostgreSQL schema name")
+        self.db = _Connection(connect(**connect_kwargs))
+        try:
+            if schema is not None:
+                self.db.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+                self.db.execute(f"SET search_path TO {schema}")
+            with self._tx():
+                self.db.execute(f"SELECT pg_advisory_xact_lock({_LOCK_KEY})")
+                self.db.executescript(postgres_schema())
+        except BaseException:
+            self.db.close()
+            raise

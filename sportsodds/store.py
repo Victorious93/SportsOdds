@@ -955,7 +955,7 @@ class Store:
             JOIN games g ON g.game_id = l.game_id
             JOIN fetches f ON f.fetch_id = l.fetch_id
             WHERE g.sport = ? AND l.metric = ? AND g.scheduled_at >= ? AND g.scheduled_at < ?
-            GROUP BY l.player_id, l.game_id
+            GROUP BY l.player_id, l.game_id, g.scheduled_at
             ORDER BY g.scheduled_at, l.game_id, l.player_id
             """, (Sport(sport).value, metric, _ts(start), _ts(end))).fetchall()
         return [(p, g, datetime.fromisoformat(s), datetime.fromisoformat(r)) for p, g, s, r in rows]

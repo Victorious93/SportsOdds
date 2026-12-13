@@ -1,0 +1,157 @@
+"""Run the existing store test suites against PostgresStore, plus PostgreSQL-only checks.
+
+Each listed module from tests/ is imported and its ``Store`` is replaced by a
+factory that opens a PostgresStore in a fresh schema of a throwaway database,
+so the same assertions run on both backends. File-backed SQLite stores are
+skipped by the factory. Settings come from libpq variables (PGHOST, PGPORT,
+PGUSER, PGPASSWORD); see test_pg_schema_live for the skip and
+SPORTSODDS_REQUIRE_PG rules.
+"""
+import atexit
+from datetime import datetime, timezone
+import importlib
+import os
+from pathlib import Path
+import secrets
+import shutil
+import sqlite3
+import subprocess
+import sys
+import threading
+import unittest
+
+REQUIRED = os.environ.get("SPORTSODDS_REQUIRE_PG") == "1"
+try:
+    import pg8000  # noqa: F401
+    HAVE_DRIVER = True
+except ImportError:
+    HAVE_DRIVER = False
+AVAILABLE = bool(os.environ.get("PGHOST")) and shutil.which("psql") is not None and HAVE_DRIVER
+
+# Suites that exercise only the core Store API. Modules that add their own
+# SQLite tables or triggers (reference, artifacts, checkpoints, the nflverse and
+# Odds API importers, manifest and news review imports) or use the SQLite
+# backup API are step 4 of docs/POSTGRES.md and are not listed yet.
+SHARED_SUITES = (
+    "test_store", "test_alerts", "test_availability", "test_backtest", "test_calibration",
+    "test_context", "test_covered_research", "test_ingest", "test_manifest_store",
+    "test_operations", "test_participation", "test_report", "test_research_chat", "test_roles",
+    "test_stat_import", "test_strict_replay", "test_universe",
+)
+
+DATABASE = "sportsodds_store_" + secrets.token_hex(6)
+_opened = []
+
+
+def _admin(sql: str) -> None:
+    result = subprocess.run(["psql", "-X", "-q", "-d", os.environ.get("PGDATABASE", "postgres"),
+                             "-c", sql], capture_output=True, text=True, timeout=60)
+    if result.returncode:
+        raise AssertionError(result.stderr)
+
+
+_created = False
+_create_lock = threading.Lock()
+
+
+def setUpModule():
+    if not AVAILABLE:
+        if REQUIRED:
+            raise AssertionError("SPORTSODDS_REQUIRE_PG=1 but PGHOST, psql or pg8000 is missing")
+        raise unittest.SkipTest("set PGHOST and install requirements-postgres.txt")
+
+
+def _ensure_database() -> None:
+    # The shared suites run under their own modules, so this module's
+    # setUpModule does not run before them. Create the database on first use
+    # and drop it when the test process exits.
+    global _created
+    with _create_lock:
+        if not _created:
+            _admin(f"CREATE DATABASE {DATABASE}")
+            _created = True
+            atexit.register(_drop_database)
+
+
+def _drop_database() -> None:
+    for store in _opened:
+        try:
+            store.close()
+        except Exception:
+            pass
+    _admin(f"DROP DATABASE IF EXISTS {DATABASE}")
+
+
+def open_store(schema: str | None = None):
+    from sportsodds.pg_store import PostgresStore
+    _ensure_database()
+    store = PostgresStore(database=DATABASE, schema=schema or "t_" + secrets.token_hex(6))
+    _opened.append(store)
+    return store
+
+
+def _factory(path=":memory:", *args, **kwargs):
+    if path != ":memory:":
+        raise unittest.SkipTest("file-backed SQLite store")
+    return open_store()
+
+
+def load_tests(loader, standard_tests, pattern):
+    suite = unittest.TestSuite([standard_tests])
+    if not AVAILABLE:
+        return suite
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
+    for name in SHARED_SUITES:
+        module = importlib.import_module(name)
+        module.Store = _factory
+        suite.addTests(loader.loadTestsFromModule(module))
+    return suite
+
+
+class PostgresOnlyTests(unittest.TestCase):
+    def test_concurrent_reservations_never_overspend(self):
+        schema = "q_" + secrets.token_hex(6)
+        setup = open_store(schema)
+        setup.configure_quota("balldontlie", "acct", True, True, 25)
+        results, barrier = [], threading.Barrier(8)
+
+        def worker():
+            store = open_store(schema)
+            barrier.wait()
+            for _ in range(10):
+                results.append(store.reserve("balldontlie", "acct", "2026-12"))
+
+        threads = [threading.Thread(target=worker) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(60)
+        self.assertEqual(len(results), 80)
+        self.assertEqual(results.count(True), 25)
+        self.assertEqual(setup.used("balldontlie", "acct", "2026-12"), 25)
+
+    def test_append_only_errors_keep_sqlite_classes(self):
+        store = open_store()
+        store.record_fetch("balldontlie", "ref", datetime(2026, 1, 1, tzinfo=timezone.utc), [])
+        with self.assertRaises(sqlite3.IntegrityError):
+            store.db.execute("DELETE FROM fetches")
+        with self.assertRaises(sqlite3.ProgrammingError):
+            store.db.execute("SELECT no_such_column FROM fetches")
+
+    def test_failed_transaction_rolls_back_and_store_stays_usable(self):
+        store = open_store()
+        with self.assertRaises(ValueError):
+            # Unknown player: the fetch row inserted first must not survive.
+            store.record_fetch("balldontlie", "ref", datetime(2026, 1, 1, tzinfo=timezone.utc),
+                               [("nobody", "nogame", "points", None)])
+        self.assertEqual(store.db.execute("SELECT count(*) FROM fetches").fetchone(), (0,))
+        self.assertFalse(store.db.in_transaction)
+
+    def test_reopening_existing_schema_is_safe(self):
+        schema = "r_" + secrets.token_hex(6)
+        open_store(schema).configure_quota("balldontlie", "acct", True, True, 5)
+        self.assertEqual(open_store(schema).budget("balldontlie", "acct", "p").monthly_limit, 5)
+
+
+if __name__ == "__main__":
+    unittest.main()

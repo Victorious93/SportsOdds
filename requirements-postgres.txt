@@ -1,0 +1,15 @@
+# Optional PostgreSQL store backend (sportsodds.pg_store). Install with:
+#   python -m pip install --require-hashes -r requirements-postgres.txt
+# Owner approved pg8000 on 2026-12-13. All wheels are pure Python (py3-none-any).
+# Licences: pg8000 BSD-3-Clause, scramp MIT-0, asn1crypto MIT,
+# python-dateutil BSD-3-Clause, tzdata Apache-2.0.
+pg8000==1.31.8 \
+    --hash=sha256:81835b63d39f84a4b8aa8b2f1ae512c25cbc167f9dc361daf9755f7fb8e66a21
+scramp==1.5.0 \
+    --hash=sha256:8280608f568e81da9e9c9d69cac1331b836622d9b48bf5c5e400e16129c6d1fa
+asn1crypto==1.5.1 \
+    --hash=sha256:db4e40728b728508912cbb3d44f19ce188f218e9eba635821bb4b68564f8fd67
+python-dateutil==4.0.0 \
+    --hash=sha256:a5e246f79eb80475e691bf93862cead98decd8a498cf53ba0516fcdc0f50dc1c
+tzdata==2026.6 \
+    --hash=sha256:0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec

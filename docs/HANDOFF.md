@@ -120,3 +120,11 @@ The [mobile evidence API](MOBILE_RESEARCH_API.md) can read the same approved man
 - Open for the owner: which PostgreSQL driver to add (psycopg 3, LGPL-3.0, or pg8000, BSD-3-Clause) before the store backend can be ported.
 - Paths owned by this PR: `sportsodds/pg_schema.py`, `tests/test_pg_schema.py`, `pg_tests/`, `docs/POSTGRES.md`, the `postgres-schema` job in `.github/workflows/ci.yml`, the Store row, CI section and open-items line in `ARCHITECTURE.md`, this section.
 
+## Update — Claude Code, PostgreSQL store backend (2026-12-13)
+
+- The owner chose pg8000. Adds `requirements-postgres.txt` (pg8000 1.31.8 and its four dependencies, hash-pinned) and `sportsodds/pg_store.py`: `PostgresStore`, the existing `Store` on PostgreSQL through a sqlite3-style adapter, with TLS required for non-local hosts and errors mapped to the `sqlite3` classes.
+- `store.py`: `line_universe` also groups by `g.scheduled_at` (PostgreSQL rejects the ungrouped column; SQLite results are the same).
+- Tests: `tests/test_pg_store_sql.py` (base CI) and `pg_tests/test_pg_store.py`, which runs 17 existing store suites on PostgreSQL plus concurrency, append-only and rollback checks. The `postgres-schema` CI job now installs the pinned extra.
+- Open: step 4 (modules with their own SQLite tables, listed in [POSTGRES.md](POSTGRES.md)) and step 5 (data copy). Nothing uses PostgreSQL by default; the API and CLI still open SQLite.
+- Paths owned by this PR: `sportsodds/pg_store.py`, `requirements-postgres.txt`, `tests/test_pg_store_sql.py`, `pg_tests/test_pg_store.py`, the `line_universe` GROUP BY line in `sportsodds/store.py`, the `postgres-schema` job in `.github/workflows/ci.yml`, `docs/POSTGRES.md`, the Store row, CI section and open-items line in `ARCHITECTURE.md`, this section.
+
