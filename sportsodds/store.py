@@ -269,7 +269,9 @@ def _selected_statistic(value: object, retrieved: object, as_of: datetime) -> De
     if not isinstance(retrieved, str):
         raise ValueError("invalid stored statistic timestamp")
     known = datetime.fromisoformat(retrieved)
-    if known.utcoffset() is None or known > as_of:
+    # The query ranks UTC text before decoding. Refuse noncanonical selected
+    # rows rather than letting offsets or excess precision reorder observations.
+    if known.utcoffset() is None or known > as_of or retrieved != _ts(known):
         raise ValueError("invalid stored statistic timestamp")
     if value is None:
         return None

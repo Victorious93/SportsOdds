@@ -145,6 +145,13 @@ class IngestionTests(unittest.TestCase):
     def test_direct_statistic_reads_reject_a_future_instant(self):
         self.assert_corrupt_selected_statistic_refused("2026-11-30T23:59:00.000000-01:00", "10")
 
+    def test_direct_statistic_reads_reject_offset_that_misranks_an_older_value(self):
+        # Lexically later than the valid 23:50 UTC row, but actually 22:59 UTC.
+        self.assert_corrupt_selected_statistic_refused("2026-11-30T23:59:00.000000+01:00", "10")
+
+    def test_direct_statistic_reads_reject_lossy_timestamp_even_for_missing_value(self):
+        self.assert_corrupt_selected_statistic_refused("2026-11-30T23:59:00.0000009+00:00", None)
+
     def test_direct_statistic_reads_reject_nonfinite_values(self):
         self.assert_corrupt_selected_statistic_refused(
             (NOW - timedelta(minutes=1)).isoformat(timespec="microseconds"), "Infinity")
