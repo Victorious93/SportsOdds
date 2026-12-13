@@ -36,6 +36,15 @@ python -m sportsodds.stored_research_preflight --db /path/stats.sqlite --catalog
 
 This uses the same exact-cutoff, read-only evidence path as the mobile report and requires a selector-only catalog. It has no fallback to inline evidence. Code 0 means the report was evaluated, not that it qualified. Code 3 means the result was withheld; code 1 means the report was unavailable. A market timestamp later than its own retrieval, or a present but invalid timestamp, makes the report unavailable without retrying an older line. A selected matchup that names a team outside the stored game is refused, without substituting older matchup evidence. The JSON shows only coverage and freshness states when available, not player or game identities, paths, lines, hit counts, source text, or a prediction. It does not publish evidence, approve comparisons, contact providers, or replace a rights review.
 
+For a private pilot checklist, add `--batch` and supply 2–12 distinct registered game IDs.
+The command uses one check time and prints anonymous slots in input order. Each slot is
+an independent read-only check, not an approval or a consistent multi-report comparison.
+Exit code 1 means at least one slot was unavailable (or the selection was invalid), 3 means
+none were unavailable but at least one was withheld, and 0 means all were evaluated.
+It never prints the IDs, players, hit counts, lines, or qualification outcomes. This can
+check independently approved local evidence when it exists; it does not fill any rights
+or coverage gap for NBA, NFL, or MLB.
+
 ## Remaining gates
 
 ### Before asking the owner to authorize the first Android build

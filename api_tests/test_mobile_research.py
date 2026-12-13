@@ -741,6 +741,46 @@ class MobileResearchTest(TestCase):
         })
         self.assertEqual([path.read_bytes() for path in files], before)
 
+
+    def test_batch_preflight_reports_anonymous_slots_in_order_and_never_guesses(self):
+        self.publish_through_admission()
+        self.select_archive()
+        files = (self.db, self.catalog, self.archive)
+        before = [path.read_bytes() for path in files]
+        out = io.StringIO()
+        calls = []
+        def clock():
+            calls.append(1)
+            return self.now()
+        with redirect_stdout(out):
+            code = preflight(["--db", str(self.db), "--catalog", str(self.catalog),
+                              "--archive", str(self.archive), "--batch", "unregistered", "target"], clock=clock)
+        self.assertEqual(code, 1)
+        self.assertEqual(calls, [1])
+        raw = out.getvalue()
+        result = json.loads(raw)
+        self.assertEqual(result["mode"], "stored_research_batch_preflight")
+        self.assertFalse(result["live_verified"])
+        self.assertEqual(result["state"], "unavailable")
+        self.assertEqual([slot["state"] for slot in result["slots"]], ["unavailable", "evaluated"])
+        self.assertEqual(result["slots"][1]["coverage"], "complete")
+        for private in ("unregistered", "target", "fixture:", "hits", "qualified", str(self.db)):
+            self.assertNotIn(private, raw)
+        self.assertEqual([path.read_bytes() for path in files], before)
+
+    def test_batch_preflight_refuses_duplicate_or_invalid_slot_requests_without_reading(self):
+        def unavailable_clock():
+            raise AssertionError("invalid batch must not look up any snapshot")
+        for ids in (["target"], ["target", "target"], ["target", "../secret"], ["target"] * 13):
+            with self.subTest(count=len(ids)):
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    code = preflight(["--db", str(self.db), "--catalog", str(self.catalog),
+                                      "--archive", str(self.archive), "--batch", *ids], clock=unavailable_clock)
+                self.assertEqual(code, 1)
+                self.assertEqual(json.loads(out.getvalue()), {"mode": "stored_research_batch_preflight",
+                    "live_verified": False, "state": "unavailable", "slots": []})
+
     def test_preflight_distinguishes_withheld_from_unavailable_and_never_falls_back(self):
         self.publish_through_admission()
         self.select_archive(metric="not-stored")
