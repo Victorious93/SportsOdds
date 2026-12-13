@@ -4,7 +4,9 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import ipaddress
 import json
+import os
 import re
+import stat
 import sys
 import unicodedata
 from urllib.parse import urlencode, urlsplit
@@ -76,6 +78,19 @@ def _publisher_url(value):
     raise ValueError("invalid publisher URL")
 
 
+def _unique_fields(pairs):
+    fields = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError("ambiguous GDELT field")
+        fields[key] = value
+    return fields
+
+
+def _reject_constant(_value):
+    raise ValueError("invalid GDELT JSON constant")
+
+
 def parse_discovery(body: bytes, *, retrieved_at: datetime) -> tuple[NewsLink, ...]:
     """Read untrusted response metadata. Never fetch, store or certify a result."""
     if not isinstance(retrieved_at, datetime) or retrieved_at.utcoffset() is None:
@@ -83,7 +98,8 @@ def parse_discovery(body: bytes, *, retrieved_at: datetime) -> tuple[NewsLink, .
     if not isinstance(body, bytes) or len(body) > MAX_BYTES:
         raise ValueError("GDELT response is invalid or too large")
     try:
-        data = json.loads(body)
+        data = json.loads(body.decode("utf-8"), object_pairs_hook=_unique_fields,
+                          parse_constant=_reject_constant)
     except (ValueError, RecursionError):
         raise ValueError("invalid GDELT JSON") from None
     items = data.get("articles") if isinstance(data, dict) else None
@@ -123,7 +139,10 @@ def main(argv=None) -> int:
         print("GDELT preview refused: retrieval time must have a valid UTC offset", file=sys.stderr)
         return 2
     try:
-        with open(args.response, "rb") as source:
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+        with os.fdopen(os.open(args.response, flags), "rb") as source:
+            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                raise OSError("not a regular saved response")
             payload = source.read(MAX_BYTES + 1)
         links = parse_discovery(payload, retrieved_at=retrieved_at)
     except OSError:

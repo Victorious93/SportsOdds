@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -60,6 +61,29 @@ class GdeltDiscoveryTest(unittest.TestCase):
                 parse_discovery(bad, retrieved_at=NOW)
         with self.assertRaises(ValueError):
             parse_discovery(body(), retrieved_at=NOW.replace(tzinfo=None))
+
+    def test_rejects_ambiguous_saved_json(self):
+        for raw in (
+            b'{"articles": [{"not": "a link"}], "articles": []}',
+            b'{"articles": [{"url": "https://wrong.example.org/story", '
+            b'"url": "https://news.example.org/story", "seendate": "20261207T120000Z"}]}',
+            b'{"articles": [], "ignored": NaN}',
+            '{"articles": []}'.encode("utf-16"),
+        ):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                parse_discovery(raw, retrieved_at=NOW)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "requires a named pipe")
+    def test_offline_preview_refuses_pipe_without_waiting_for_a_writer(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "response.json"
+            os.mkfifo(path)
+            preview = subprocess.run([
+                sys.executable, "-m", "sportsodds.gdelt_news", str(path),
+                "--retrieved-at", NOW.isoformat(),
+            ], capture_output=True, text=True, timeout=2, check=False)
+        self.assertEqual(2, preview.returncode)
+        self.assertEqual("", preview.stdout)
 
     def test_rejects_ambiguous_or_non_https_publisher_links(self):
         for url in ("http://news.example.com", "https://127.0.0.1/story",
