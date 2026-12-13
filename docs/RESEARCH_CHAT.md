@@ -106,18 +106,24 @@ restricted TLS setup; do not log request bodies.
 Responses use the same answer and citation envelope as the CLI and are not cacheable. This
 HTTP route uses the deterministic responder only, with UTC schedule dates and server-pinned
 stored sources. It never starts a model, fetches live data, records a conversation, or approves
-any research comparison. It is not wired to Android yet.
+any research comparison. The Android source now has a session-only "Ask saved research"
+section using this exact route over the configured HTTPS origin. It does not start a
+request until the owner asks. An unavailable chat route and a rejected token are
+distinct; rejected tokens clear the active session. The Android source has not been
+compiled or tested on a device.
 
 ## Not in this change
 
-- No Android chat screen or conversation history.
+- No persisted conversation history, open-ended model mode, or Android build.
 - No cloud adapter (OpenAI, Anthropic, Gemini and others) and no credential handling.
 - No multi-player comparison tool. Comparisons stay behind the operator review gate in
   [MOBILE_READINESS.md](MOBILE_READINESS.md).
 - Answers were checked against synthetic fixtures and an empty catalog only, not licensed data.
 
-Suggested next slice: source-level mobile UI integration with the private endpoint. Live
-providers and cloud models remain separate and off until authorized.
+After Android build approval, verify the screen with a saved schedule, a saved report,
+an empty snapshot, a disabled route, malformed/missing citations, token rotation, and
+clearing the session while a request is pending. Live providers and cloud models remain
+separate and off until authorized.
 
 ---
 _Victorious Framework · SportsOddsAIPlus_
