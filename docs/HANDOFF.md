@@ -113,3 +113,10 @@ The [mobile evidence API](MOBILE_RESEARCH_API.md) can read the same approved man
 - Paths owned by this PR: `sportsodds/model_adapters.py`, `tests/test_model_adapters.py`, `sportsodds/research_chat.py`, `tests/test_research_chat.py`, `docs/RESEARCH_CHAT.md`, the Research chat row in `ARCHITECTURE.md`, this section.
 - Next candidates: owner-only chat route on the mobile API (coordinate with whoever is changing `mobile_api.py`); cloud adapters through the credential binding.
 
+## Update — Claude Code, PostgreSQL schema (2026-12-13)
+
+- Adds `sportsodds/pg_schema.py`, a column-for-column PostgreSQL translation of `store.SCHEMA` (text columns `COLLATE "C"`, identity row IDs, append-only and TRUNCATE triggers, a version guard), with [POSTGRES.md](POSTGRES.md) for the step plan.
+- Tests: `tests/test_pg_schema.py` (static parity, base CI) and `pg_tests/test_pg_schema_live.py` (new `postgres-schema` CI job with a `postgres:16` service, run through `psql`). No Python driver, no new dependency; `Store` is unchanged and still SQLite-only.
+- Open for the owner: which PostgreSQL driver to add (psycopg 3, LGPL-3.0, or pg8000, BSD-3-Clause) before the store backend can be ported.
+- Paths owned by this PR: `sportsodds/pg_schema.py`, `tests/test_pg_schema.py`, `pg_tests/`, `docs/POSTGRES.md`, the `postgres-schema` job in `.github/workflows/ci.yml`, the Store row, CI section and open-items line in `ARCHITECTURE.md`, this section.
+
