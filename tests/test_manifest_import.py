@@ -107,7 +107,7 @@ class ManifestImportTests(unittest.TestCase):
             self.publisher.publish("authorized", "lossy-time", body)
         self.assertIsNone(self.archive.manifest_at("player", "2026", CUTOFF))
 
-        valid = self.approve(grant_id="exact-time")
+        valid = self.approve(grant_id="exact-time", revision="corrected-revision")
         receipt = self.publisher.publish("authorized", "exact-time", valid)
         view = self.archive.read_revision("player", "2026", CUTOFF, known_by=CUTOFF)
         self.assertEqual(view.revision_id, receipt.revision_id)
