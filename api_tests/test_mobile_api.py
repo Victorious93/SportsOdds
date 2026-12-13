@@ -170,6 +170,8 @@ class MobileApiTest(unittest.TestCase):
             ("", "application/json", ('{"question":"%s","scope":"another-owner"}' % secret).encode(), 422),
             ("", "application/json", ('{"question":"%s","question":"NBA games today"}' % secret).encode(), 422),
             ("", "application/json", b'{"question":42}', 422),
+            ("", "application/json", b'{"question":"\\ud800"}', 422),
+            ("", "application/json", b"[" * 1100 + b"0" + b"]" * 1100, 422),
             ("", "application/json", b'{"question":"  "}', 422),
             ("", "application/json", b'{"question":"' + b'x' * 501 + b'"}', 422),
             ("", "application/json", secret.encode() * 250, 413),

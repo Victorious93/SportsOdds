@@ -1,6 +1,7 @@
 """Single-owner FastAPI entry point for the read-only stored evidence."""
 from datetime import date, datetime, timezone
 import hmac
+import json
 import os
 from pathlib import Path
 import re
@@ -11,14 +12,27 @@ from fastapi import Depends, FastAPI, HTTPException, Path as RoutePath, Query, R
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import ClientDisconnect
 
 from .history import Sport
 from .mobile_research import GAME_ID, ResearchNotFound, ResearchUnavailable, list_registered_research, read_research
 from .mobile_schedule import ScheduleUnavailable, read_schedule
+from .research_chat import MAX_QUESTION_CHARS, ChatSources, ResearchChat, ToolGateway
 
 _TOKEN = re.compile(r"[a-zA-Z0-9_-]{43,128}")
 _ZONE = re.compile(r"[a-zA-Z0-9_+/-]{1,80}")
 _SCHEDULE_FILTERS = frozenset(("day", "zone", "sport", "limit"))
+_CHAT_BODY_BYTES = 4096
+
+
+def _unique_json_object(pairs):
+    values = {}
+    for key, value in pairs:
+        if key in values:
+            raise ValueError("Duplicate JSON key")
+        values[key] = value
+    return values
 
 
 def _owner_file_header(path: Path) -> bytes | None:
@@ -45,7 +59,8 @@ def _owner_file_header(path: Path) -> bytes | None:
 def create_app(db: str | Path, token: str | None = None, *,
                token_file: str | Path | None = None, clock=None,
                research_catalog: str | Path | None = None,
-               research_archive: str | Path | None = None) -> FastAPI:
+               research_archive: str | Path | None = None,
+               research_chat_enabled: bool = False) -> FastAPI:
     """Expose only owner-configured stored evidence; do not attach tenant-private routes."""
     if token_file is not None:
         if token is not None:
@@ -140,6 +155,38 @@ def create_app(db: str | Path, token: str | None = None, *,
         response.headers["X-Content-Type-Options"] = "nosniff"
         return report
 
+    if research_chat_enabled is True:
+        # No extension point for model or provider calls on this HTTP surface.
+        chat = ResearchChat(ToolGateway(ChatSources(db, catalog, archive, clock=now)))
+
+        @app.post("/v1/research-chat", dependencies=[Depends(authorize)])
+        async def research_chat(request: Request):
+            if request.url.query:
+                raise HTTPException(400, "Invalid research chat query", headers=no_store)
+            types = request.headers.getlist("content-type")
+            if (len(types) != 1 or types[0].split(";", 1)[0].strip().lower() != "application/json"
+                    or request.headers.getlist("content-encoding")):
+                raise HTTPException(415, "Send an uncompressed JSON question", headers=no_store)
+            data = bytearray()
+            try:
+                async for chunk in request.stream():
+                    if len(data) + len(chunk) > _CHAT_BODY_BYTES:
+                        raise HTTPException(413, "Research question is too large", headers=no_store)
+                    data.extend(chunk)
+                payload = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_json_object)
+                if not isinstance(payload, dict) or set(payload) != {"question"}:
+                    raise ValueError("Question object required")
+                question = payload["question"]
+                if type(question) is not str or not question.strip() or len(question) > MAX_QUESTION_CHARS:
+                    raise ValueError("Invalid question")
+                question.encode("utf-8")  # Reject escaped lone surrogates too.
+            except (ClientDisconnect, ValueError, RecursionError):
+                raise HTTPException(422, "Invalid stored-data request", headers=no_store) from None
+            answer = await run_in_threadpool(chat.ask, question)
+            if answer.refused == "invalid_question":
+                raise HTTPException(422, "Invalid stored-data request", headers=no_store)
+            return JSONResponse(answer.to_dict(), headers={**no_store, "X-Content-Type-Options": "nosniff"})
+
     return app
 
 
@@ -148,4 +195,5 @@ def create_configured_app() -> FastAPI:
                       os.environ.get("SPORTSODDS_MOBILE_TOKEN"),
                       token_file=os.environ.get("SPORTSODDS_MOBILE_TOKEN_FILE"),
                       research_catalog=os.environ.get("SPORTSODDS_RESEARCH_CATALOG"),
-                      research_archive=os.environ.get("SPORTSODDS_RESEARCH_ARCHIVE"))
+                      research_archive=os.environ.get("SPORTSODDS_RESEARCH_ARCHIVE"),
+                      research_chat_enabled=os.environ.get("SPORTSODDS_MOBILE_CHAT") == "1")

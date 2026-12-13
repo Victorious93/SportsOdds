@@ -93,16 +93,31 @@ Naming `--provider` on the command line is the operator's opt-in for that run. W
 model calls tools reliably has not been tested; the adapters were checked only against recorded
 replies and a loopback test server.
 
+## Optional private mobile preview
+
+The operator can set `SPORTSODDS_MOBILE_CHAT=1` to add `POST /v1/research-chat` to the existing
+single-owner mobile preview. The route is absent by default. Use the same owner bearer token
+(and token-file revocation behavior) as the stored schedule and report routes. The route accepts
+one uncompressed UTF-8 JSON body no larger than 4,096 bytes, exactly `{"question":"..."}` with at
+most 500 characters. No query parameters, client settings, provider selection, arbitrary paths,
+or conversation history are accepted. Keep the preview on loopback or behind the existing
+restricted TLS setup; do not log request bodies.
+
+Responses use the same answer and citation envelope as the CLI and are not cacheable. This
+HTTP route uses the deterministic responder only, with UTC schedule dates and server-pinned
+stored sources. It never starts a model, fetches live data, records a conversation, or approves
+any research comparison. It is not wired to Android yet.
+
 ## Not in this change
 
-- No HTTP route, Android chat screen, or conversation history.
+- No Android chat screen or conversation history.
 - No cloud adapter (OpenAI, Anthropic, Gemini and others) and no credential handling.
 - No multi-player comparison tool. Comparisons stay behind the operator review gate in
   [MOBILE_READINESS.md](MOBILE_READINESS.md).
 - Answers were checked against synthetic fixtures and an empty catalog only, not licensed data.
 
-Suggested next slices: an owner-only chat route on the mobile API, then cloud adapters through
-the server-side credential binding, each off until the owner allows it.
+Suggested next slice: source-level mobile UI integration with the private endpoint. Live
+providers and cloud models remain separate and off until authorized.
 
 ---
 _Victorious Framework · SportsOddsAIPlus_
