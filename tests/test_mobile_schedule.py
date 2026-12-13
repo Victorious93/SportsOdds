@@ -1,5 +1,7 @@
+from contextlib import closing
 from datetime import date, datetime
 from pathlib import Path
+import sqlite3
 import tempfile
 import unittest
 
@@ -47,6 +49,20 @@ class MobileScheduleTest(unittest.TestCase):
         result = read_schedule(self.path, self.day, "America/New_York", sport=Sport.MLB)
         self.assertEqual(result.games, ())
         self.assertFalse(result.truncated)
+
+    def test_selected_schedule_timestamp_must_match_store_utc_format(self):
+        for stamp in ("2026-03-08T07:30:00.0000001+00:00",
+                      "2026-03-08T07:30:00.000000-03:00"):
+            with closing(sqlite3.connect(self.path)) as db, db:
+                db.execute("UPDATE games SET scheduled_at = ? WHERE game_id = 'a-tie'", (stamp,))
+            before = self.path.read_bytes()
+            with self.subTest(stamp=stamp), self.assertRaisesRegex(
+                ScheduleUnavailable, "^Stored schedule unavailable$",
+            ):
+                # a-tie is the lookahead: don't report a seemingly clean but
+                # truncated page if that next selected row cannot be ordered.
+                read_schedule(self.path, self.day, "America/New_York", limit=1)
+            self.assertEqual(self.path.read_bytes(), before)
 
     def test_fall_dst_boundary(self):
         store = Store(self.path)
