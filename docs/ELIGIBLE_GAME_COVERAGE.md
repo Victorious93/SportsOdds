@@ -18,6 +18,14 @@ The [nflverse participation dictionary](https://nflreadr.nflverse.com/articles/d
 
 For the in-season path, first find a timely, rights-reviewed source that can independently confirm played, did not play, and unknown for each relevant game, including games with no recorded stat. Require stable player/game identity, complete coverage of the relevant appearances, actual acquisition time and digest. Until a candidate meets those requirements, keep NFL strict production coverage unavailable; synthetic tests remain synthetic.
 
+## NFL game books: source review, not an ingestion path (2026-12-13)
+
+The [NFL's game book help page](https://support.nfl.com/hc/en-us/articles/35869678028180-Game-Books) points to PDFs attached to game recaps. An [official club-hosted example](https://static.clubs.nfl.com/image/upload/chargers/wlgcr2e6ao2fxovdvcas#page=1) separates lineups, substitutions and did-not-play entries. Those distinctions can corroborate a specific player's appearance without needing a stat row. One preseason example is format evidence only, not proof of complete or timely regular-season coverage, and not a pilot data source.
+
+**Not a free app feed.** The [NFL.com terms, §1.3](https://www.nfl.com/legal/terms/) limit site use to individual noncommercial information and require written consent for systematic collection. For this project, do not automate downloads, mirror PDFs, extract a corpus by hand, or publish results on the strength of public accessibility. Applicable terms and rights must cover the exact asset, host, retention and intended downstream use. This review is not rights approval; no game books were ingested or stored.
+
+**Acceptance criteria for any future rights-cleared participation source:** use final records and an independently complete schedule, reconcile team changes and canonical game/player IDs, and distinguish an explicit did-not-play/inactive state from missing or unreadable evidence. Do not use a weekly roster or absence of a stat row as proof. Record actual acquisition time and source revision; neither kickoff time nor a current final PDF establishes that a record was known at an earlier cutoff. A missed or ambiguous game remains unknown and blocks qualification when it could change the newest 15 appearances.
+
 ## NBA participation source check (2026-12-10)
 
 **Existing stats input does not establish coverage.** The [BALLDONTLIE NBA documentation](https://docs.balldontlie.io/#game-player-stats) says game stats lack explicit inactive, did-not-play and did-not-dress classifications. Its [box-score documentation](https://docs.balldontlie.io/#box-scores) likewise describes available stat rows rather than a complete roster. Missing rows and zero minutes cannot resolve the reason. A positive matched observation may corroborate an appearance but cannot independently establish the whole eligible window.
