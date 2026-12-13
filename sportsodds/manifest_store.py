@@ -254,12 +254,16 @@ class ManifestArchive:
         try:
             if len(body) > _MAX_BYTES or _digest(body, stamp, ref) != digest:
                 raise ValueError("digest mismatch")
+            known = datetime.fromisoformat(stamp)
+            # The SQL ordering is only chronological for the exact UTC storage form.
+            if stamp != _time(known) or known > known_by:
+                raise ValueError("revision knowledge time mismatch")
             manifest = _decode(body)
             if ((manifest.player_id, manifest.season, manifest.scope.value, _time(manifest.cutoff)) != key
                     or manifest.sport.value != sport or _time(manifest.verified_at) > stamp
                     or not _text(ref) or _body(manifest) != body):
                 raise ValueError("revision metadata mismatch")
-            return ManifestRevision(revision, manifest, datetime.fromisoformat(stamp), ref, digest)
+            return ManifestRevision(revision, manifest, known, ref, digest)
         except (TypeError, ValueError, KeyError, OverflowError, RecursionError):
             raise ManifestIntegrityError("stored coverage manifest is invalid") from None
 
