@@ -97,6 +97,10 @@ private fun ScheduleScreen() {
     var showMarkedOnly by remember { mutableStateOf(false) }
     var registered by remember { mutableStateOf<RegisteredReport?>(null) }
     var loadingNotebook by remember { mutableStateOf(false) }
+    var loadingChat by remember { mutableStateOf(false) }
+    var chatQuestion by remember { mutableStateOf("") }
+    var chatAnswer by remember { mutableStateOf<ResearchChatAnswer?>(null) }
+    var chatError by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var listRevision by remember { mutableIntStateOf(0) }
     var listJob by remember { mutableStateOf<Job?>(null) }
@@ -123,6 +127,13 @@ private fun ScheduleScreen() {
         listJob = null
         busy = false
         loadingNotebook = false
+        loadingChat = false
+    }
+
+    fun clearChat() {
+        chatQuestion = ""
+        chatAnswer = null
+        chatError = null
     }
 
     fun clearSession() {
@@ -131,6 +142,7 @@ private fun ScheduleScreen() {
         listJob?.cancel()
         finishListLoad()
         closeReport()
+        clearChat()
         origin = ""
         token = ""
         league = null
@@ -149,6 +161,36 @@ private fun ScheduleScreen() {
         clearSession()
         origin = server
         error = "The server rejected the token. Enter a current token to load stored data again."
+    }
+
+    fun askSavedResearch() {
+        val question = chatQuestion.trim()
+        if (busy || origin.isBlank() || token.isBlank() || question.isBlank()) return
+        val server = origin
+        val secret = token
+        busy = true
+        loadingChat = true
+        chatAnswer = null
+        chatError = null
+        val revision = ++listRevision
+        listJob = scope.launch {
+            try {
+                val reply = withContext(Dispatchers.IO) {
+                    ScheduleClient.askStoredResearch(server, secret, question)
+                }
+                if (listRevision == revision) chatAnswer = reply
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: MobileTokenRejected) {
+                if (listRevision == revision) discardRejectedSession()
+            } catch (failure: ScheduleFailure) {
+                if (listRevision == revision) chatError = failure.message
+            } catch (_: Exception) {
+                if (listRevision == revision) chatError = "Could not read a valid saved research answer."
+            } finally {
+                if (listRevision == revision) finishListLoad()
+            }
+        }
     }
 
     BackHandler(enabled = selected != null || registered != null) { closeReport() }
@@ -293,6 +335,7 @@ private fun ScheduleScreen() {
                     OutlinedTextField(
                         value = origin, onValueChange = {
                             origin = it.take(512); slate = null; notebook = null; teamFilter = ""
+                            clearChat()
                             reviewedVersions = emptyMap(); showMarkedOnly = false; notebookQuery = ""; error = null
                         },
                         modifier = Modifier.fillMaxWidth(), enabled = !busy,
@@ -304,6 +347,7 @@ private fun ScheduleScreen() {
                     OutlinedTextField(
                         value = token, onValueChange = {
                             token = it.take(128); slate = null; notebook = null; teamFilter = ""
+                            clearChat()
                             reviewedVersions = emptyMap(); showMarkedOnly = false; notebookQuery = ""; error = null
                         },
                         modifier = Modifier.fillMaxWidth(), enabled = !busy,
@@ -311,6 +355,55 @@ private fun ScheduleScreen() {
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         visualTransformation = PasswordVisualTransformation(),
                     )
+                }
+                item {
+                    Text("Ask saved research", modifier = Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.titleLarge)
+                    Text("Saved reports and schedules only. Chat dates use UTC. No live feed or model.")
+                    OutlinedTextField(
+                        value = chatQuestion,
+                        onValueChange = {
+                            if (it.length <= 500) {
+                                chatQuestion = it
+                                chatAnswer = null
+                                chatError = null
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !busy,
+                        label = { Text("Question about saved evidence") },
+                        placeholder = { Text("NBA games today") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { askSavedResearch() }),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(enabled = !busy && origin.isNotBlank() && token.isNotBlank()
+                            && chatQuestion.isNotBlank(), onClick = { askSavedResearch() }) {
+                            Text("Ask")
+                        }
+                        if (chatQuestion.isNotEmpty() || chatAnswer != null || chatError != null) {
+                            TextButton(enabled = !busy, onClick = { clearChat() }) { Text("Clear question") }
+                        }
+                    }
+                    Column(modifier = Modifier.semantics(mergeDescendants = true) {
+                        liveRegion = LiveRegionMode.Polite
+                    }) {
+                        if (loadingChat) {
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                            Text("Looking up saved evidence…")
+                        }
+                        chatError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                        chatAnswer?.let { reply ->
+                            Text(when {
+                                reply.refused -> "Request not answered"
+                                reply.grounded -> "From saved evidence"
+                                else -> "No saved evidence cited"
+                            }, style = MaterialTheme.typography.labelLarge)
+                            Text(reply.text)
+                            reply.citation?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        }
+                    }
                 }
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -402,7 +495,7 @@ private fun ScheduleScreen() {
                         }
                     }) { Text("Browse stored reports") }
                 }
-                if (busy) item {
+                if (busy && !loadingChat) item {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     Text(if (loadingNotebook) "Loading notebook…" else "Loading schedule…")
                 }

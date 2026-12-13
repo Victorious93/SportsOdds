@@ -56,6 +56,10 @@ internal data class StoredReport(
     val revisionTag: String?,
 )
 
+internal data class ResearchChatAnswer(
+    val text: String, val citation: String?, val grounded: Boolean, val refused: Boolean,
+)
+
 internal class ScheduleFailure(message: String) : Exception(message)
 internal class MobileTokenRejected : Exception()
 
@@ -305,7 +309,62 @@ internal object ScheduleClient {
         return value
     }
 
-    private fun request(origin: String, token: String, path: String, query: String?): String {
+    fun askStoredResearch(origin: String, token: String, question: String): ResearchChatAnswer {
+        require(question.isNotBlank() && question.length <= 500)
+        require(Charsets.UTF_8.newEncoder().canEncode(question))
+        val payload = JSONObject().put("question", question).toString().toByteArray(Charsets.UTF_8)
+        require(payload.size <= 4_096)
+        val result = JSONObject(request(origin, token, "/v1/research-chat", null, payload))
+        require(result.opt("mode") == "stored_evidence" && result.opt("live_verified") == false)
+        require(result.opt("responder") == "deterministic")
+        val text = requireNotNull(result.opt("text") as? String)
+        require(text.isNotBlank() && text.codePointCount(0, text.length) <= 4_000)
+        require(text.none { it.isISOControl() && it != '\n' && it != '\t' })
+        val grounded = requireNotNull(result.opt("grounded") as? Boolean)
+        val toolCalls = requireNotNull(result.opt("tool_calls") as? Int)
+        require(toolCalls in 0..1)
+        val citations = result.getJSONArray("citations")
+        val refused = when (val value = result.get("refused")) {
+            JSONObject.NULL -> false
+            is String -> { require(value.isNotBlank() && value.length <= 40); true }
+            else -> throw IllegalArgumentException("Invalid stored chat refusal")
+        }
+        require(citations.length() == if (grounded) 1 else 0)
+        require(!grounded || (!refused && toolCalls == 1))
+        val citation = if (!grounded) null else chatCitation(citations.getJSONObject(0))
+        return ResearchChatAnswer(text, citation, grounded, refused)
+    }
+
+    private fun chatCitation(row: JSONObject): String = when (row.opt("source")) {
+        "stored_schedule" -> {
+            val wire = requireNotNull(row.opt("day") as? String)
+            val day = LocalDate.parse(wire)
+            require(day.toString() == wire && row.length() == 2)
+            "Source: stored schedule for $day (UTC)"
+        }
+        "stored_report_index" -> {
+            require(row.length() == 1)
+            "Source: saved report index"
+        }
+        "stored_report" -> {
+            val game = requireNotNull(row.opt("game_id") as? String)
+            require(game.matches(researchGameId))
+            val cutoff = OffsetDateTime.parse(requireNotNull(row.opt("as_of") as? String))
+            val ids = if (!row.has("fetch_ids")) emptyList() else {
+                val values = row.getJSONArray("fetch_ids")
+                require(values.length() in 1..128)
+                List(values.length()) { evidenceId(values.get(it)) }
+            }
+            require(row.length() == if (ids.isEmpty()) 3 else 4)
+            val suffix = if (ids.isEmpty()) "" else " · evidence ${ids.joinToString(", ")}"
+            "Source: saved report $game · cutoff $cutoff$suffix"
+        }
+        else -> throw IllegalArgumentException("Unknown stored chat citation")
+    }
+
+    private fun request(
+        origin: String, token: String, path: String, query: String?, jsonBody: ByteArray? = null,
+    ): String {
         val uri = try { URI(origin.trim()) } catch (_: IllegalArgumentException) {
             throw ScheduleFailure("Enter a valid HTTPS server origin.")
         } catch (_: java.net.URISyntaxException) {
@@ -326,10 +385,18 @@ internal object ScheduleClient {
             connection.useCaches = false
             connection.setRequestProperty("Authorization", "Bearer $token")
             connection.setRequestProperty("Accept", "application/json")
+            if (jsonBody != null) {
+                connection.requestMethod = "POST"
+                connection.doOutput = true
+                connection.setFixedLengthStreamingMode(jsonBody.size)
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                connection.outputStream.use { it.write(jsonBody) }
+            }
             when (connection.responseCode) {
                 200 -> Unit
                 401 -> throw MobileTokenRejected()
-                404 -> throw ScheduleFailure("No stored record is registered.")
+                404 -> throw ScheduleFailure(if (jsonBody == null) "No stored record is registered."
+                    else "Stored research chat is not enabled on this server.")
                 503 -> throw ScheduleFailure("Stored data is unavailable on this server.")
                 else -> throw ScheduleFailure("The server did not return usable stored data.")
             }
