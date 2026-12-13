@@ -99,6 +99,34 @@ class ManifestImportTests(unittest.TestCase):
         self.assertEqual(window(self.payload | {"events": self.events + [tied]}),
                          {"status": "withheld", "selected_candidate_count": 14})
 
+    def test_post_acquisition_timestamp_must_not_round_into_the_grant(self):
+        falsely_rounded = ACQUIRED.isoformat().replace("+00:00", ".0000009+00:00")
+        invalid = self.payload | {"verified_at": falsely_rounded}
+        body = self.approve(invalid, grant_id="lossy-time")
+        with self.assertRaises(PublicationDenied):
+            self.publisher.publish("authorized", "lossy-time", body)
+        self.assertIsNone(self.archive.manifest_at("player", "2026", CUTOFF))
+
+        valid = self.approve(grant_id="exact-time", revision="corrected-revision")
+        receipt = self.publisher.publish("authorized", "exact-time", valid)
+        view = self.archive.read_revision("player", "2026", CUTOFF, known_by=CUTOFF)
+        self.assertEqual(view.revision_id, receipt.revision_id)
+        self.assertEqual(view.manifest.verified_at, ACQUIRED)
+
+    def test_preview_rejects_lossy_event_and_cutoff_timestamp_encodings(self):
+        bad_cutoff = self.payload["cutoff"].replace("T", " ")
+        bad_schedule = self.events[0]["scheduled_at"].replace("+00:00", ".0000009Z")
+        bad_known = self.events[0]["known_at"].replace("+00:00", "+00:00:00")
+        variants = (
+            self.payload | {"cutoff": bad_cutoff},
+            self.payload | {"events": [self.events[0] | {"scheduled_at": bad_schedule}]},
+            self.payload | {"events": [self.events[0] | {"known_at": bad_known}]},
+        )
+        for variant in variants:
+            with self.subTest(variant=variant), self.assertRaisesRegex(
+                    PublicationDenied, "^Invalid offline coverage manifest$"):
+                checker.preview_coverage_manifest(json.dumps(variant).encode())
+
     def test_preview_rejects_invalid_structure_and_archive_rules(self):
         for variant in (self.payload | {"scope": "starts"},
                         self.payload | {"events": self.events + self.events[:1]},
