@@ -468,12 +468,12 @@ class DeterministicResponder:
             return ModelTurn(tool_calls=(ToolCall("stored_report_index"),))
         if words & (_SCHEDULE_WORDS | set(_RELATIVE_DAYS)) or _ISO_DATE.search(question):
             args: dict[str, str] = {}
-            day = next((d for d in _RELATIVE_DAYS if d in words), None)
-            found = _ISO_DATE.search(question)
-            if found:
-                day = found.group(0)
-            if day is not None:
-                args["day"] = day
+            days = {word for word in _RELATIVE_DAYS if word in words}
+            days.update(_ISO_DATE.findall(question))
+            if len(days) > 1:
+                return ModelTurn(text="Ask for one day at a time in the stored schedule.")
+            if days:
+                args["day"] = days.pop()
             sports = [sport.value for sport in Sport if sport.value.lower() in words]
             if 1 < len(sports) < len(Sport):
                 return ModelTurn(text="Ask for one league or all leagues in the stored schedule "

@@ -40,7 +40,8 @@ wagering requests without reading anything, and answers anything else with a sco
 empty stored day is reported as "nothing stored", never as "no games". A schedule question
 naming all three supported leagues uses the ordinary bounded, unfiltered stored slate. A question
 naming exactly two asks for one league or all leagues without reading the store; it never silently
-drops one of the requested leagues.
+drops one of the requested leagues. When more than one distinct date selector appears, including
+an explicit date plus a relative day, it asks for one day without doing a lookup.
 
 **Model adapter (optional).** Trusted server code can pass any object with
 `turn(messages, tools) -> ModelTurn`. It only runs with a `ModelProfile` that:
