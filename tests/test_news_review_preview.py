@@ -40,6 +40,24 @@ class NewsReviewPreviewTest(TestCase):
         result = review.preview_news_review(self.payload.replace(original, stamp))
         self.assertEqual(result["reviewed_at"], stamp.decode())
 
+    def test_preview_does_not_parse_lossy_or_normalizing_timestamps(self):
+        original = b"2026-12-11T12:00:00+00:00"
+        for stamp in (
+            b"2026-12-11T12:00:00.0000009+00:00",
+            b"2026-12-11T12:00:00+00:60",
+            b"2026-12-11T12:00:00+01:00:01",
+            b"2026-12-11 12:00:00+00:00",
+        ):
+            with self.subTest(stamp=stamp), self.assertRaisesRegex(
+                    review.NewsReviewDenied, "^Invalid offline news review$"):
+                review.preview_news_review(self.payload.replace(original, stamp))
+        for stamp, expected in (
+            (b"2026-12-11T12:00:00.000001Z", "2026-12-11T12:00:00.000001+00:00"),
+            (b"2026-12-11T07:00:00.25-05:00", "2026-12-11T07:00:00.250000-05:00"),
+        ):
+            result = review.preview_news_review(self.payload.replace(original, stamp))
+            self.assertEqual(result["reviewed_at"], expected)
+
     def test_cli_neither_echoes_evidence_nor_creates_an_approval(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "review.json"
