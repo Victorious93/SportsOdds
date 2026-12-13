@@ -29,7 +29,7 @@ class CatalogFileTests(unittest.TestCase):
             archive = root / "unopened.sqlite"
             raw = {"cutoff": "2026-12-13T07:00:00.000000-05:00", "sport": "NFL",
                    "scope": "all", "season": "2026", "player_id": "fixture-player",
-                   "metric": "passing_yards", "direction": "higher"}
+                   "metric": "passing_yards", "direction": "over"}
 
             def write(stamp):
                 catalog.write_text(json.dumps({"version": 2, "reports": {
