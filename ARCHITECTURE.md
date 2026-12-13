@@ -31,7 +31,7 @@ Data flows top to bottom. Each layer only reads from the store; writes go throug
 | Fetch | `transport`, `ingest`, `operations`, `jobs` | Bounded fail-closed HTTPS GET; one dispatch = preflight → authorize → atomic quota reserve → transport → parser → `record_fetch`; trusted server-side operation dispatch; durable local worker queue. |
 | Offline admission | `artifacts`, `manifest_import`, `manifest_store`, `checkpoints`, `news_review_import` | Admit trusted offline artifacts separately from HTTP quota; append-only, cutoff-exact coverage snapshots; import cursors. |
 | Provider parsers and importers | `balldontlie`, `reference`, `stat_import`, `stat_batch_plan`, `chadwick`, `chadwick_import`, `nflverse_schedule`, `nflverse_rosters`, `nflverse_injuries`, `nflverse_stats`, `odds_api_nfl`, `gdelt_news` | Source-specific request builders and admission-gated imports. GDELT is discovery only (stores nothing). |
-| Store | `store` | SQLite with source provenance: providers, quota, teams, players, games, observations, line snapshots, sessions/profiles, append-only fetch and dispatch logs. PostgreSQL port pending. |
+| Store | `store`, `pg_schema` | SQLite with source provenance: providers, quota, teams, players, games, observations, line snapshots, sessions/profiles, append-only fetch and dispatch logs. `pg_schema` is the PostgreSQL translation of the same schema; the store does not use it yet ([`docs/POSTGRES.md`](docs/POSTGRES.md)). |
 | Evidence and context | `availability`, `context`, `eligibility`, `frame_validation` | Point-in-time injury, availability, matchup and news checks; eligible-game windows; optional dataframe validation. |
 | Research rules | `history`, `precision`, `trends`, `research`, `covered_research` | 15-game window, 13/15 minimum and 14/15 preferred; line ≤ 30 min and context ≤ 2 h old by default; trend flags; strict qualification against a coverage manifest. Descriptive only, never a forecast. |
 | Evaluation | `backtest`, `calibration`, `alerts` | Chronological backtests with immutable records; count-only calibration and drift; material-change detection (no delivery). |
@@ -58,15 +58,15 @@ hold and `docs/MOBILE_READINESS.md` gate any build.
 ## 5. CI
 
 `.github/workflows/ci.yml` ("Research core CI"): `compileall`, core `unittest`, the FastAPI tests
-with their requirements, and the Pandera validation tests with hash-pinned requirements. No
-Android job.
+with their requirements, the Pandera validation tests with hash-pinned requirements, and the
+PostgreSQL schema checks against a `postgres:16` service through `psql`. No Android job.
 
 ## 6. Open items that touch the architecture (from `docs/HANDOFF.md` and open issues)
 
 - #101 live NFL player-prop fetch needs a shared `credentials.Binding` path-pattern change.
 - #99 no free NFL news source with storage rights is verified yet.
 - #49 Phase A2: trusted offline artifact admission and Pandera validation.
-- PostgreSQL port of the store; authorized production of coverage manifests.
+- PostgreSQL port of the store: schema done, driver choice and store backend open (see `docs/POSTGRES.md`); authorized production of coverage manifests.
 
 ---
 _Victorious Framework · SportsOddsAIPlus_
