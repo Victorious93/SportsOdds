@@ -175,6 +175,10 @@ internal object ScheduleClient {
         val evidenceFetchIds = List(sources.length()) { evidenceId(sources.get(it)) }
         require(evidenceFetchIds.toSet().size == evidenceFetchIds.size)
         val verified = verifiedProvenance(provenance, cutoff, line != null)
+        val lineReference = verified.lineFetchId
+        if (lineReference != null && lineReference !in evidenceFetchIds) {
+            throw ScheduleFailure("The stored line reference doesn't match this report.")
+        }
         val timing = readEvidenceFreshness(
             result.optJSONObject("evidence_freshness"),
             provenance.getJSONObject("context_checked_at"), verified.lineFreshnessAt, cutoff,
