@@ -361,6 +361,35 @@ class MobileResearchTest(TestCase):
                 self.assertNotIn("qualified_at_cutoff", response.text)
                 self.assertEqual(self.db.read_bytes(), before)
 
+    def test_saved_article_timestamp_must_match_store_format(self):
+        self.publish_through_admission()
+        self.select_archive()
+        reviewed = self.cutoff - timedelta(minutes=2)
+        with contextlib.closing(Store(self.db)) as store:
+            exact = store.record_news("fixture", "fixture:article-stamp", reviewed, ["p"],
+                                      [("p", "Synthetic timestamp article", "https://example.test/stamp", reviewed)])
+        valid = self.response()
+        self.assertEqual(valid.status_code, 200, valid.text)
+        self.assertEqual(valid.json()["status"], "qualified_at_cutoff")
+        self.assertEqual(valid.json()["provenance"]["news_check_fetch_id"], exact)
+        canonical = reviewed.isoformat(timespec="microseconds")
+        stamps = (
+            canonical.replace("+00:00", "Z"),
+            canonical.replace("T", " "),
+            canonical.replace("+00:00", "9+00:00"),
+            b"invalid binary timestamp",
+        )
+        for stamp in stamps:
+            with self.subTest(stamp=stamp), contextlib.closing(Store(self.db)) as store:
+                with store._tx():
+                    store.db.execute("UPDATE news_items SET published_at=? WHERE fetch_id=?", (stamp, exact))
+                before = self.db.read_bytes()
+                response = self.response()
+                self.assertEqual(response.status_code, 503, response.text)
+                self.assertNotIn("example.test", response.text)
+                self.assertNotIn("qualified_at_cutoff", response.text)
+                self.assertEqual(self.db.read_bytes(), before)
+
     def test_unusable_saved_empty_news_attestation_cannot_qualify(self):
         self.publish_through_admission()
         self.select_archive()
