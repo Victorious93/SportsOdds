@@ -141,6 +141,21 @@ class ReviewedNewsImportTest(TestCase):
             lambda: self.store.save_session(Session("operator", "tenant", frozenset(), False))
         )
 
+    def test_review_just_after_approved_coverage_must_not_round_down(self):
+        boundary = NOW - timedelta(minutes=3)
+        stamp = boundary.isoformat().encode()
+        valid_body = self.body(reviewed=boundary)
+        too_precise = valid_body.replace(stamp, stamp.replace(b"+00:00", b".0000009+00:00"))
+        self.approve(too_precise, "lossy")
+        with self.assertRaises(NewsReviewDenied):
+            self.publisher.publish("operator", "lossy", too_precise)
+        self.assertIsNone(self.store.latest_news_evidence("p1", NOW))
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM fetches").fetchone(), (0,))
+
+        self.approve(valid_body, "at-boundary")
+        receipt = self.publisher.publish("operator", "at-boundary", valid_body)
+        self.assertEqual(self.store.latest_news_evidence("p1", NOW), (boundary, receipt.fetch_id))
+
     def test_no_discovery_payload_duplicates_invalid_review_time_or_partial_write(self):
         for ix, body in enumerate((
             b'{"items":[]}',
