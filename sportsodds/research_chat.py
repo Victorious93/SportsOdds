@@ -388,6 +388,8 @@ class ResearchChat:
         if clean is None or len(clean) > MAX_QUESTION_CHARS:
             return self._refuse("invalid_question",
                                 f"Ask a question of 1 to {MAX_QUESTION_CHARS} characters.")
+        if set(re.findall(r"[a-z0-9]+", clean.lower())) & _WAGERING_WORDS:
+            return self._refuse("out_of_scope", WAGERING_REFUSAL)
         messages = [Message("system", SYSTEM_PROMPT), Message("user", clean)]
         citations: list[Citation] = []
         calls = 0
@@ -425,7 +427,8 @@ class ResearchChat:
                 break
             grounded = bool(citations)
             if not grounded and self._responder != "deterministic":
-                text += "\n\nNo stored evidence was consulted for this answer; treat it as unverified."
+                return self._refuse("no_stored_evidence",
+                                    "I couldn't answer that from the stored evidence.", calls)
             return ChatAnswer(text, tuple(dict.fromkeys(citations)), self._responder, calls,
                               grounded)
         return self._refuse("no_answer", "I couldn't answer that from the stored evidence.", calls)

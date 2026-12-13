@@ -239,18 +239,28 @@ class ModelChatTests(unittest.TestCase):
         self.assertEqual(json.loads(messages[-1].content)["data"]["game_id"], REPORT["game_id"])
         self.assertIs(tools, TOOLS)
 
-    def test_ungrounded_model_answer_is_labelled(self):
+    def test_model_without_saved_evidence_cannot_return_claims(self):
         model = ScriptedModel(ModelTurn(text="LeBron averages 40 points."))
         answer = ResearchChat(self.gateway, model, profile=LOCAL).ask("Stats?")
         self.assertFalse(answer.grounded)
-        self.assertIn("treat it as unverified", answer.text)
+        self.assertEqual(answer.refused, "no_stored_evidence")
+        self.assertNotIn("40 points", answer.text)
 
     def test_refused_tool_call_is_not_evidence(self):
         model = ScriptedModel(ModelTurn(tool_calls=(ToolCall("place_bet", {}),)),
                               ModelTurn(text="Done."))
-        answer = ResearchChat(self.gateway, model, profile=LOCAL).ask("Bet for me")
+        answer = ResearchChat(self.gateway, model, profile=LOCAL).ask("What do the records say?")
         self.assertFalse(answer.grounded)
+        self.assertEqual(answer.refused, "no_stored_evidence")
         self.assertEqual(answer.citations, ())
+        self.assertNotIn("Done", answer.text)
+
+    def test_wagering_request_stops_before_local_model(self):
+        model = ScriptedModel(ModelTurn(text="Unreviewed response."))
+        answer = ResearchChat(self.gateway, model, profile=LOCAL).ask("Place a bet for me")
+        self.assertEqual(answer.text, WAGERING_REFUSAL)
+        self.assertEqual(answer.tool_calls, 0)
+        self.assertEqual(model.seen, [])
 
     def test_tool_call_limit(self):
         many = tuple(ToolCall("stored_report_index") for _ in range(5))
@@ -274,10 +284,13 @@ class ModelChatTests(unittest.TestCase):
         self.assertNotIn("secret", answer.text)
 
     def test_model_text_is_cleaned_and_bounded(self):
-        model = ScriptedModel(ModelTurn(text="ok\x00\x1b" + "y" * 10_000))
+        model = ScriptedModel(
+            ModelTurn(tool_calls=(ToolCall("stored_report", {"game_id": REPORT["game_id"]}),)),
+            ModelTurn(text="ok\x00\x1b" + "y" * 10_000))
         answer = ResearchChat(self.gateway, model, profile=LOCAL).ask("hi")
         self.assertNotIn("\x00", answer.text)
         self.assertNotIn("\x1b", answer.text)
+        self.assertTrue(answer.text.startswith("ok"))
         self.assertLess(len(answer.text), 4200)
 
 
