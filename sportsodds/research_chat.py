@@ -474,9 +474,12 @@ class DeterministicResponder:
                 day = found.group(0)
             if day is not None:
                 args["day"] = day
-            sport = next((s.value for s in Sport if s.value.lower() in words), None)
-            if sport is not None:
-                args["sport"] = sport
+            sports = [sport.value for sport in Sport if sport.value.lower() in words]
+            if 1 < len(sports) < len(Sport):
+                return ModelTurn(text="Ask for one league or all leagues in the stored schedule "
+                                      "(for example, 'stored games today').")
+            if len(sports) == 1:
+                args["sport"] = sports[0]
             return ModelTurn(tool_calls=(ToolCall("stored_schedule", args),))
         return ModelTurn(text=SCOPE_REMINDER)
 

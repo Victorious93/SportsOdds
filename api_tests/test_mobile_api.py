@@ -164,6 +164,20 @@ class MobileApiTest(unittest.TestCase):
             self.assertEqual(body["citations"], [{"source": "stored_schedule", "day": "2026-01-02"}])
             self.assertEqual(self.path.read_bytes(), before)
 
+    def test_chat_does_not_return_a_partial_league_answer(self):
+        with TestClient(create_app(self.path, self.token, clock=self.clock, research_chat_enabled=True)) as client:
+            before = self.path.read_bytes()
+            result = client.post("/v1/research-chat", headers=self.headers,
+                                 json={"question": "NBA and NFL games today"})
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.headers["Cache-Control"], "no-store")
+            answer = result.json()
+            self.assertFalse(answer["grounded"])
+            self.assertEqual(answer["tool_calls"], 0)
+            self.assertEqual(answer["citations"], [])
+            self.assertIn("one league or all leagues", answer["text"])
+            self.assertEqual(self.path.read_bytes(), before)
+
     def test_chat_validation_refuses_unknown_duplicate_and_oversized_requests(self):
         secret = "SENTINEL-QUESTION-DO-NOT-REFLECT"
         packets = (

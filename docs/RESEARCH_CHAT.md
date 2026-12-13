@@ -37,7 +37,10 @@ than truncated. There is no tool that writes, fetches a provider, or touches wag
 saved-report list questions and "report for GAME_ID" (including IDs without digits), and phrases
 the tool result. A response never quotes private review notes, discovery links, or future evidence. It refuses
 wagering requests without reading anything, and answers anything else with a scope reminder. An
-empty stored day is reported as "nothing stored", never as "no games".
+empty stored day is reported as "nothing stored", never as "no games". A schedule question
+naming all three supported leagues uses the ordinary bounded, unfiltered stored slate. A question
+naming exactly two asks for one league or all leagues without reading the store; it never silently
+drops one of the requested leagues.
 
 **Model adapter (optional).** Trusted server code can pass any object with
 `turn(messages, tools) -> ModelTurn`. It only runs with a `ModelProfile` that:
