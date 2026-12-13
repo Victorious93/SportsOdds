@@ -89,6 +89,7 @@ private fun ScheduleScreen() {
     var league by remember { mutableStateOf<String?>(null) }
     var dayOffset by remember { mutableIntStateOf(0) }
     var teamFilter by remember { mutableStateOf("") }
+    var notebookQuery by remember { mutableStateOf("") }
     var slate by remember { mutableStateOf<Slate?>(null) }
     var selected by remember { mutableStateOf<ScheduleGame?>(null) }
     var notebook by remember { mutableStateOf<List<RegisteredReport>?>(null) }
@@ -135,6 +136,7 @@ private fun ScheduleScreen() {
         league = null
         dayOffset = 0
         teamFilter = ""
+        notebookQuery = ""
         slate = null
         notebook = null
         reviewedVersions = emptyMap()
@@ -291,7 +293,7 @@ private fun ScheduleScreen() {
                     OutlinedTextField(
                         value = origin, onValueChange = {
                             origin = it.take(512); slate = null; notebook = null; teamFilter = ""
-                            reviewedVersions = emptyMap(); showMarkedOnly = false; error = null
+                            reviewedVersions = emptyMap(); showMarkedOnly = false; notebookQuery = ""; error = null
                         },
                         modifier = Modifier.fillMaxWidth(), enabled = !busy,
                         label = { Text("HTTPS server origin") }, singleLine = true,
@@ -302,7 +304,7 @@ private fun ScheduleScreen() {
                     OutlinedTextField(
                         value = token, onValueChange = {
                             token = it.take(128); slate = null; notebook = null; teamFilter = ""
-                            reviewedVersions = emptyMap(); showMarkedOnly = false; error = null
+                            reviewedVersions = emptyMap(); showMarkedOnly = false; notebookQuery = ""; error = null
                         },
                         modifier = Modifier.fillMaxWidth(), enabled = !busy,
                         label = { Text("Mobile access token") }, singleLine = true,
@@ -406,7 +408,11 @@ private fun ScheduleScreen() {
                 }
                 notebook?.let { rows ->
                     val inLeague = rows.filter { league == null || it.sport == league }
-                    val visible = if (showMarkedOnly) inLeague.filter { it.markKey() in reviewedVersions } else inLeague
+                    val scoped = if (showMarkedOnly) inLeague.filter { it.markKey() in reviewedVersions } else inLeague
+                    val query = notebookQuery.trim()
+                    val visible = if (query.isEmpty()) scoped else scoped.filter {
+                        it.id.contains(query, ignoreCase = true)
+                    }
                     item {
                         Text(
                             "Registered snapshots",
@@ -419,10 +425,23 @@ private fun ScheduleScreen() {
                             onClick = { showMarkedOnly = !showMarkedOnly },
                             label = { Text("Marked this session") },
                         )
+                        if (rows.isNotEmpty()) {
+                            OutlinedTextField(
+                                value = notebookQuery,
+                                onValueChange = { notebookQuery = it.take(128) },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("Find a game ID") },
+                                singleLine = true,
+                            )
+                            if (notebookQuery.isNotEmpty()) {
+                                TextButton(onClick = { notebookQuery = "" }) { Text("Clear game ID filter") }
+                            }
+                        }
                         when {
                             rows.isEmpty() -> Text("No stored reports are registered.")
                             inLeague.isEmpty() -> Text("No stored reports are registered for this league.")
-                            visible.isEmpty() -> Text("No reports in this selection are marked this session.")
+                            scoped.isEmpty() -> Text("No reports in this league are marked this session.")
+                            visible.isEmpty() -> Text("No loaded reports match that game ID in this selection.")
                         }
                     }
                     items(visible, key = { it.id }) { row ->
