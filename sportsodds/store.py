@@ -801,8 +801,11 @@ class Store:
         reviewed_at, known_at = datetime.fromisoformat(row[0]), datetime.fromisoformat(row[2])
         # Read-only replay can consume imported snapshots that never passed ingestion.
         # An impossible selected review cannot fall back to older qualifying evidence.
+        # SQLite ranks UTC text lexically. A parseable offset or another
+        # representation must not qualify after sorting as a different instant.
         if (reviewed_at.utcoffset() is None or known_at.utcoffset() is None
-                or not reviewed_at <= known_at <= as_of):
+                or not reviewed_at <= known_at <= as_of
+                or row[0] != _ts(reviewed_at) or row[2] != _ts(known_at)):
             raise ValueError("invalid stored news review chronology")
         empty_note = row[3]
         if empty_note is not None and not _valid_empty_news_note(empty_note):
