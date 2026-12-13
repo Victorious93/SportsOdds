@@ -95,3 +95,12 @@ The [mobile evidence API](MOBILE_RESEARCH_API.md) can read the same approved man
 
 - Adds `ARCHITECTURE.md` (module layers, invariants, Android hold, CI) and a pointer in `CLAUDE.md`. Docs only; no code or tests changed.
 - Paths owned by this PR: `ARCHITECTURE.md`, the last line of `CLAUDE.md`, this section.
+
+## Update — Claude Code, research chat gateway (2026-12-13)
+
+- Adds `sportsodds/research_chat.py`, `tests/test_research_chat.py` and [RESEARCH_CHAT.md](RESEARCH_CHAT.md): first slice of blueprint step 4. Fixed read-only tools over the stored schedule, report index and saved reports; a model-free default responder; a `ModelProfile` gate that keeps AI providers disabled and cloud off by default.
+- Stdlib only. Reads go through the existing `mobile_schedule` and `mobile_research` functions; neither file is changed. No HTTP route, Android change, network adapter or credential.
+- Tested offline with fake readers, scripted model turns and a synthetic stored schedule. Not checked against licensed data or a real model.
+- Paths owned by this PR: `sportsodds/research_chat.py`, `tests/test_research_chat.py`, `docs/RESEARCH_CHAT.md`, the Research chat row in `ARCHITECTURE.md`, this section.
+- Next candidates: a local model adapter (Ollama or OpenAI-compatible) behind the profile gate; then an owner-only chat route on the mobile API, coordinated with whoever is changing `mobile_api.py`.
+
