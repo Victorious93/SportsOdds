@@ -18,6 +18,7 @@ from sportsodds.history import Sport
 from sportsodds.manifest_import import ManifestPublisher, PURPOSE
 from sportsodds.manifest_store import ManifestArchive
 from sportsodds.mobile_api import create_app
+from sportsodds.news_review_import import NewsReviewPublisher, PURPOSE as NEWS_PURPOSE, SOURCE_ID as NEWS_SOURCE_ID
 from sportsodds.session_policy import Session
 from sportsodds.stored_research_preflight import main as preflight
 from sportsodds.store import Store
@@ -759,6 +760,71 @@ class MobileResearchTest(TestCase):
         self.assertNotIn("synthetic", r.text)
         self.assertEqual((self.db.read_bytes(), self.archive.read_bytes()), before)
         self.assertEqual(self.client.get(self.url).status_code, 401)
+
+    def test_mobile_report_uses_only_admitted_news_known_by_the_registered_cutoff(self):
+        self.publish_through_admission()
+        self.select_archive()
+        original = self.response()
+        self.assertEqual(original.status_code, 200, original.text)
+        original_report = original.json()
+        self.assertEqual(original_report["status"], "qualified_at_cutoff")
+        self.assertEqual(original_report["qualification"]["hits"], 13)
+
+        note = "Private operator observation, never an API citation."
+        reviewed = self.cutoff - timedelta(minutes=2)
+
+        def publish_review(store, name, known):
+            body = json.dumps({
+                "version": 1, "reviewed_at": reviewed.isoformat(),
+                "players": {"p": f"{note} {name}"},
+            }).encode()
+            admission = ArtifactAdmission(store, clock=lambda: known)
+            grant = ArtifactGrant(
+                name, "owner", "fixture", NEWS_SOURCE_ID, "r1", name, NEWS_PURPOSE,
+                sha256(body).hexdigest(), len(body), "synthetic", "private-review-ref",
+                "fixture-reviewer", reviewed, reviewed, reviewed,
+                self.cutoff + timedelta(days=1), True,
+            )
+            admission.approve(grant)
+            return NewsReviewPublisher(admission, tenant_id="owner").publish("fixture", name, body)
+
+        store = Store(self.db)
+        try:
+            # A completed search without an independent review is not evidence.
+            store.record_news("gdelt-discovery", "fixture:discovery", self.cutoff, ["p"], [])
+        finally:
+            store.close()
+        self.assertEqual(self.response().json(), original_report)
+
+        store = Store(self.db)
+        try:
+            timely = publish_review(store, "timely-review", self.cutoff)
+        finally:
+            store.close()
+
+        before = (self.db.read_bytes(), self.archive.read_bytes())
+        reply = self.response()
+        self.assertEqual(reply.status_code, 200, reply.text)
+        report = reply.json()
+        evidence = report["provenance"]
+        self.assertEqual(report["evidence_freshness"]["news"], "within_window")
+        self.assertEqual(evidence["news_check_fetch_id"], timely.fetch_id)
+        self.assertEqual(evidence["news_check_known_at"], self.cutoff.isoformat())
+        self.assertEqual(evidence["context_checked_at"]["news"], reviewed.isoformat())
+        self.assertEqual(report["qualification"], original_report["qualification"])
+        self.assertNotEqual(report["report_revision"], original_report["report_revision"])
+        self.assertFalse(report["live_verified"])
+        for private in (note, "private-review-ref", "timely-review", "late-review"):
+            self.assertNotIn(private, reply.text)
+        self.assertEqual((self.db.read_bytes(), self.archive.read_bytes()), before)
+
+        store = Store(self.db)
+        try:
+            late = publish_review(store, "late-review", self.cutoff + timedelta(microseconds=1))
+        finally:
+            store.close()
+        self.assertGreater(late.fetch_id, timely.fetch_id)
+        self.assertEqual(self.response().json(), report)
 
     def call_preflight(self, game="target"):
         output = io.StringIO()
