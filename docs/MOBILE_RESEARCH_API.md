@@ -50,3 +50,9 @@ Without the catalog, or when the catalog/store conflicts, responds 503. An unreg
 
 The server-managed registration catalog must resolve to a local regular JSON file.
 A nonregular input is unavailable; the service does not wait for a pipe writer.
+
+### Android source acceptance: changing servers
+
+An access token is entered for the selected HTTPS origin only. Editing the origin clears the token and the previous origin's schedule, notebook, marked reports, and saved chat. Editing the token clears the same loaded data, but keeps the origin. These edits invalidate in-flight UI results; they do not revoke a server token or undo a request that already started.
+
+After the owner authorizes a build, use synthetic local servers with different origins and harmless test tokens. On the first server, load a schedule and notebook and ask a saved question. Edit the origin and confirm the password field, loaded data and answers clear, and load/ask controls remain disabled until a new token is entered. Check that no request to the second origin uses the first token; repeat with an in-flight response followed by Clear this session. Do not use production tokens or live providers for this check.
