@@ -42,6 +42,8 @@ naming all three supported leagues uses the ordinary bounded, unfiltered stored 
 naming exactly two asks for one league or all leagues without reading the store; it never silently
 drops one of the requested leagues. When more than one distinct date selector appears, including
 an explicit date plus a relative day, it asks for one day without doing a lookup.
+Named weekdays, slash dates and common week, weekend or month ranges are not converted
+to today; the assistant asks for a supported day instead of returning a partial slate.
 
 **Model adapter (optional).** Trusted server code can pass any object with
 `turn(messages, tools) -> ModelTurn`. It only runs with a `ModelProfile` that:

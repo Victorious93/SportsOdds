@@ -51,6 +51,16 @@ _ZONE = re.compile(r"[A-Za-z0-9_+/-]{1,80}")
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _RELATIVE_DAYS = {"yesterday": -1, "today": 0, "tomorrow": 1}
+# These indicate a date was requested; they cannot be silently treated as today's slate.
+_OTHER_SCHEDULE_DAYS = frozenset((
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+    "weekend", "weekends",
+))
+_OTHER_SCHEDULE_DATE = re.compile(
+    r"\b(?:this|next|last)\s+(?:week|month|year)\b|\b[0-9]{1,2}/[0-9]{1,2}(?:/[0-9]{2,4})?\b",
+    re.IGNORECASE,
+)
+
 
 SYSTEM_PROMPT = (
     "You are the SportsOdds research assistant, an evidence-first sports research tool. "
@@ -472,6 +482,8 @@ class DeterministicResponder:
             days.update(_ISO_DATE.findall(question))
             if len(days) > 1:
                 return ModelTurn(text="Ask for one day at a time in the stored schedule.")
+            if words & _OTHER_SCHEDULE_DAYS or _OTHER_SCHEDULE_DATE.search(question):
+                return ModelTurn(text="Ask for one stored schedule day: yesterday, today, tomorrow or YYYY-MM-DD.")
             if days:
                 args["day"] = days.pop()
             sports = [sport.value for sport in Sport if sport.value.lower() in words]
