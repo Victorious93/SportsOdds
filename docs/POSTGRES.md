@@ -130,17 +130,33 @@ the modules' DDL from their source, so a column or trigger change there fails CI
 Two queries (`news_review_import`, `stat_import`) used `grant` as a table alias, which PostgreSQL
 reserves. They now use `g` and `s`.
 
-The PostgreSQL run now covers 29 store suites (266 tests), including the reference, artifacts,
+The PostgreSQL run covered 29 store suites (266 tests) at this step, including the reference, artifacts,
 checkpoints, nflverse, Odds API, Chadwick, approved stat batch and news review imports. Three
 tests are skipped by name because they test SQLite itself: two upgrade an old SQLite file, and
 one runs the chat CLI, which reads its schedule through `mobile_schedule`.
+
+## Step 4b, part 1: job queue and request pacer (done)
+
+`sportsodds/pg_workers.py` adds `PgJobQueue` and `PgRequestPacer`. They keep every method of
+`JobQueue` and `RequestPacer` and only open a PostgreSQL connection instead of a SQLite file, with
+the same tables translated by the same rules (`COLLATE "C"` text, `BIGINT` microsecond times).
+
+SQLite's `BEGIN IMMEDIATE` lets one writer in at a time, and `claim` and `reserve` rely on that:
+they read a row and then update it. On PostgreSQL the adapter now turns `BEGIN IMMEDIATE` into
+`BEGIN` plus a transaction-scoped advisory lock, one key for the queue and one for the pacer, so
+those steps still run one at a time across processes. Without the lock, the PostgreSQL-only test
+with 8 workers claiming 30 jobs claims some jobs twice; with it, each job is claimed once. The
+adapter also gives rows read-by-name access when `row_factory` is set, as `sqlite3.Row` does.
+
+Nothing uses these classes by default yet. `tests/test_jobs.py` and `tests/test_pacing.py` run on
+both backends; `tests/test_pg_workers_sql.py` checks in base CI that the PostgreSQL tables keep
+SQLite's columns, order, NOT NULL and keys.
 
 ## Next steps (not done)
 
 4b. **Standalone SQLite stores.** These open their own SQLite files and need their own decision:
    `manifest_store` (the coverage archive; `manifest_import` publishes into it in the same
-   transaction as the store when both share one file), `jobs`, `pacing`, `mobile_schedule` and
-   `mobile_research`. `registered_comparison` uses the SQLite backup API. Until then,
+   transaction as the store when both share one file), `mobile_schedule` and `mobile_research`. `registered_comparison` uses the SQLite backup API. Until then,
    `test_manifest_import`, `test_nfl_pipeline`, `test_nba_mlb_pipeline`, `test_comparison` and
    `test_mobile_schedule` run on SQLite only.
 5. **Data copy.** A one-way, verified copy from an existing SQLite file into PostgreSQL that keeps

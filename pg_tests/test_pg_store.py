@@ -106,13 +106,31 @@ def open_store(schema: str | None = None):
     return store
 
 
-def _factory(path=":memory:", *args, **kwargs):
+def _schema_for(path) -> str:
     # An in-memory store gets a fresh schema. A file path maps to a fixed
     # schema, so a test that closes and reopens the same file sees its data.
     if path == ":memory:":
-        return open_store()
-    digest = hashlib.sha256(str(Path(path).resolve()).encode()).hexdigest()[:16]
-    return open_store("f_" + digest)
+        return "t_" + secrets.token_hex(6)
+    return "f_" + hashlib.sha256(str(Path(path).resolve()).encode()).hexdigest()[:16]
+
+
+def _factory(path=":memory:", *args, **kwargs):
+    return open_store(_schema_for(path))
+
+
+def _worker_factory(cls):
+    def make(path=":memory:", *, clock=None):
+        _ensure_database()
+        extra = {} if clock is None else {"clock": clock}
+        return cls(database=DATABASE, schema=_schema_for(path), **extra)
+    return make
+
+
+# Suites for the job queue and pacer, with the class each one replaces.
+WORKER_SUITES = {
+    "test_jobs": ("JobQueue", "PgJobQueue"),
+    "test_pacing": ("RequestPacer", "PgRequestPacer"),
+}
 
 
 def load_tests(loader, standard_tests, pattern):
@@ -129,6 +147,11 @@ def load_tests(loader, standard_tests, pattern):
                 name = test._testMethodName
                 setattr(test, name, unittest.skip(reason)(getattr(test, name)))
             suite.addTest(test)
+    from sportsodds import pg_workers
+    for name, (attr, replacement) in WORKER_SUITES.items():
+        module = importlib.import_module(name)
+        setattr(module, attr, _worker_factory(getattr(pg_workers, replacement)))
+        suite.addTests(_flatten(loader.loadTestsFromModule(module)))
     return suite
 
 
@@ -178,6 +201,59 @@ class PostgresOnlyTests(unittest.TestCase):
                                [("nobody", "nogame", "points", None)])
         self.assertEqual(store.db.execute("SELECT count(*) FROM fetches").fetchone(), (0,))
         self.assertFalse(store.db.in_transaction)
+
+    def test_concurrent_workers_claim_each_job_once(self):
+        from sportsodds.pg_workers import PgJobQueue
+        _ensure_database()
+        schema = "j_" + secrets.token_hex(6)
+        setup = PgJobQueue(database=DATABASE, schema=schema)
+        self.addCleanup(setup.close)
+        jobs = {setup.submit("t", f"k{i}", "s", "p", "research", f"task{i}").job_id
+                for i in range(30)}
+        claimed, barrier = [], threading.Barrier(8)
+
+        def worker(n):
+            queue = PgJobQueue(database=DATABASE, schema=schema)
+            try:
+                barrier.wait()
+                while (lease := queue.claim("t", f"w{n}")) is not None:
+                    claimed.append(lease.job.job_id)
+            finally:
+                queue.close()
+
+        threads = [threading.Thread(target=worker, args=(n,)) for n in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(60)
+        self.assertEqual(sorted(claimed), sorted(jobs))
+
+    def test_concurrent_pacing_stops_at_the_limit(self):
+        from sportsodds.pg_workers import PgRequestPacer
+        _ensure_database()
+        schema = "p_" + secrets.token_hex(6)
+        now = datetime(2026, 12, 5, tzinfo=timezone.utc)
+        setup = PgRequestPacer(database=DATABASE, schema=schema, clock=lambda: now)
+        self.addCleanup(setup.close)
+        setup.configure("bdl", "account", 25)
+        results, barrier = [], threading.Barrier(8)
+
+        def worker():
+            pacer = PgRequestPacer(database=DATABASE, schema=schema, clock=lambda: now)
+            try:
+                barrier.wait()
+                for _ in range(10):
+                    results.append(pacer.reserve("bdl", "account"))
+            finally:
+                pacer.close()
+
+        threads = [threading.Thread(target=worker) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(60)
+        self.assertEqual(len(results), 80)
+        self.assertEqual(results.count(True), 25)
 
     def test_reopening_existing_schema_is_safe(self):
         schema = "r_" + secrets.token_hex(6)
