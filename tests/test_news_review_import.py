@@ -143,6 +143,18 @@ class ReviewedNewsImportTest(TestCase):
         self.assertEqual(self.store.latest_news_evidence("p1", cutoff_utc),
                          (reviewed.astimezone(timezone.utc), fetch_id))
 
+    def test_discovery_source_can_be_audited_but_cannot_write_review_evidence(self):
+        self.store.record_news("gdelt-discovery", "synthetic-discovery-audit", NOW, ["p1"], [])
+        self.assertIsNone(self.store.latest_news_evidence("p1", NOW))
+        for items, kwargs in (
+            ([], {"reviewed_empty": {"p1": "Search was empty."}}),
+            ([], {"reviewed_at": REVIEWED}),
+            ([("p1", "Synthetic lead", "https://example.test/article", REVIEWED)], {}),
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaisesRegex(ValueError, "discovery"):
+                self.store.record_news("gdelt-discovery", "synthetic-review-attempt", NOW, ["p1"], items, **kwargs)
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM fetches").fetchone(), (1,))
+
     def test_synchronous_legacy_source_still_uses_known_time(self):
         fetch_id = self.store.record_news("trusted-fixture", "synthetic", NOW, ["p1"], [],
                                           reviewed_empty={"p1": "Independent review"})

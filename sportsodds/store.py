@@ -16,6 +16,7 @@ from .session_policy import AccessTier, ConnectionType, Profile, Session
 
 ODDS_API_PROVIDER_ID = "the_odds_api"
 OPERATOR_REVIEWED_NEWS = "operator-reviewed-news"
+GDELT_DISCOVERY_NEWS = "gdelt-discovery"
 
 SCHEMA = """
 -- One row per provider billing/account quota scope (canonical quota_subject
@@ -746,6 +747,9 @@ class Store:
         if reviewed_empty is not None and not isinstance(reviewed_empty, dict):
             raise ValueError("reviewed_empty must map player IDs to review notes")
         notes = {} if reviewed_empty is None else reviewed_empty
+        # A discovery run may be recorded as an empty audit marker, never as review evidence.
+        if provider_id == GDELT_DISCOVERY_NEWS and (items or notes or reviewed_at is not None):
+            raise ValueError("discovery-only news cannot record review evidence")
         review_time = retrieved_at if reviewed_at is None else reviewed_at
         if (not isinstance(review_time, datetime) or review_time.utcoffset() is None
                 or not isinstance(retrieved_at, datetime) or retrieved_at.utcoffset() is None):
@@ -813,6 +817,8 @@ class Store:
         # A later publication is never a substitute for the time of an
         # independently approved review. Older synchronous sources still use
         # their retrieval time; the operator-reviewed source is never one.
+        if row[4] == GDELT_DISCOVERY_NEWS:
+            raise ValueError("stored discovery-only news cannot qualify as review evidence")
         if row[4] == OPERATOR_REVIEWED_NEWS and row[5] is None:
             raise ValueError("stored operator-reviewed news requires its review time")
         reviewed_at, known_at = datetime.fromisoformat(row[0]), datetime.fromisoformat(row[2])

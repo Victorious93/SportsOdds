@@ -296,6 +296,29 @@ class MobileResearchTest(TestCase):
         self.assertNotIn("qualified_at_cutoff", response.text)
         self.assertEqual(self.db.read_bytes(), before)
 
+    def test_imported_gdelt_discovery_cannot_be_read_as_verified_news(self):
+        self.publish_through_admission()
+        self.select_archive()
+        self.assertEqual(self.response().json()["status"], "qualified_at_cutoff")
+        stamp = (self.cutoff - timedelta(minutes=1)).isoformat(timespec="microseconds")
+        # Emulate an older imported database which misclassified discovery.
+        with contextlib.closing(Store(self.db)) as store, store._tx():
+            fetch_id = store.db.execute(
+                "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
+                ("gdelt-discovery", "fixture:misclassified-discovery", stamp),
+            ).lastrowid
+            store.db.execute(
+                "INSERT INTO news_checks (player_id, fetch_id, empty_review_note, reviewed_at) "
+                "VALUES (?, ?, ?, ?)", ("p", fetch_id, "Synthetic archived discovery note.", stamp),
+            )
+        before = self.db.read_bytes()
+        response = self.response()
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertNotIn("misclassified-discovery", response.text)
+        self.assertNotIn("qualified_at_cutoff", response.text)
+        self.assertEqual(self.db.read_bytes(), before)
+
     def test_article_published_after_saved_review_cannot_qualify_or_fall_back(self):
         self.publish_through_admission()
         self.select_archive()

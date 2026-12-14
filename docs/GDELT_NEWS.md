@@ -40,6 +40,12 @@ items or an explicit, player-scoped no-material-news review with a short audit
 note and source reference. This is a storage boundary, not a new intake route:
 the GDELT adapter does not have permission to create either kind of evidence.
 
+The reserved `gdelt-discovery` source can only represent an empty audit marker
+with no article, review note or review time. No DOC response is stored. If a
+restored snapshot mislabels a selected review as coming from that discovery
+source, strict replay refuses the report instead of citing it or substituting
+an older review.
+
 ### Publish an independent review offline
 
 The server-only `NewsReviewPublisher` accepts bytes already approved through
