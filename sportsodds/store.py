@@ -747,6 +747,8 @@ class Store:
         if reviewed_empty is not None and not isinstance(reviewed_empty, dict):
             raise ValueError("reviewed_empty must map player IDs to review notes")
         notes = {} if reviewed_empty is None else reviewed_empty
+        if provider_id == OPERATOR_REVIEWED_NEWS and (items or set(notes) != set(checked_players)):
+            raise ValueError("operator-reviewed news requires a no-material-news note for every player")
         # A discovery run may be recorded as an empty audit marker, never as review evidence.
         if provider_id == GDELT_DISCOVERY_NEWS and (items or notes or reviewed_at is not None):
             raise ValueError("discovery-only news cannot record review evidence")
@@ -831,6 +833,8 @@ class Store:
                 or row[0] != _ts(reviewed_at) or row[2] != _ts(known_at)):
             raise ValueError("invalid stored news review chronology")
         empty_note = row[3]
+        if row[4] == OPERATOR_REVIEWED_NEWS and empty_note is None:
+            raise ValueError("stored operator-reviewed news requires a no-material-news note")
         if empty_note is not None and not _valid_empty_news_note(empty_note):
             raise ValueError("invalid stored no-material-news review")
         # Validate only the items belonging to this player and selected review.

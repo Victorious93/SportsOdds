@@ -155,6 +155,36 @@ class ReviewedNewsImportTest(TestCase):
                 self.store.record_news("gdelt-discovery", "synthetic-review-attempt", NOW, ["p1"], items, **kwargs)
         self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM fetches").fetchone(), (1,))
 
+    def test_operator_review_cannot_record_articles_or_omit_player_notes(self):
+        for items, notes, checked in (
+            ([("p1", "Synthetic update", "https://example.test/article", REVIEWED)], {}, ["p1"]),
+            ([], {"p1": "Synthetic note"}, ["p1", "p2"]),
+        ):
+            with self.subTest(checked=checked), self.assertRaisesRegex(ValueError, "no-material-news"):
+                self.store.record_news(SOURCE_ID, "synthetic-review", NOW, checked, items,
+                                       reviewed_empty=notes, reviewed_at=REVIEWED)
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM fetches").fetchone(), (0,))
+
+    def test_imported_operator_review_cannot_qualify_through_an_article(self):
+        self.store.record_news(SOURCE_ID, "older", NOW, ["p1"], [],
+                               reviewed_empty={"p1": "Independent review"}, reviewed_at=REVIEWED)
+        with self.store._tx():
+            imported = self.store.db.execute(
+                "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
+                (SOURCE_ID, "fixture-restore", NOW.isoformat(timespec="microseconds")),
+            ).lastrowid
+            self.store.db.execute(
+                "INSERT INTO news_checks (player_id, fetch_id, reviewed_at) VALUES (?, ?, ?)",
+                ("p1", imported, REVIEWED.isoformat(timespec="microseconds")),
+            )
+            self.store.db.execute(
+                "INSERT INTO news_items (player_id, headline, url, published_at, fetch_id) VALUES (?, ?, ?, ?, ?)",
+                ("p1", "Synthetic restored article", "https://example.test/article",
+                 REVIEWED.isoformat(timespec="microseconds"), imported),
+            )
+        with self.assertRaisesRegex(ValueError, "no-material-news"):
+            self.store.latest_news_evidence("p1", NOW)
+
     def test_synchronous_legacy_source_still_uses_known_time(self):
         fetch_id = self.store.record_news("trusted-fixture", "synthetic", NOW, ["p1"], [],
                                           reviewed_empty={"p1": "Independent review"})
