@@ -194,7 +194,9 @@ tests check the same rules.
 - **The target must be empty.** The copy never deletes, updates or merges rows.
 - **Same IDs, one transaction.** Rows keep their IDs, so fetch IDs and the append-only history
   stay the same; identity sequences continue after the highest copied ID. Tables are filled in
-  foreign-key order, inside one transaction under the schema lock.
+  foreign-key order, inside one transaction under the schema lock. Identity counters are
+  restarted transactionally, so a refused copy leaves them unchanged along with the rows.
+  Use the role that owns the destination tables for the copy.
 - **Verified before commit.** Each table is read back and compared with the source by row count
   and a SHA-256 digest of every row in key order (NULLs sorted first on both sides). Any
   difference rolls the whole copy back and prints "Copy refused, nothing committed".

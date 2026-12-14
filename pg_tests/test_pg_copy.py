@@ -141,6 +141,30 @@ class CopyTests(unittest.TestCase):
         later = copied.record_fetch("balldontlie", "ref3", datetime(2026, 1, 3, tzinfo=timezone.utc), [])
         self.assertEqual(later, first + 1)
 
+    def test_failed_copy_leaves_target_rows_and_next_id_unchanged(self):
+        from sportsodds import pg_copy
+        from sportsodds.store import Store
+        source, schema = self._small_file(), "r_" + secrets.token_hex(6)
+        now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        with closing(Store(source)) as store:
+            store.record_fetch("balldontlie", "ref1", now, [])
+            store.record_fetch("balldontlie", "ref2", now, [])
+        copy_table = pg_copy._copy_table
+
+        def fail_after_fetches(src, db, table, columns):
+            report = copy_table(src, db, table, columns)
+            if table == "fetches":
+                raise pg_copy.CopyRefused("synthetic late failure")
+            return report
+
+        with unittest.mock.patch.object(pg_copy, "_copy_table", side_effect=fail_after_fetches):
+            with self.assertRaisesRegex(pg_copy.CopyRefused, "synthetic late failure"):
+                _copy(source, schema)
+        target = _target(schema)
+        self.assertEqual(target.execute("SELECT count(*) FROM fetches").fetchone()[0], 0)
+        copied = harness.open_store(schema)
+        self.assertEqual(copied.record_fetch("balldontlie", "fresh", now, []), 1)
+
     def _small_file(self):
         path = Path(_tmp.name) / f"small_{secrets.token_hex(4)}.sqlite"
         from sportsodds.store import Store

@@ -189,9 +189,10 @@ def _copy_table(src, db, table: str, columns: list[str]) -> TableCopy:
                    [value for row in chunk for value in row])
     key = IDENTITY_KEYS.get(table)
     if key is not None:
-        db.execute(f"""SELECT setval(pg_get_serial_sequence('{table}', '{key}'),
-                       COALESCE(MAX({_quote(key)}), 1), MAX({_quote(key)}) IS NOT NULL)
-                       FROM {_quote(table)}""")
+        highest = db.execute(f"SELECT MAX({_quote(key)}) FROM {_quote(table)}").fetchone()[0]
+        next_id = 1 if highest is None else max(1, highest + 1)
+        # RESTART changes the identity sequence transactionally; setval survives rollback.
+        db.execute(f"ALTER TABLE {_quote(table)} ALTER COLUMN {_quote(key)} RESTART WITH {next_id}")
     expected = _digest(src.execute(select))
     found = _digest(db.execute(select).fetchall())
     if found != expected:
