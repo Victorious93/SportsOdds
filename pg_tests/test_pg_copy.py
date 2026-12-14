@@ -175,13 +175,16 @@ class CopyTests(unittest.TestCase):
         from sportsodds import pg_copy
         path, out, err = self._small_file(), io.StringIO(), io.StringIO()
         harness._ensure_database()
-        env = {"PGDATABASE": harness.DATABASE, "PGPASSWORD": "not-a-real-secret-9f3"}
+        # Keep the test server’s authentication; a made-up password prevents the CLI from connecting.
+        password = os.environ.get("PGPASSWORD")
+        env = {"PGDATABASE": harness.DATABASE}
         with unittest.mock.patch.dict(os.environ, env), redirect_stdout(out), redirect_stderr(err):
             code = pg_copy.main([str(path), "--schema", "x_" + secrets.token_hex(6)])
             refused = pg_copy.main([str(Path(_tmp.name) / "missing.sqlite")])
         self.assertEqual((code, refused), (0, 1))
         self.assertIn('"rows": 1', out.getvalue())
-        self.assertNotIn("not-a-real-secret-9f3", out.getvalue() + err.getvalue())
+        if password:
+            self.assertFalse(password in out.getvalue() + err.getvalue(), "CLI exposed its database password")
 
 
 import unittest.mock  # noqa: E402
