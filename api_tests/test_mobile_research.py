@@ -18,7 +18,9 @@ from sportsodds.history import Sport
 from sportsodds.manifest_import import ManifestPublisher, PURPOSE
 from sportsodds.manifest_store import ManifestArchive
 from sportsodds.mobile_api import create_app
-from sportsodds.news_review_import import NewsReviewPublisher, PURPOSE as NEWS_PURPOSE, SOURCE_ID as NEWS_SOURCE_ID
+from sportsodds.news_review_import import (
+    NewsReviewDenied, NewsReviewPublisher, PURPOSE as NEWS_PURPOSE, SOURCE_ID as NEWS_SOURCE_ID,
+)
 from sportsodds.session_policy import Session
 from sportsodds.stored_research_preflight import main as preflight
 from sportsodds.store import Store
@@ -54,7 +56,7 @@ class MobileResearchTest(TestCase):
     def publish(self):
         self.catalog.write_text(json.dumps({"version": 1, "reports": {"target": self.report}}))
 
-    def seed(self):
+    def seed(self, *, include_news=True):
         store = Store(self.db)
         try:
             sport, cutoff = Sport.NBA, self.cutoff
@@ -75,8 +77,9 @@ class MobileResearchTest(TestCase):
             store.record_availability("fixture", "fixture:injury", at,
                                       [("p", "target", "available", None)])
             store.record_participations("fixture", "fixture:matchup", at, [("p", "target", "a")])
-            store.record_news("fixture", "fixture:news", at, ["p"], [],
-                              reviewed_empty={"p": "Synthetic review."})
+            if include_news:
+                store.record_news("fixture", "fixture:news", at, ["p"], [],
+                                  reviewed_empty={"p": "Synthetic review."})
             store.record_lines("fixture", "fixture:line", at,
                                [("p", "target", "metric", Decimal("5.0"))])
         finally:
@@ -762,18 +765,24 @@ class MobileResearchTest(TestCase):
         self.assertEqual(self.client.get(self.url).status_code, 401)
 
     def test_mobile_report_uses_only_admitted_news_known_by_the_registered_cutoff(self):
+        # Use a clean database with no pre-seeded reviewed news. The shared
+        # fixture otherwise already qualifies, masking a fail-open admission.
+        self.db = self.db.with_name("no-reviewed-news.sqlite")
+        self.events.clear()
+        self.seed(include_news=False)
         self.publish_through_admission()
         self.select_archive()
         original = self.response()
         self.assertEqual(original.status_code, 200, original.text)
         original_report = original.json()
-        self.assertEqual(original_report["status"], "qualified_at_cutoff")
-        self.assertEqual(original_report["qualification"]["hits"], 13)
+        self.assertEqual(original_report["status"], "not_qualified_at_cutoff")
+        self.assertIsNone(original_report["qualification"]["tier"])
+        self.assertEqual(original_report["evidence_freshness"]["news"], "missing")
 
         note = "Private operator observation, never an API citation."
         reviewed = self.cutoff - timedelta(minutes=2)
 
-        def publish_review(store, name, known):
+        def publish_review(store, name, known, *, approve=True):
             body = json.dumps({
                 "version": 1, "reviewed_at": reviewed.isoformat(),
                 "players": {"p": f"{note} {name}"},
@@ -785,13 +794,22 @@ class MobileResearchTest(TestCase):
                 "fixture-reviewer", reviewed, reviewed, reviewed,
                 self.cutoff + timedelta(days=1), True,
             )
-            admission.approve(grant)
+            if approve:
+                admission.approve(grant)
             return NewsReviewPublisher(admission, tenant_id="owner").publish("fixture", name, body)
 
         store = Store(self.db)
         try:
             # A completed search without an independent review is not evidence.
             store.record_news("gdelt-discovery", "fixture:discovery", self.cutoff, ["p"], [])
+        finally:
+            store.close()
+        self.assertEqual(self.response().json(), original_report)
+
+        store = Store(self.db)
+        try:
+            with self.assertRaises(NewsReviewDenied):
+                publish_review(store, "timely-review", self.cutoff, approve=False)
         finally:
             store.close()
         self.assertEqual(self.response().json(), original_report)
@@ -811,7 +829,8 @@ class MobileResearchTest(TestCase):
         self.assertEqual(evidence["news_check_fetch_id"], timely.fetch_id)
         self.assertEqual(evidence["news_check_known_at"], self.cutoff.isoformat())
         self.assertEqual(evidence["context_checked_at"]["news"], reviewed.isoformat())
-        self.assertEqual(report["qualification"], original_report["qualification"])
+        self.assertEqual(report["status"], "qualified_at_cutoff")
+        self.assertEqual(report["qualification"], {"hits": 13, "window": 15, "tier": "minimum"})
         self.assertNotEqual(report["report_revision"], original_report["report_revision"])
         self.assertFalse(report["live_verified"])
         for private in (note, "private-review-ref", "timely-review", "late-review"):
