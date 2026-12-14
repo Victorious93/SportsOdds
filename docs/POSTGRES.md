@@ -152,13 +152,39 @@ Nothing uses these classes by default yet. `tests/test_jobs.py` and `tests/test_
 both backends; `tests/test_pg_workers_sql.py` checks in base CI that the PostgreSQL tables keep
 SQLite's columns, order, NOT NULL and keys.
 
+## Step 4b, part 2: coverage manifest archive (done)
+
+`sportsodds/pg_manifest.py` adds `PgManifestArchive`, the existing `ManifestArchive` with its
+revisions in PostgreSQL. The table keeps SQLite's columns; revisions cannot be updated, deleted
+or truncated, with SQLite's message.
+
+- **Writes** take their own advisory lock, so the "corrections need a later knowledge time" and
+  "publish once" checks always see every earlier revision. Without the lock, the stress test (8
+  writers, 40 corrections in random order) saves revisions out of knowledge order.
+- **Reads** in `revision_snapshot` and `replay_snapshot` run in one read-only REPEATABLE READ
+  transaction, so a replay sees one fixed view, as in SQLite.
+- **Read-only** opens an existing archive and refuses writes. A missing archive raises
+  `sqlite3.OperationalError` (SQLite raises `FileNotFoundError` for a missing file).
+- **Publishing with consent.** In SQLite, a store and an archive in one file publish in one
+  transaction. Here the same holds when both use the same database and schema: each archive has a
+  random identity row, and when the consent connection sees the same identity, the revision is
+  written inside the consent transaction, so both commit or neither does. In different schemas the
+  archive commits on its own connection, as with two SQLite files.
+
+The adapter changes behind this: a connection can be opened read-only, and with `pinned_reads`
+a plain `BEGIN` starts the read-only snapshot. Internal transactions now start with
+`START TRANSACTION`, so they are never pinned.
+
+The PostgreSQL run now includes `test_manifest_import`, `test_nfl_pipeline`,
+`test_nba_mlb_pipeline` and `test_stat_batch_plan` (318 tests). Three archive tests are skipped
+there by name because they use SQLite statements or a second `sqlite3` connection; PostgreSQL-only
+tests check the same rules.
+
 ## Next steps (not done)
 
-4b. **Standalone SQLite stores.** These open their own SQLite files and need their own decision:
-   `manifest_store` (the coverage archive; `manifest_import` publishes into it in the same
-   transaction as the store when both share one file), `mobile_schedule` and `mobile_research`. `registered_comparison` uses the SQLite backup API. Until then,
-   `test_manifest_import`, `test_nfl_pipeline`, `test_nba_mlb_pipeline`, `test_comparison` and
-   `test_mobile_schedule` run on SQLite only.
+4b. **Remaining SQLite-only modules.** `mobile_schedule` and `mobile_research` open their own
+   SQLite files (another agent owns those files), and `registered_comparison` copies the store
+   with the SQLite backup API. `test_comparison` and `test_mobile_schedule` run on SQLite only.
 5. **Data copy.** A one-way, verified copy from an existing SQLite file into PostgreSQL that keeps
    fetch IDs and append-only history.
 

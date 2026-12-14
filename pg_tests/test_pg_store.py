@@ -29,11 +29,10 @@ except ImportError:
     HAVE_DRIVER = False
 AVAILABLE = bool(os.environ.get("PGHOST")) and shutil.which("psql") is not None and HAVE_DRIVER
 
-# Suites that run on the store and its module tables. Not listed yet (see
-# docs/POSTGRES.md): suites that also need manifest_store's own SQLite archive
-# or the SQLite backup API (test_manifest_import, test_nfl_pipeline,
-# test_nba_mlb_pipeline, test_comparison), and test_mobile_schedule, whose
-# module opens its own SQLite file.
+# Suites that run on the store, its module tables and the manifest archive
+# (a suite that imports ManifestArchive gets PgManifestArchive). Not listed yet
+# (see docs/POSTGRES.md): test_comparison, which uses the SQLite backup API,
+# and test_mobile_schedule, whose module opens its own SQLite file.
 SHARED_SUITES = (
     "test_store", "test_alerts", "test_availability", "test_backtest", "test_calibration",
     "test_context", "test_covered_research", "test_ingest", "test_manifest_store",
@@ -43,6 +42,7 @@ SHARED_SUITES = (
     "test_news_review_import", "test_nflverse_injuries",
     "test_nflverse_rosters", "test_nflverse_schedule", "test_nflverse_stats",
     "test_odds_api_nfl", "test_reference", "test_reference_dispatch",
+    "test_manifest_import", "test_nfl_pipeline", "test_nba_mlb_pipeline", "test_stat_batch_plan",
 )
 
 # Tests in the shared suites that check SQLite itself, skipped here by name.
@@ -53,6 +53,15 @@ SQLITE_ONLY = {
         "upgrades a SQLite file written by an older schema",
     "test_research_chat.StoredSnapshotIntegrationTests.test_cli_answers_from_stored_schedule":
         "the chat CLI reads its schedule through mobile_schedule, which opens SQLite",
+    # The next three reach past the archive with SQLite statements or a second
+    # sqlite3 connection. PostgresOnlyTests checks the same rules on PostgreSQL.
+    "test_manifest_store.ArchiveTests.test_revision_is_idempotent_and_never_overwrites":
+        "runs SQLite's INSERT OR REPLACE against the table directly",
+    "test_manifest_store.ArchiveTests.test_corrupt_revision_is_not_replaced_with_an_older_one":
+        "drops a SQLite trigger by name to damage a row",
+    "test_manifest_import.ManifestImportTests."
+    "test_publication_holds_the_consent_writer_for_combined_and_separate_files":
+        "checks the SQLite file lock with a second sqlite3 connection",
 }
 
 DATABASE = "sportsodds_store_" + secrets.token_hex(6)
@@ -126,6 +135,14 @@ def _worker_factory(cls):
     return make
 
 
+def _archive_factory(path=":memory:", *, read_only=False):
+    from sportsodds.pg_manifest import PgManifestArchive
+    _ensure_database()
+    archive = PgManifestArchive(database=DATABASE, schema=_schema_for(path), read_only=read_only)
+    _opened.append(archive)
+    return archive
+
+
 # Suites for the job queue and pacer, with the class each one replaces.
 WORKER_SUITES = {
     "test_jobs": ("JobQueue", "PgJobQueue"),
@@ -141,6 +158,8 @@ def load_tests(loader, standard_tests, pattern):
     for name in SHARED_SUITES:
         module = importlib.import_module(name)
         module.Store = _factory
+        if hasattr(module, "ManifestArchive"):
+            module.ManifestArchive = _archive_factory
         for test in _flatten(loader.loadTestsFromModule(module)):
             reason = SQLITE_ONLY.get(test.id())
             if reason is not None:
@@ -254,6 +273,110 @@ class PostgresOnlyTests(unittest.TestCase):
             thread.join(60)
         self.assertEqual(len(results), 80)
         self.assertEqual(results.count(True), 25)
+
+    def _archive(self, schema=None):
+        from sportsodds.pg_manifest import PgManifestArchive
+        _ensure_database()
+        archive = PgManifestArchive(database=DATABASE, schema=schema or "m_" + secrets.token_hex(6))
+        self.addCleanup(archive.close)
+        return archive
+
+    @staticmethod
+    def _fixtures():
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
+        import test_manifest_store
+        return test_manifest_store
+
+    def test_manifest_revisions_cannot_change(self):
+        fx = self._fixtures()
+        archive = self._archive()
+        archive.record_trusted(fx.synthetic_manifest(), known_at=fx.EARLY, source_ref="fixture:v1")
+        for sql in ("UPDATE coverage_manifest_revisions SET body = ''",
+                    "DELETE FROM coverage_manifest_revisions",
+                    "TRUNCATE coverage_manifest_revisions",
+                    "UPDATE coverage_manifest_instance SET instance_id = 'x'"):
+            with self.subTest(sql=sql), self.assertRaisesRegex(sqlite3.IntegrityError, "immutable"):
+                archive._db.execute(sql)
+        self.assertEqual(archive.read_revision("p", "2026", fx.CUTOFF, known_by=fx.CUTOFF).source_ref,
+                         "fixture:v1")
+
+    def test_damaged_manifest_revision_is_not_replaced_with_an_older_one(self):
+        from sportsodds.manifest_store import ManifestIntegrityError
+        fx = self._fixtures()
+        archive = self._archive()
+        m = fx.synthetic_manifest()
+        archive.record_trusted(m, known_at=fx.EARLY, source_ref="fixture:v1")
+        current = archive.record_trusted(m, known_at=fx.CUTOFF, source_ref="fixture:v2")
+        # Out-of-band damage that the archive itself never permits.
+        archive._db.execute("ALTER TABLE coverage_manifest_revisions "
+                            "DISABLE TRIGGER coverage_manifest_immutable")
+        archive._db.execute("UPDATE coverage_manifest_revisions SET body='{}' WHERE revision_id=?",
+                            (current,))
+        with self.assertRaises(ManifestIntegrityError):
+            archive.manifest_at("p", "2026", fx.CUTOFF)
+
+    def test_publication_shares_the_consent_transaction_only_in_one_schema(self):
+        fx = self._fixtures()
+        for combined in (True, False):
+            with self.subTest(combined=combined):
+                schema = "c_" + secrets.token_hex(6)
+                store = open_store(schema)
+                archive = self._archive(schema if combined else None)
+                with self.assertRaises(RuntimeError):
+                    with store._tx():
+                        archive.record_admitted(fx.synthetic_manifest(),
+                                                publication_time=lambda: fx.EARLY,
+                                                source_ref="fixture:consent", consent_db=store.db)
+                        raise RuntimeError("consent withdrawn before commit")
+                found = archive.manifest_at("p", "2026", fx.CUTOFF)
+                # One schema: the revision rolls back with the consent. Two: it was already committed.
+                self.assertEqual(found is None, combined)
+
+    def test_concurrent_corrections_keep_knowledge_order(self):
+        from datetime import timedelta
+        fx = self._fixtures()
+        schema = "o_" + secrets.token_hex(6)
+        self._archive(schema)
+        stamps = [fx.EARLY + timedelta(seconds=i) for i in range(40)]
+        random_order = sorted(stamps, key=lambda _: secrets.randbits(16))
+        barrier = threading.Barrier(8)
+
+        def worker(n):
+            archive = self._archive(schema)
+            barrier.wait()
+            for stamp in random_order[n::8]:
+                try:
+                    archive.record_trusted(fx.synthetic_manifest(), known_at=stamp,
+                                           source_ref=f"fixture:{stamp.second}")
+                except ValueError:
+                    pass  # refused: an equal or later revision was already saved
+
+        threads = [threading.Thread(target=worker, args=(n,)) for n in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(60)
+        rows = self._archive(schema)._db.execute(
+            "SELECT known_at FROM coverage_manifest_revisions ORDER BY revision_id").fetchall()
+        known = [row[0] for row in rows]
+        self.assertTrue(known)
+        self.assertEqual(known, sorted(set(known)))
+
+    def test_read_only_archive_refuses_writes_and_missing_schema(self):
+        from sportsodds.pg_manifest import PgManifestArchive
+        fx = self._fixtures()
+        schema = "w_" + secrets.token_hex(6)
+        self._archive(schema).record_trusted(fx.synthetic_manifest(), known_at=fx.EARLY,
+                                             source_ref="fixture:v1")
+        reader = PgManifestArchive(database=DATABASE, schema=schema, read_only=True)
+        self.addCleanup(reader.close)
+        self.assertIsNotNone(reader.manifest_at("p", "2026", fx.CUTOFF))
+        with self.assertRaises(ValueError):
+            reader.record_trusted(fx.synthetic_manifest(), known_at=fx.CUTOFF, source_ref="fixture:v2")
+        with self.assertRaises(sqlite3.OperationalError):
+            reader._db.execute("DELETE FROM coverage_manifest_instance")
+        with self.assertRaises(sqlite3.OperationalError):
+            PgManifestArchive(database=DATABASE, schema="w_" + secrets.token_hex(6), read_only=True)
 
     def test_reopening_existing_schema_is_safe(self):
         schema = "r_" + secrets.token_hex(6)

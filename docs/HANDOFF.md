@@ -144,3 +144,12 @@ The [mobile evidence API](MOBILE_RESEARCH_API.md) can read the same approved man
 - Tests: `tests/test_pg_workers_sql.py` (base CI: column parity with SQLite, named rows, the lock statement). The PostgreSQL run adds `test_jobs` and `test_pacing` and two stress tests (8 workers on 30 jobs, 8 callers against a limit of 25); 281 tests there now.
 - Open: `manifest_store`, `mobile_schedule`, `mobile_research` and the data copy, listed in [POSTGRES.md](POSTGRES.md).
 - Paths owned by this PR: `sportsodds/pg_workers.py`, `sportsodds/pg_store.py`, `tests/test_pg_workers_sql.py`, `pg_tests/test_pg_store.py`, `docs/POSTGRES.md`, the open-items line in `ARCHITECTURE.md`, this section.
+
+## Update — Claude Code, PostgreSQL manifest archive (2026-12-14)
+
+- Stacked on the job queue and pacer PR (#224). Adds `sportsodds/pg_manifest.py`: `PgManifestArchive`, the coverage manifest archive on PostgreSQL, with immutable revisions, its own write lock, snapshot reads and read-only mode. Nothing uses it by default.
+- A store and an archive in the same database and schema publish in one transaction, as a shared SQLite file does; each archive has a random identity row that the consent connection must also see.
+- `pg_store`: read-only connections (`open_connection(None, ...)`), `pinned_reads` (a plain `BEGIN` starts a read-only REPEATABLE READ snapshot), internal `START TRANSACTION`, and `coverage_manifest_revisions` in `IDENTITY_KEYS`.
+- Tests: `tests/test_pg_manifest_sql.py` (base CI). The PostgreSQL run adds the manifest import, NFL and NBA/MLB pipeline and stat batch plan suites (318 tests), skips three SQLite-specific archive tests by name, and adds PostgreSQL-only checks for immutability, damage detection, the shared consent transaction, ordering under 8 writers and read-only mode.
+- Open: `mobile_schedule`, `mobile_research` (another agent's files), `registered_comparison` (SQLite backup API) and the data copy, listed in [POSTGRES.md](POSTGRES.md).
+- Paths owned by this PR: `sportsodds/pg_manifest.py`, `sportsodds/pg_store.py`, `tests/test_pg_manifest_sql.py`, `tests/test_pg_workers_sql.py`, `pg_tests/test_pg_store.py`, `docs/POSTGRES.md`, the open-items line in `ARCHITECTURE.md`, this section.

@@ -12,8 +12,8 @@ small adapter that accepts the same calls:
   quoted identifiers are left alone);
 * ``INSERT OR IGNORE`` becomes ``INSERT ... ON CONFLICT DO NOTHING`` and
   ``BEGIN IMMEDIATE`` becomes ``BEGIN`` (plus an advisory lock when the
-  connection has a ``write_lock`` key, as the job queue and pacer in
-  ``pg_workers`` do);
+  connection has a ``write_lock`` key, as ``pg_workers`` and ``pg_manifest``
+  use); with ``pinned_reads``, a plain ``BEGIN`` starts a read-only snapshot;
 * with ``row_factory`` set, rows also read by column name, like ``sqlite3.Row``;
 * an ``INSERT`` into a table with an identity row ID gets ``RETURNING`` so
   ``lastrowid`` works as it does in SQLite;
@@ -50,7 +50,8 @@ from .store import Store
 
 # Tables whose primary key is an identity row ID, mapped to that column.
 IDENTITY_KEYS = {"fetches": "fetch_id", "news_items": "item_id", "watches": "watch_id",
-                 "evaluations": "evaluation_id", "artifact_admission_audit": "audit_id"}
+                 "evaluations": "evaluation_id", "artifact_admission_audit": "audit_id",
+                 "coverage_manifest_revisions": "revision_id"}
 # SQLite trigger names the modules create, each provided by pg_schema's
 # equivalent trigger on the same table.
 _MODULE_TRIGGERS = {
@@ -195,13 +196,16 @@ class _Connection:
     ``row_factory = sqlite3.Row`` makes rows readable by column name. With
     ``write_lock`` set, ``BEGIN IMMEDIATE`` also takes that transaction-scoped
     advisory lock, so writers on the same tables run one at a time, as they
-    do under SQLite's write lock.
+    do under SQLite's write lock. With ``pinned_reads``, a plain ``BEGIN``
+    starts a read-only REPEATABLE READ transaction, so every read in it sees
+    one snapshot, as reads in a SQLite deferred transaction do.
     """
 
-    def __init__(self, native, *, write_lock: int | None = None):
+    def __init__(self, native, *, write_lock: int | None = None, pinned_reads: bool = False):
         self._native = native
         self._in_tx = False
         self._write_lock = write_lock
+        self._pinned_reads = pinned_reads
         self.row_factory = None
 
     @property
@@ -211,13 +215,15 @@ class _Connection:
     def execute(self, sql: str, params: Sequence[Any] = ()) -> _Cursor:
         immediate = re.fullmatch(r"\s*BEGIN\s+IMMEDIATE\s*;?\s*", sql, re.I) is not None
         if immediate and self._write_lock is not None:
-            cursor = self.execute("BEGIN")
+            cursor = self.execute("START TRANSACTION")
             try:
                 self.execute(f"SELECT pg_advisory_xact_lock({int(self._write_lock)})")
             except BaseException:
                 self.rollback()
                 raise
             return cursor
+        if self._pinned_reads and re.fullmatch(r"\s*BEGIN\s*;?\s*", sql, re.I):
+            sql = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
         rewritten, identity = _rewrite(sql)
         statement, count = _translate(rewritten)
         params = tuple(params)
@@ -231,7 +237,7 @@ class _Connection:
             if verb in ("ROLLBACK", "COMMIT"):
                 self._in_tx = False
             raise _sqlite_error(exc) from None
-        if verb == "BEGIN":
+        if verb in ("BEGIN", "START"):
             self._in_tx = True
         elif verb in ("COMMIT", "ROLLBACK", "END"):
             self._in_tx = False
@@ -312,17 +318,32 @@ def connect(*, host: str | None = None, port: int | None = None, user: str | Non
         raise sqlite3.OperationalError("PostgreSQL connection failed") from exc
 
 
-def open_connection(ddl: str, *, schema: str | None = None, write_lock: int | None = None,
+def open_connection(ddl: str | None, *, schema: str | None = None,
+                    write_lock: int | None = None, pinned_reads: bool = False,
                     **connect_kwargs) -> _Connection:
-    """Connect, select ``schema`` (created if needed) and apply ``ddl`` under a lock."""
+    """Connect, select ``schema`` (created if needed) and apply ``ddl`` under a lock.
+
+    With ``ddl=None`` the connection only reads: nothing is created, and every
+    transaction on it is read-only.
+    """
     if schema is not None and not _SCHEMA_NAME.fullmatch(schema):
         raise ValueError("Use a lower-case PostgreSQL schema name")
-    db = _Connection(connect(**connect_kwargs), write_lock=write_lock)
+    db = _Connection(connect(**connect_kwargs), write_lock=write_lock,
+                     pinned_reads=pinned_reads)
+    if ddl is None:
+        try:
+            if schema is not None:
+                db.execute(f"SET search_path TO {schema}")
+            db.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+        except BaseException:
+            db.close()
+            raise
+        return db
     try:
         if schema is not None:
             db.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
             db.execute(f"SET search_path TO {schema}")
-        db.execute("BEGIN")
+        db.execute("START TRANSACTION")
         db.execute(f"SELECT pg_advisory_xact_lock({_LOCK_KEY})")
         db.executescript(ddl)
         db.commit()
