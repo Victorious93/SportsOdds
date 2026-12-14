@@ -217,6 +217,23 @@ class ReviewedNewsImportTest(TestCase):
         self.assertIsNone(self.store.latest_news_evidence("p1", requested))
         self.assertEqual(self.store.latest_news_evidence("p1", known_at), (reviewed, receipt.fetch_id))
 
+    def test_publication_cannot_precede_the_admission_audit(self):
+        body = self.body()
+        self.approve(body)
+        attempted = NOW + timedelta(seconds=2)
+        before_audit = NOW + timedelta(seconds=1)
+        with patch.object(self.admission, "clock", side_effect=[NOW, attempted, before_audit]):
+            with self.assertRaises(NewsReviewDenied):
+                self.publisher.publish("operator", "grant", body)
+        self.assertIsNone(self.store.latest_news_evidence("p1", before_audit))
+        self.assertEqual(self.store.db.execute(
+            "SELECT attempted_at, outcome FROM artifact_admission_audit",
+        ).fetchall(), [(attempted.isoformat(timespec="microseconds"), "allowed")])
+        # The denied publication did not consume the digest; it can be published now.
+        self.now = attempted
+        receipt = self.publisher.publish("operator", "grant", body)
+        self.assertEqual(self.store.latest_news_evidence("p1", attempted), (REVIEWED, receipt.fetch_id))
+
     def test_publication_requires_committed_grant_and_its_own_transaction(self):
         body = self.body()
         with self.store._tx():

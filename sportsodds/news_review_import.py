@@ -118,9 +118,18 @@ class NewsReviewPublisher:
             with store._tx():
                 known_at = self._admission.clock()
                 # Compare instants, not the repeated local wall time during DST.
-                if (known_at.utcoffset() is None
-                        or not requested_at.astimezone(timezone.utc)
-                        <= known_at.astimezone(timezone.utc) < grant.expires_at):
+                if known_at.utcoffset() is None:
+                    raise ValueError("invalid publication clock")
+                published_utc = known_at.astimezone(timezone.utc)
+                requested_utc = requested_at.astimezone(timezone.utc)
+                audit = store.db.execute("""
+                    SELECT attempted_at FROM artifact_admission_audit
+                    WHERE audit_id = ? AND tenant_id = ? AND session_id = ?
+                      AND grant_id = ? AND purpose = ? AND outcome = 'allowed'
+                """, (admitted.audit_id, self._tenant, session_id, grant.grant_id, PURPOSE)).fetchone()
+                if (audit is None or not requested_utc
+                        <= parse_evidence_time(audit[0]).astimezone(timezone.utc)
+                        <= published_utc < grant.expires_at):
                     raise ValueError("publication time outside admission window")
                 # Byte admission is audited separately. Publishing evidence is
                 # a new side effect and must use consent current at commit.
