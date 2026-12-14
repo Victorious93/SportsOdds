@@ -58,6 +58,14 @@ Before benchmarking, verify a stable game and player crosswalk, distinguish doub
 
 **No free production entitlement established.** The [non-betting terms](https://developer.sportradar.com/sportradar-updates/page/master-terms-and-conditions-for-non-betting-services) restrict trials to internal, non-commercial testing and evaluation. The [account guide](https://developer.sportradar.com/getting-started/docs/your-account) describes 30 days, not an ongoing free feed. Before any production use, confirm the exact edition and written rights for this research use, retention and derived results. No account, trial, provider data, spend, key or grant was used. Do not enable ingestion or close the coverage gate based on this review.
 
+### MLB pilot acceptance: final participation and corrections (2026-12-14)
+
+The [Sportradar MLB status workflow](https://developer.sportradar.com/baseball/docs/mlb-ig-game-status-workflow) distinguishes `complete` (play ended, statistics under review) from `closed` (participation validated). Require a captured `closed` record in a future offline pilot; a suspended or unverified game cannot supply a completed appearance. A suspension and resumption share one game ID, while the two games of a doubleheader have separate IDs. Reconcile actual completion and acquisition times separately from the scheduled start.
+
+Use the [game summary](https://developer.sportradar.com/baseball/reference/mlb-game-summary) to cross-check lineup and actual pitching entries. A probable pitcher or an active roster entry alone does not establish an appearance. The pilot should cover a late starter replacement, a suspension spanning two dates, both games of a doubleheader, and an appearance with no value for the selected metric. A confirmed appearance can lack a metric; retain its missing value without inferring zero or substituting an older game. Never infer a non-appearance from a missing row without verified full game and roster coverage.
+
+Treat a [Daily Change Log](https://developer.sportradar.com/baseball/reference/mlb-daily-change-log) entry as a lead to verify, not as proof by itself. Retain the original approved digest for older cutoffs. A correction needs independently approved bytes and its actual acquisition and knowledge times; never overwrite earlier replay evidence. Require rights for the exact feed edition, retention, replay and derived display separately from technical fit. No trial, download, provider API call or grant was made.
+
 ## Offline NBA and MLB stat batch planning
 
 `plan_bdl_batch` reads the exact independently published archive revision
