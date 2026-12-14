@@ -296,6 +296,47 @@ class MobileResearchTest(TestCase):
         self.assertNotIn("qualified_at_cutoff", response.text)
         self.assertEqual(self.db.read_bytes(), before)
 
+    def test_imported_article_under_no_news_grant_cannot_qualify_or_be_cited(self):
+        self.publish_through_admission()
+        self.select_archive()
+        self.assertEqual(self.response().json()["status"], "qualified_at_cutoff")
+        stamp = (self.cutoff - timedelta(minutes=1)).isoformat(timespec="microseconds")
+        headline = "Synthetic article outside the no-news scope"
+        url = "https://example.test/unapproved-article"
+        with contextlib.closing(Store(self.db)) as store, store._tx():
+            fetch_id = store.db.execute(
+                "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
+                (NEWS_SOURCE_ID, "fixture:unapproved-article", stamp),
+            ).lastrowid
+            store.db.execute(
+                "INSERT INTO news_checks (player_id, fetch_id, reviewed_at) VALUES (?, ?, ?)",
+                ("p", fetch_id, stamp),
+            )
+            store.db.execute(
+                "INSERT INTO news_items (player_id, headline, url, published_at, fetch_id) "
+                "VALUES (?, ?, ?, ?, ?)", ("p", headline, url, stamp, fetch_id),
+            )
+        before = self.db.read_bytes()
+        app = create_app(self.db, "a" * 43, clock=self.now, research_catalog=self.catalog,
+                         research_archive=self.archive, research_chat_enabled=True)
+        with TestClient(app) as client:
+            detail = client.get(self.url, headers=self.headers)
+            chat = client.post("/v1/research-chat", headers=self.headers,
+                               json={"question": "report for target"})
+        with self.subTest(surface="detail"):
+            self.assertEqual(detail.status_code, 503, detail.text)
+            self.assertEqual(detail.headers["Cache-Control"], "no-store")
+            self.assertNotIn("qualified_at_cutoff", detail.text)
+        with self.subTest(surface="chat"):
+            self.assertEqual(chat.status_code, 200, chat.text)
+            self.assertEqual(chat.headers["Cache-Control"], "no-store")
+            self.assertFalse(chat.json()["grounded"])
+            self.assertEqual(chat.json()["citations"], [])
+        for response in (detail, chat):
+            self.assertNotIn(headline, response.text)
+            self.assertNotIn(url, response.text)
+        self.assertEqual(self.db.read_bytes(), before)
+
     def test_imported_gdelt_discovery_cannot_be_read_as_verified_news(self):
         self.publish_through_admission()
         self.select_archive()
