@@ -12,7 +12,8 @@ continue after the highest copied ID. Before committing, each table is read
 back and compared with the source by row count and a SHA-256 digest of every
 row in key order; any difference rolls the whole copy back.
 
-The target must be empty. The copy never deletes, updates or merges rows.
+The target must be an explicitly selected, dedicated empty schema. The copy
+never deletes, updates or merges research rows.
 
 Run it with libpq settings in the environment (PGHOST, PGPORT, PGUSER,
 PGPASSWORD, PGDATABASE)::
@@ -34,7 +35,7 @@ import sys
 
 from . import pg_manifest, pg_workers
 from .pg_schema import postgres_schema
-from .pg_store import IDENTITY_KEYS, _LOCK_KEY, open_connection
+from .pg_store import IDENTITY_KEYS, _LOCK_KEY, _SCHEMA_NAME, open_connection
 
 # Tables the copy can fill, by the DDL that creates them in PostgreSQL.
 _EXTRA_DDL = {
@@ -123,7 +124,10 @@ def _quote(name: str) -> str:
 
 def copy_sqlite_to_postgres(sqlite_path: str | Path, *, schema: str | None = None,
                             **connect_kwargs) -> list[TableCopy]:
-    """Copy every row of ``sqlite_path`` into an empty PostgreSQL schema and verify it."""
+    """Copy every row of ``sqlite_path`` into an explicit empty schema and verify it."""
+    if (not isinstance(schema, str) or not _SCHEMA_NAME.fullmatch(schema)
+            or schema in {"public", "information_schema"} or schema.startswith("pg_")):
+        raise CopyRefused("choose an explicit dedicated PostgreSQL schema with --schema")
     path = Path(sqlite_path).resolve(strict=True)
     src = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, isolation_level=None)
     try:
@@ -204,12 +208,12 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         description="Copy a SQLite research file into an empty PostgreSQL schema and verify it.")
     parser.add_argument("sqlite_file")
-    parser.add_argument("--schema", help="PostgreSQL schema (created if missing; default: public)")
+    parser.add_argument("--schema", help="Required dedicated destination schema (created if missing; not public)")
     args = parser.parse_args(argv)
     try:
         report = copy_sqlite_to_postgres(args.sqlite_file, schema=args.schema)
     except (CopyRefused, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
-        print(f"Copy refused, nothing committed: {exc}", file=sys.stderr)
+        print(f"Copy refused, no research rows committed: {exc}", file=sys.stderr)
         return 1
     print(json.dumps({"tables": [asdict(t) for t in report],
                       "rows": sum(t.rows for t in report)}, indent=2))
