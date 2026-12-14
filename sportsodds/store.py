@@ -748,10 +748,14 @@ class Store:
         notes = {} if reviewed_empty is None else reviewed_empty
         review_time = retrieved_at if reviewed_at is None else reviewed_at
         if (not isinstance(review_time, datetime) or review_time.utcoffset() is None
-                or not isinstance(retrieved_at, datetime) or retrieved_at.utcoffset() is None
-                or review_time > retrieved_at):
+                or not isinstance(retrieved_at, datetime) or retrieved_at.utcoffset() is None):
             raise ValueError("invalid news review chronology")
-        review_timestamp = None if reviewed_at is None else _ts(review_time)
+        # Datetimes with the same ZoneInfo compare by wall time, ignoring fold.
+        # Compare canonical UTC instants, including during the repeated DST hour.
+        review_utc, retrieved_utc = _ts(review_time), _ts(retrieved_at)
+        if review_utc > retrieved_utc:
+            raise ValueError("invalid news review chronology")
+        review_timestamp = None if reviewed_at is None else review_utc
         with_items = {player for player, _, _, _ in items}
         for player, note in notes.items():
             if (player not in checked_players or player in with_items
@@ -760,7 +764,7 @@ class Store:
         with self._tx():
             cur = self.db.execute(
                 "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
-                (provider_id, source_ref, _ts(retrieved_at)))
+                (provider_id, source_ref, retrieved_utc))
             fetch_id = cur.lastrowid
             for player_id in checked_players:
                 if not self.db.execute("SELECT 1 FROM players WHERE player_id = ?", (player_id,)).fetchone():
@@ -770,11 +774,14 @@ class Store:
                     (player_id, fetch_id, notes.get(player_id), review_timestamp))
             for player_id, headline, url, published_at in items:
                 if (player_id not in checked_players or not _valid_news_article(headline, url)
-                        or published_at.utcoffset() is None or published_at > review_time):
+                        or not isinstance(published_at, datetime) or published_at.utcoffset() is None):
+                    raise ValueError(f"invalid news item for {player_id}")
+                published_utc = _ts(published_at)
+                if published_utc > review_utc:
                     raise ValueError(f"invalid news item for {player_id}")
                 self.db.execute("INSERT INTO news_items (player_id, headline, url, published_at, "
                                 "fetch_id) VALUES (?, ?, ?, ?, ?)",
-                                (player_id, headline, url, _ts(published_at), fetch_id))
+                                (player_id, headline, url, published_utc, fetch_id))
             return fetch_id
 
     def latest_news_check(self, player_id: str, as_of: datetime) -> datetime | None:

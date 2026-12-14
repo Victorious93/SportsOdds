@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from unittest import TestCase
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from sportsodds.artifacts import ArtifactAdmission, ArtifactGrant
 from sportsodds.history import Sport
@@ -108,6 +109,39 @@ class ReviewedNewsImportTest(TestCase):
             self.store.record_news(SOURCE_ID, "synthetic", NOW, ["p1"], [],
                                    reviewed_empty={"p1": "Independent review"})
         self.assertEqual(self.store.db.execute("SELECT count(*) FROM fetches").fetchone(), (0,))
+
+    def test_record_news_refuses_review_after_retrieval_during_repeated_hour(self):
+        ny = ZoneInfo("America/New_York")
+        retrieved = datetime(2026, 11, 1, 1, 45, tzinfo=ny, fold=0)
+        reviewed = datetime(2026, 11, 1, 1, 15, tzinfo=ny, fold=1)
+        self.assertGreater(reviewed.astimezone(timezone.utc), retrieved.astimezone(timezone.utc))
+        with self.assertRaisesRegex(ValueError, "invalid news review chronology"):
+            self.store.record_news(SOURCE_ID, "synthetic", retrieved, ["p1"], [],
+                                   reviewed_empty={"p1": "Independent review"}, reviewed_at=reviewed)
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM fetches").fetchone(), (0,))
+
+    def test_record_news_refuses_article_after_review_during_repeated_hour(self):
+        ny = ZoneInfo("America/New_York")
+        reviewed = datetime(2026, 11, 1, 1, 45, tzinfo=ny, fold=0)
+        published = datetime(2026, 11, 1, 1, 15, tzinfo=ny, fold=1)
+        self.assertGreater(published.astimezone(timezone.utc), reviewed.astimezone(timezone.utc))
+        with self.assertRaisesRegex(ValueError, "invalid news item"):
+            self.store.record_news("trusted-fixture", "synthetic", reviewed, ["p1"],
+                                   [("p1", "Synthetic update", "https://example.test/article", published)])
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM fetches").fetchone(), (0,))
+
+    def test_record_news_accepts_utc_order_when_local_time_moves_backward(self):
+        ny = ZoneInfo("America/New_York")
+        article = datetime(2026, 11, 1, 1, 45, tzinfo=ny, fold=0)
+        reviewed = datetime(2026, 11, 1, 1, 15, tzinfo=ny, fold=1)
+        retrieved = reviewed + timedelta(hours=1)
+        fetch_id = self.store.record_news(
+            "trusted-fixture", "synthetic", retrieved, ["p1"],
+            [("p1", "Synthetic update", "https://example.test/article", article)], reviewed_at=reviewed,
+        )
+        cutoff_utc = retrieved.astimezone(timezone.utc)
+        self.assertEqual(self.store.latest_news_evidence("p1", cutoff_utc),
+                         (reviewed.astimezone(timezone.utc), fetch_id))
 
     def test_synchronous_legacy_source_still_uses_known_time(self):
         fetch_id = self.store.record_news("trusted-fixture", "synthetic", NOW, ["p1"], [],
