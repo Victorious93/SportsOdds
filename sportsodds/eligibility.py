@@ -5,7 +5,7 @@ module validates that attestation's shape and timing, not its truth. It
 never infers an eligible game from the presence of a statistic.
 """
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from decimal import Decimal
 from .history import Observation, Sport, summarize
@@ -73,7 +73,7 @@ class CoveredWindow:
         """Refuse to produce qualification-ready summaries without coverage."""
         if not self.complete:
             raise ValueError("eligible-game coverage not established")
-        return summarize(sport,list(self.observations),line,cutoff)
+        return summarize(sport,list(self.observations),line,_utc(cutoff))
 
 def _text(v):
     return isinstance(v,str) and bool(v.strip()) and len(v)<=1024 and not any(ord(c)<32 for c in v)
@@ -81,8 +81,17 @@ def _text(v):
 def _aware(v):
     return isinstance(v,datetime) and v.utcoffset() is not None
 
+def _utc(value):
+    if not _aware(value):
+        raise ValueError("timezone-aware coverage timestamp required")
+    try:
+        return value.astimezone(timezone.utc)
+    except OverflowError as exc:
+        raise ValueError("coverage timestamp cannot be represented in UTC") from exc
+
 def _known(at,cutoff):
-    return _aware(at) and at<=cutoff
+    # Local wall-clock comparison ignores fold for shared ZoneInfo instances.
+    return _aware(at) and _utc(at)<=_utc(cutoff)
 
 def assemble_window(manifest: CoverageManifest, metric: str,
                     values: tuple[MetricEvidence, ...]) -> CoveredWindow:
@@ -108,12 +117,12 @@ def assemble_window(manifest: CoverageManifest, metric: str,
         if (not isinstance(event,Event) or not _text(event.game_id)
                 or event.game_id in by_game or event.sport is not m.sport
                 or event.season!=m.season or not isinstance(event.status,Eligibility)
-                or not _aware(event.scheduled_at) or event.scheduled_at>=m.cutoff
+                or not _aware(event.scheduled_at) or _utc(event.scheduled_at)>=_utc(m.cutoff)
                 or not _known(event.known_at,m.verified_at)
                 or not _text(event.reason) or not _text(event.source_ref)):
             raise ValueError("invalid or duplicate event evidence")
         # A completed eligible event cannot have been observed before it began.
-        if event.status is Eligibility.ELIGIBLE and event.known_at<=event.scheduled_at:
+        if event.status is Eligibility.ELIGIBLE and _utc(event.known_at)<=_utc(event.scheduled_at):
             raise ValueError("eligible status predates event")
         by_game[event.game_id]=event
     stats={}
@@ -126,26 +135,26 @@ def assemble_window(manifest: CoverageManifest, metric: str,
         event=by_game.get(row.game_id)
         if (ev.player_id!=m.player_id or ev.sport is not m.sport or ev.season!=m.season
                 or ev.metric!=metric or event is None or row.game_id in stats
-                or not _aware(row.played_at) or row.played_at!=event.scheduled_at
-                or not _known(ev.known_at,m.cutoff) or ev.known_at<=row.played_at
+                or not _aware(row.played_at) or _utc(row.played_at)!=_utc(event.scheduled_at)
+                or not _known(ev.known_at,m.cutoff) or _utc(ev.known_at)<=_utc(row.played_at)
                 or not _text(ev.source_ref)
                 or (row.value is not None and
                     (not isinstance(row.value,Decimal) or not row.value.is_finite()))):
             raise ValueError("invalid, unlisted or duplicate metric evidence")
         stats[row.game_id]=ev
-    ordered=sorted(m.events,key=lambda e:(e.scheduled_at,e.game_id),reverse=True)
+    ordered=sorted(m.events,key=lambda e:(_utc(e.scheduled_at),e.game_id),reverse=True)
     eligible=[event for event in ordered if event.status is Eligibility.ELIGIBLE]
     selected=eligible[:WINDOW]
     excluded=[event.game_id for event in ordered if event.status is Eligibility.EXCLUDED]
     unknown_events=[event for event in ordered if event.status is Eligibility.UNKNOWN]
     unknown=[event.game_id for event in unknown_events]
-    boundary=selected[-1].scheduled_at if len(selected)==WINDOW else None
-    blocking_unknown=any(boundary is None or event.scheduled_at>=boundary
+    boundary=_utc(selected[-1].scheduled_at) if len(selected)==WINDOW else None
+    blocking_unknown=any(boundary is None or _utc(event.scheduled_at)>=boundary
                          for event in unknown_events)
-    ambiguous_boundary=(len(eligible)>WINDOW and eligible[WINDOW].scheduled_at==boundary)
+    ambiguous_boundary=(len(eligible)>WINDOW and _utc(eligible[WINDOW].scheduled_at)==boundary)
     if ambiguous_boundary:
         # Keep only definitely included games in the diagnostic projection.
-        selected=[event for event in selected if event.scheduled_at!=boundary]
+        selected=[event for event in selected if _utc(event.scheduled_at)!=boundary]
     rows=[]
     missing=[]
     refs={m.universe_source}
@@ -157,7 +166,7 @@ def assemble_window(manifest: CoverageManifest, metric: str,
             refs.add(ev.source_ref)
         if value is None:
             missing.append(event.game_id)
-        rows.append(Observation(event.game_id,event.scheduled_at,value))
+        rows.append(Observation(event.game_id,_utc(event.scheduled_at),value))
     reasons=[]
     if not m.universe_complete:
         reasons.append("event universe not independently verified")
