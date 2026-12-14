@@ -15,9 +15,10 @@ import sys
 
 from .artifacts import ArtifactAdmission
 from .evidence_time import parse_evidence_time
+from .store import OPERATOR_REVIEWED_NEWS
 
 PURPOSE = "reviewed-empty-news"
-SOURCE_ID = "operator-reviewed-news"
+SOURCE_ID = OPERATOR_REVIEWED_NEWS
 MAX_BYTES = 64 * 1024
 MAX_PLAYERS = 64
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")

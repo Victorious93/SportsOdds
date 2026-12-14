@@ -80,6 +80,40 @@ class ReviewedNewsImportTest(TestCase):
         with self.assertRaisesRegex(ValueError, "invalid stored news review chronology"):
             self.store.latest_news_evidence("p1", NOW)
 
+    def test_admitted_review_without_explicit_review_time_cannot_become_fresh(self):
+        body = self.body()
+        self.approve(body)
+        receipt = self.publisher.publish("operator", "grant", body)
+        self.assertEqual(self.store.latest_news_evidence("p1", NOW), (REVIEWED, receipt.fetch_id))
+
+        # A restored snapshot may contain an incomplete imported row.
+        # The write-once triggers stay in place during this fixture setup.
+        later = NOW + timedelta(hours=3)
+        with self.store._tx():
+            imported = self.store.db.execute(
+                "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
+                (SOURCE_ID, "synthetic-import", later.isoformat(timespec="microseconds")),
+            ).lastrowid
+            self.store.db.execute(
+                "INSERT INTO news_checks (player_id, fetch_id, empty_review_note) VALUES (?, ?, ?)",
+                ("p1", imported, "Synthetic imported review has no review time"),
+            )
+        self.assertEqual(self.store.latest_news_evidence("p1", later - timedelta(microseconds=1)),
+                         (REVIEWED, receipt.fetch_id))
+        with self.assertRaisesRegex(ValueError, "stored operator-reviewed news requires its review time"):
+            self.store.latest_news_evidence("p1", later)
+
+    def test_admitted_source_cannot_write_review_without_explicit_review_time(self):
+        with self.assertRaisesRegex(ValueError, "operator-reviewed news requires its review time"):
+            self.store.record_news(SOURCE_ID, "synthetic", NOW, ["p1"], [],
+                                   reviewed_empty={"p1": "Independent review"})
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM fetches").fetchone(), (0,))
+
+    def test_synchronous_legacy_source_still_uses_known_time(self):
+        fetch_id = self.store.record_news("trusted-fixture", "synthetic", NOW, ["p1"], [],
+                                          reviewed_empty={"p1": "Independent review"})
+        self.assertEqual(self.store.latest_news_evidence("p1", NOW), (NOW, fetch_id))
+
     def test_publication_requires_committed_grant_and_its_own_transaction(self):
         body = self.body()
         with self.store._tx():

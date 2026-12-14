@@ -15,6 +15,7 @@ from .policy import ProviderBudget
 from .session_policy import AccessTier, ConnectionType, Profile, Session
 
 ODDS_API_PROVIDER_ID = "the_odds_api"
+OPERATOR_REVIEWED_NEWS = "operator-reviewed-news"
 
 SCHEMA = """
 -- One row per provider billing/account quota scope (canonical quota_subject
@@ -740,6 +741,8 @@ class Store:
         """
         if not source_ref or not checked_players or len(set(checked_players)) != len(checked_players):
             raise ValueError("source_ref and distinct checked players required")
+        if provider_id == OPERATOR_REVIEWED_NEWS and reviewed_at is None:
+            raise ValueError("operator-reviewed news requires its review time")
         if reviewed_empty is not None and not isinstance(reviewed_empty, dict):
             raise ValueError("reviewed_empty must map player IDs to review notes")
         notes = {} if reviewed_empty is None else reviewed_empty
@@ -786,10 +789,12 @@ class Store:
     def latest_news_review(self, player_id: str, as_of: datetime) -> tuple[datetime, int, datetime] | None:
         """(review time, fetch_id, known time) from the same selected row."""
         reviewed = "n.empty_review_note IS NOT NULL OR " if self._empty_news_review else ""
-        effective = "COALESCE(n.reviewed_at, f.retrieved_at)" if self._news_review_time else "f.retrieved_at"
+        explicit_review = "n.reviewed_at" if self._news_review_time else "NULL"
+        effective = f"COALESCE({explicit_review}, f.retrieved_at)"
         note_column = "n.empty_review_note" if self._empty_news_review else "NULL"
         row = self.db.execute(
-            f"SELECT {effective} AS reviewed, f.fetch_id, f.retrieved_at, {note_column} FROM news_checks n "
+            f"SELECT {effective} AS reviewed, f.fetch_id, f.retrieved_at, {note_column}, "
+            f"f.provider_id, {explicit_review} FROM news_checks n "
             "JOIN fetches f ON f.fetch_id = n.fetch_id "
             "WHERE n.player_id = ? AND f.retrieved_at <= ? "
             f"AND ({reviewed}EXISTS (SELECT 1 FROM news_items i "
@@ -798,6 +803,11 @@ class Store:
             (player_id, _ts(as_of))).fetchone()
         if row is None:
             return None
+        # A later publication is never a substitute for the time of an
+        # independently approved review. Older synchronous sources still use
+        # their retrieval time; the operator-reviewed source is never one.
+        if row[4] == OPERATOR_REVIEWED_NEWS and row[5] is None:
+            raise ValueError("stored operator-reviewed news requires its review time")
         reviewed_at, known_at = datetime.fromisoformat(row[0]), datetime.fromisoformat(row[2])
         # Read-only replay can consume imported snapshots that never passed ingestion.
         # An impossible selected review cannot fall back to older qualifying evidence.
