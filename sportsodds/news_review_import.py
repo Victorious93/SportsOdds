@@ -5,7 +5,7 @@ This module accepts no network client, discovery result, or publisher content.
 """
 import argparse
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from hashlib import sha256
 import json
 import os
@@ -117,7 +117,10 @@ class NewsReviewPublisher:
             # Store transactions are serialized for this SQLite database.
             with store._tx():
                 known_at = self._admission.clock()
-                if not requested_at <= known_at < grant.expires_at:
+                # Compare instants, not the repeated local wall time during DST.
+                if (known_at.utcoffset() is None
+                        or not requested_at.astimezone(timezone.utc)
+                        <= known_at.astimezone(timezone.utc) < grant.expires_at):
                     raise ValueError("publication time outside admission window")
                 # Byte admission is audited separately. Publishing evidence is
                 # a new side effect and must use consent current at commit.

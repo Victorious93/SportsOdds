@@ -31,12 +31,13 @@ class ReviewedNewsImportTest(TestCase):
         return json.dumps({"version": 1, "reviewed_at": reviewed.isoformat(),
                            "players": {"p1": "Private synthetic review"} if players is None else players}).encode()
 
-    def approve(self, body, grant_id="grant", source_id=SOURCE_ID, purpose=PURPOSE):
+    def approve(self, body, grant_id="grant", source_id=SOURCE_ID, purpose=PURPOSE, *,
+                anchor=NOW, lifetime=timedelta(hours=1)):
         grant = ArtifactGrant(
             grant_id, "tenant", "operator", source_id, "r1", grant_id, purpose,
             sha256(body).hexdigest(), 65536, "fixture-license", "independent-fixture-review",
-            "reviewer", NOW - timedelta(minutes=2), NOW - timedelta(hours=2),
-            NOW - timedelta(minutes=3), NOW + timedelta(hours=1), True,
+            "reviewer", anchor - timedelta(minutes=2), anchor - timedelta(hours=2),
+            anchor - timedelta(minutes=3), anchor + lifetime, True,
         )
         self.admission.approve(grant)
 
@@ -189,6 +190,32 @@ class ReviewedNewsImportTest(TestCase):
         fetch_id = self.store.record_news("trusted-fixture", "synthetic", NOW, ["p1"], [],
                                           reviewed_empty={"p1": "Independent review"})
         self.assertEqual(self.store.latest_news_evidence("p1", NOW), (NOW, fetch_id))
+
+    def test_publication_refuses_backdating_during_repeated_local_hour(self):
+        ny = ZoneInfo("America/New_York")
+        requested = datetime(2026, 11, 1, 1, 10, tzinfo=ny, fold=1)
+        before_request = datetime(2026, 11, 1, 1, 20, tzinfo=ny, fold=0)
+        self.now = datetime(2026, 11, 1, 5, 0, tzinfo=timezone.utc)
+        body = self.body(reviewed=self.now - timedelta(minutes=12))
+        self.approve(body, anchor=self.now, lifetime=timedelta(hours=3))
+        with patch.object(self.admission, "clock", side_effect=[requested, requested, before_request]):
+            with self.assertRaises(NewsReviewDenied):
+                self.publisher.publish("operator", "grant", body)
+        self.assertIsNone(self.store.latest_news_evidence("p1", requested))
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM fetches").fetchone(), (0,))
+
+    def test_publication_accepts_forward_utc_time_when_wall_clock_goes_back(self):
+        ny = ZoneInfo("America/New_York")
+        requested = datetime(2026, 11, 1, 1, 50, tzinfo=ny, fold=0)
+        known_at = datetime(2026, 11, 1, 1, 5, tzinfo=ny, fold=1)
+        self.now = datetime(2026, 11, 1, 5, 30, tzinfo=timezone.utc)
+        reviewed = self.now - timedelta(minutes=12)
+        body = self.body(reviewed=reviewed)
+        self.approve(body, anchor=self.now)
+        with patch.object(self.admission, "clock", side_effect=[requested, requested, known_at]):
+            receipt = self.publisher.publish("operator", "grant", body)
+        self.assertIsNone(self.store.latest_news_evidence("p1", requested))
+        self.assertEqual(self.store.latest_news_evidence("p1", known_at), (reviewed, receipt.fetch_id))
 
     def test_publication_requires_committed_grant_and_its_own_transaction(self):
         body = self.body()
