@@ -635,6 +635,10 @@ def _phrase_hit_rates(data: Mapping[str, Any]) -> str:
     who = (f"{data['player_id']}, {data['direction']} {data.get('line')} {data['metric']} "
            f"in {data['game_id']} ({data['sport']})")
     if data.get("line") is None:
+        if data.get("line_observed_at") is not None:
+            return (f"The stored line for {data['player_id']} {data['metric']} in "
+                    f"{data['game_id']} is outside the freshness window at {data['as_of']}, "
+                    "so there are no hit rates to show.")
         return (f"No stored line is known for {data['player_id']} {data['metric']} in "
                 f"{data['game_id']} at {data['as_of']}, so there are no hit rates to show.")
     lines = [f"Hit rates for {who}, line seen {data.get('line_observed_at')}, "

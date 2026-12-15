@@ -18,13 +18,13 @@ the cutoff are left out and counted in a note rather than guessed.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 import re
 from typing import Any
 
 from .history import WINDOWS, Observation, Sport, summarize
-from .precision import Direction
+from .precision import Direction, MAX_LINE_AGE, evidence_age_status
 from .store import Store
 
 H2H_LIMIT = 15
@@ -189,6 +189,12 @@ def stored_hit_rates(store: Store, player_id: str, game_id: str, metric: str,
                            None, None, (), (), ("no line known",), tuple(sorted(fetch_ids)))
     line, observed_at, line_fetch = line_row
     fetch_ids.add(line_fetch)
+    # Compare actual instants even when a caller uses the repeated local DST hour.
+    if evidence_age_status(observed_at.astimezone(timezone.utc),
+                           as_of.astimezone(timezone.utc), MAX_LINE_AGE) != "within_window":
+        return HitRateView(player_id, game_id, metric, direction, as_of, sport, season, None,
+                           observed_at, None, (), (), ("stored line outside the freshness window",),
+                           tuple(sorted(fetch_ids)))
 
     target = store.game_context(player_id, [game_id], as_of).get(game_id)
     opponent = target[1] if target else None

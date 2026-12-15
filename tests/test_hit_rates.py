@@ -8,7 +8,7 @@ import unittest
 from sportsodds.hit_rates import (H2H_LIMIT, NOTE, HitRate, hit_rates, prior_season,
                                   stored_hit_rates)
 from sportsodds.history import Observation, Sport
-from sportsodds.precision import Direction
+from sportsodds.precision import Direction, MAX_LINE_AGE
 from sportsodds.research_chat import ChatSources, ResearchChat, ToolCall, ToolGateway
 from sportsodds.store import Store
 
@@ -110,9 +110,22 @@ class StoredHitRateTests(unittest.TestCase):
         self.assertEqual((view.rates, view.notes), ((), ("no line known",)))
         self.assertIsNone(view.to_dict()["line"])
 
+    def test_withholds_counts_just_past_line_freshness_cutoff(self):
+        observed = AS_OF - 2 * H
+        fetch = self.s.record_lines("prov", "lines", observed,
+                                    [("P1", "gT", "pts", D("21.5"))])
+        at_boundary = observed + MAX_LINE_AGE
+        boundary = stored_hit_rates(self.s, "P1", "gT", "pts", Direction.OVER, at_boundary)
+        late = stored_hit_rates(self.s, "P1", "gT", "pts", Direction.OVER,
+                                at_boundary + timedelta(microseconds=1))
+        self.assertTrue(boundary.rates)
+        self.assertEqual((late.line, late.rates), (None, ()))
+        self.assertEqual(late.line_observed_at, observed)
+        self.assertIn(fetch, late.source_fetch_ids)
+
     def test_view_with_head_to_head(self):
         self.s.record_participations("prov", "roster", AS_OF - 2 * H, [("P1", "gT", "LAL")])
-        line = self.s.record_lines("prov", "lines", AS_OF - 2 * H, [("P1", "gT", "pts", D("21.5"))])
+        line = self.s.record_lines("prov", "lines", AS_OF - timedelta(minutes=15), [("P1", "gT", "pts", D("21.5"))])
         view = stored_hit_rates(self.s, "P1", "gT", "pts", Direction.OVER, AS_OF)
         rates = {r.label: r for r in view.rates}
         self.assertEqual(view.opponent, "BOS")
@@ -132,14 +145,14 @@ class StoredHitRateTests(unittest.TestCase):
 
     def test_more_prior_seasons_reach_further(self):
         self.s.record_participations("prov", "roster", AS_OF - 2 * H, [("P1", "gT", "LAL")])
-        self.s.record_lines("prov", "lines", AS_OF - 2 * H, [("P1", "gT", "pts", D("21.5"))])
+        self.s.record_lines("prov", "lines", AS_OF - timedelta(minutes=15), [("P1", "gT", "pts", D("21.5"))])
         view = stored_hit_rates(self.s, "P1", "gT", "pts", Direction.OVER, AS_OF, prior_seasons=2)
         self.assertEqual(view.rates[-1].game_ids[-1], "q0")
         with self.assertRaises(ValueError):
             stored_hit_rates(self.s, "P1", "gT", "pts", Direction.OVER, AS_OF, prior_seasons=9)
 
     def test_unknown_opponent_skips_head_to_head(self):
-        self.s.record_lines("prov", "lines", AS_OF - 2 * H, [("P1", "gT", "pts", D("21.5"))])
+        self.s.record_lines("prov", "lines", AS_OF - timedelta(minutes=15), [("P1", "gT", "pts", D("21.5"))])
         view = stored_hit_rates(self.s, "P1", "gT", "pts", Direction.UNDER, AS_OF)
         self.assertEqual([r.label for r in view.rates], ["L5", "L10", "L15", "Season"])
         self.assertEqual(view.seasons, ())
@@ -168,7 +181,7 @@ class HitRateChatTests(unittest.TestCase):
         self.db = Path(tmp.name) / "evidence.db"
         s, _ = build_store(str(self.db))
         s.record_participations("prov", "roster", AS_OF - 2 * H, [("P1", "gT", "LAL")])
-        s.record_lines("prov", "lines", AS_OF - 2 * H, [("P1", "gT", "pts", D("21.5"))])
+        s.record_lines("prov", "lines", AS_OF - timedelta(minutes=15), [("P1", "gT", "pts", D("21.5"))])
         s.close()
 
     def gateway(self, now=AS_OF):
@@ -181,6 +194,14 @@ class HitRateChatTests(unittest.TestCase):
         self.assertEqual(result.payload["rates"][0]["text"], "L5: 2 of 5")
         self.assertEqual(result.citations[0].source, "stored_hit_rates")
         self.assertTrue(result.citations[0].fetch_ids)
+
+    def test_chat_distinguishes_stale_from_missing_line(self):
+        answer = ResearchChat(self.gateway(AS_OF + timedelta(minutes=30))).ask(
+            "hit rates for P1 pts over in gT"
+        )
+        self.assertIn("outside the freshness window", answer.text)
+        self.assertNotIn("L5:", answer.text)
+        self.assertNotIn("21.5", answer.text)
 
     def test_tool_refuses_bad_args_started_and_unknown_games(self):
         gateway = self.gateway()
