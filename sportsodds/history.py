@@ -19,6 +19,11 @@ class Observation:
     played_at: datetime
     value: Decimal | None
 
+def observation_order_key(row: Observation) -> tuple[datetime, str]:
+    """Sort validated observations by actual time, with a stable game-ID tie-break."""
+    return row.played_at.astimezone(timezone.utc), row.game_id
+
+
 @dataclass(frozen=True)
 class WindowSummary:
     requested: int
@@ -53,7 +58,7 @@ def summarize(sport: Sport, observations: list[Observation], line: Decimal,
             raise ValueError("invalid or future observation timestamp")
         if row.value is not None and not row.value.is_finite():
             raise ValueError("non-finite observation")
-    ordered = sorted(observations, key=lambda row: (row.played_at.astimezone(timezone.utc), row.game_id), reverse=True)
+    ordered = sorted(observations, key=observation_order_key, reverse=True)
     results = {}
     for n in WINDOWS[sport]:
         rows = ordered[:n]
