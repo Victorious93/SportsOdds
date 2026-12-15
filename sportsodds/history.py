@@ -1,6 +1,6 @@
 """Deterministic descriptive research. No prediction or live data claims."""
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from enum import Enum
 from statistics import median
@@ -42,16 +42,18 @@ def summarize(sport: Sport, observations: list[Observation], line: Decimal,
     """
     if as_of.utcoffset() is None or not line.is_finite():
         raise ValueError("timezone-aware cutoff and finite line required")
+    # At a repeated local hour, equal ZoneInfo instances compare by wall time.
+    cutoff_utc = as_of.astimezone(timezone.utc)
     seen = set()
     for row in observations:
         if not row.game_id or row.game_id in seen:
             raise ValueError("empty or duplicate game ID")
         seen.add(row.game_id)
-        if row.played_at.utcoffset() is None or row.played_at >= as_of:
+        if row.played_at.utcoffset() is None or row.played_at.astimezone(timezone.utc) >= cutoff_utc:
             raise ValueError("invalid or future observation timestamp")
         if row.value is not None and not row.value.is_finite():
             raise ValueError("non-finite observation")
-    ordered = sorted(observations, key=lambda row: (row.played_at, row.game_id), reverse=True)
+    ordered = sorted(observations, key=lambda row: (row.played_at.astimezone(timezone.utc), row.game_id), reverse=True)
     results = {}
     for n in WINDOWS[sport]:
         rows = ordered[:n]
