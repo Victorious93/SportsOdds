@@ -66,6 +66,12 @@ Use the [game summary](https://developer.sportradar.com/baseball/reference/mlb-g
 
 Treat a [Daily Change Log](https://developer.sportradar.com/baseball/reference/mlb-daily-change-log) entry as a lead to verify, not as proof by itself. Retain the original approved digest for older cutoffs. A correction needs independently approved bytes and its actual acquisition and knowledge times; never overwrite earlier replay evidence. Require rights for the exact feed edition, retention, replay and derived display separately from technical fit. No trial, download, provider API call or grant was made.
 
+## MySportsFeeds participation source check (2026-12-15)
+
+**Investigate only; not a free production source or verified coverage.** The [feed catalog](https://www.mysportsfeeds.com/data-feeds/) lists box scores, lineups and play-by-play for NFL, NBA and MLB. [Pricing](https://www.mysportsfeeds.com/feed-pricing/) lists those inputs under Details rather than base schedule and score feeds. The [registration page](https://www.mysportsfeeds.com/register) describes a contact-based non-commercial discount for current seasons; it does not establish public-app entitlement or say which exact feeds or retention rights that discount covers.
+
+Before selecting a feed, require coverage for players who appeared without a metric row and an explicit distinction between did not play and unknown. A lineup and an absent stat row do not establish either state. Verify game and player identities, MLB pitching roles, finalization latency, actual receipt times and corrections. Neither that coverage nor rights for the intended app's use, retention and derived output were established. No contact, account, provider-data request, subscription, import or grant.
+
 ## Offline NBA and MLB stat batch planning
 
 `plan_bdl_batch` reads the exact independently published archive revision
