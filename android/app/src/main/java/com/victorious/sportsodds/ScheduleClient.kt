@@ -65,6 +65,7 @@ internal class MobileTokenRejected : Exception()
 
 internal object ScheduleClient {
     private const val MAX_BODY = 256 * 1024
+    private val storedLineWindow = Duration.ofMinutes(30)
     private val tokenPattern = Regex("[A-Za-z0-9_-]{43,128}")
     private val supportedSports = setOf("NBA", "NFL", "MLB")
     private val researchGameId = Regex("[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
@@ -170,16 +171,25 @@ internal object ScheduleClient {
             eligibilityComplete == false -> CoverageState.ELIGIBILITY_UNVERIFIED
             else -> CoverageState.INCOMPLETE_UNSPECIFIED
         }
-        require(q == null || (complete && line != null))
-        require(status != "qualified_at_cutoff" || (hits != null && hits >= 13))
+        require(q == null || complete)
+        require(status != "qualified_at_cutoff" || (line != null && hits != null && hits >= 13))
         val provenance = result.getJSONObject("provenance")
         val sources = provenance.getJSONArray("line_and_stat_fetch_ids")
         val reasonRows = result.getJSONArray("reasons")
         require(sources.length() <= 16 && reasonRows.length() <= 25)
         val evidenceFetchIds = List(sources.length()) { evidenceId(sources.get(it)) }
         require(evidenceFetchIds.toSet().size == evidenceFetchIds.size)
-        val verified = verifiedProvenance(provenance, cutoff, line != null)
+        val verified = verifiedProvenance(provenance, cutoff)
         val lineReference = verified.lineFetchId
+        val lineAge = verified.lineFreshnessAt?.let { Duration.between(it, cutoff) }
+        // A rejected old line can retain its evidence without publishing a value or a score.
+        if (line == null && lineReference != null) {
+            require(lineAge != null && lineAge > storedLineWindow)
+        }
+        if (line == null && q != null) {
+            require(status == "not_qualified_at_cutoff" && lineReference != null && hits == null)
+            require(q.get("tier") == JSONObject.NULL)
+        }
         if (lineReference != null && lineReference !in evidenceFetchIds) {
             throw ScheduleFailure("The stored line reference doesn't match this report.")
         }
@@ -220,7 +230,7 @@ internal object ScheduleClient {
             // Mirror the documented API default windows for display consistency only.
             // A changed or contradictory contract hides this optional explanation.
             val age = observed?.let { Duration.between(it, cutoff) }
-            val maxAge = if (kind == EvidenceKind.LINE) Duration.ofMinutes(30) else Duration.ofHours(2)
+            val maxAge = if (kind == EvidenceKind.LINE) storedLineWindow else Duration.ofHours(2)
             val expected = when {
                 age == null -> HistoricalEvidence.MISSING
                 !age.isNegative && age <= maxAge -> HistoricalEvidence.WITHIN_WINDOW
@@ -247,9 +257,7 @@ internal object ScheduleClient {
         )
     }
 
-    private fun verifiedProvenance(
-        row: JSONObject, cutoff: OffsetDateTime, hasLine: Boolean,
-    ): StoredProvenance {
+    private fun verifiedProvenance(row: JSONObject, cutoff: OffsetDateTime): StoredProvenance {
         val verified = OffsetDateTime.parse(row.getString("coverage_verified_at"))
         require(!verified.isAfter(cutoff))
         val coverageId = optionalEvidenceId(row, "coverage_revision_id")
@@ -275,7 +283,7 @@ internal object ScheduleClient {
             OffsetDateTime.parse(row.getString("line_freshness_at"))
         } else null
         require((lineId == null) == (lineAt == null))
-        require(lineAt == null || (hasLine && !lineAt.isAfter(cutoff)))
+        require(lineAt == null || !lineAt.isAfter(cutoff))
         fun contextReference(idKey: String, checkKey: String): StoredEvidenceRef? {
             val id = optionalEvidenceId(row, idKey) ?: return null
             val checkedAt = OffsetDateTime.parse(checks.getString(checkKey))
