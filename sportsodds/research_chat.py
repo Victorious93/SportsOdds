@@ -116,9 +116,9 @@ TOOLS: Mapping[str, Mapping[str, Any]] = {
         },
     },
     "stored_hit_rates": {
-        "description": ("Last 5, 10 and 15 games, season and head-to-head counts against the "
+        "description": ("Last 5, 10 and 15 stored rows, season and head-to-head counts against the "
                         "stored line for one player, metric and upcoming game, as known now. "
-                        "Descriptive counts, not the research rule or a forecast."),
+                        "Participation coverage is not verified; not a qualified research result."),
         "parameters": {
             "game_id": {"type": "string", "required": True,
                         "description": "The upcoming game ID, e.g. from stored_schedule."},
@@ -642,7 +642,8 @@ def _phrase_hit_rates(data: Mapping[str, Any]) -> str:
         return (f"No stored line is known for {data['player_id']} {data['metric']} in "
                 f"{data['game_id']} at {data['as_of']}, so there are no hit rates to show.")
     lines = [f"Hit rates for {who}, line seen {data.get('line_observed_at')}, "
-             f"as of {data['as_of']}. Descriptive counts, not a forecast."]
+             f"as of {data['as_of']}. Stored rows only; participation coverage is not verified. "
+             "Not a forecast or a qualified research result."]
     lines += [f"- {rate['text']}" for rate in data.get("rates", [])
               if isinstance(rate, Mapping) and isinstance(rate.get("text"), str)]
     notes = [n for n in data.get("notes", []) if isinstance(n, str)]

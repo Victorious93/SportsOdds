@@ -30,8 +30,8 @@ from .store import Store
 H2H_LIMIT = 15
 SMALL_SAMPLE = 5
 MAX_PRIOR_SEASONS = 3
-NOTE = ("Descriptive counts from stored games. Not the research rule, a forecast or advice. "
-        "Missing values are never counted as hits or misses.")
+NOTE = ("Stored rows only; participation coverage is not verified. "
+        "Not a forecast or a qualified research result. Missing values are not hits or misses.")
 
 _YEAR = re.compile(r"\d{4}")
 _SPLIT_YEAR = re.compile(r"(\d{4})-(\d{2})")
@@ -54,7 +54,8 @@ class HitRate:
         return self.hits + self.misses + self.pushes
 
     @property
-    def complete(self) -> bool:
+    def window_filled(self) -> bool:
+        """All requested stored rows have values; this is not participation coverage."""
         short = self.requested is not None and self.games < self.requested
         return not short and self.missing == 0
 
@@ -69,15 +70,15 @@ class HitRate:
         if self.missing:
             parts.append(f"{self.missing} missing")
         if self.requested is not None and self.games < self.requested:
-            parts.append(f"only {self.games} of {self.requested} games played")
+            parts.append(f"only {self.games} of {self.requested} stored game rows")
         if self.counted and self.small_sample:
             parts.append("small sample")
         return ", ".join(parts)
 
     def to_dict(self) -> dict[str, Any]:
-        return {"label": self.label, "requested": self.requested, "games": self.games,
+        return {"label": self.label, "requested": self.requested, "stored_game_rows": self.games,
                 "hits": self.hits, "misses": self.misses, "pushes": self.pushes,
-                "missing": self.missing, "complete": self.complete,
+                "missing": self.missing,
                 "small_sample": self.small_sample, "game_ids": list(self.game_ids),
                 "text": self.text()}
 
@@ -101,9 +102,9 @@ def hit_rates(sport: Sport, history: list[Observation], line: Decimal, direction
               opponent: str | None = None) -> tuple[HitRate, ...]:
     """L windows and season from current-season ``history``; head-to-head from ``h2h``.
 
-    ``history`` must be one player's complete current-season sequence for one
-    metric (missing values included), as ``history.summarize`` requires. ``h2h``
-    is the set of past games against ``opponent``, from any covered season.
+    ``history`` contains one player's current-season rows for one metric, including
+    stored rows with missing values. ``h2h`` contains known opponent matches.
+    Neither input establishes whether every eligible appearance is present.
     """
     if not isinstance(direction, Direction):
         raise ValueError("direction must be a Direction")
@@ -157,6 +158,7 @@ class HitRateView:
                                  else self.line_observed_at.isoformat()),
             "opponent": self.opponent, "head_to_head_seasons": list(self.seasons),
             "rates": [rate.to_dict() for rate in self.rates], "notes": list(self.notes),
+            "participation_coverage_verified": False,
             "note": NOTE, "source_fetch_ids": list(self.source_fetch_ids),
         }
 

@@ -22,9 +22,9 @@ Coordination: no BALLDONTLIE entity upserts were added and `balldontlie.py` is u
 
 ## Hit-rate views (L5, L10, L15, season, head-to-head)
 
-The counts that prop research apps lead with, drawn only from stored evidence. `hit_rates.py`:
+These descriptive counts use only stored rows. A filled window is not proof that all appearances are present, and an absent row does not prove a game was not played. The view reports `participation_coverage_verified: false`; it cannot satisfy or replace coverage-verified qualification. `hit_rates.py`:
 
-- `hit_rates()` counts hits, misses, pushes and missing values against one line for the newest 5, 10 and 15 current-season games, the whole current season, and optionally head-to-head games against one opponent (newest 15 meetings). Over hits above the line, under hits below it; a value on the line is a push; a missing value is never a hit or a miss. Input checks are the same as `history.summarize()`.
+- `hit_rates()` counts hits, misses, pushes and missing values against one line for the newest 5, 10 and 15 stored current-season rows, all stored rows for the current season, and optionally head-to-head games against one opponent (newest 15 meetings). Over hits above the line, under hits below it; a value on the line is a push; a missing value is never a hit or a miss. Input checks are the same as `history.summarize()`.
 - `stored_hit_rates()` builds the view for one player, metric and upcoming game at a cutoff: the latest line known then, the opponent from `Store.game_context()` for the target game, and meetings from the current season plus one earlier season by default (`prior_seasons`, 0 to 3; "2026" → "2025", "2026-27" → "2025-26"). With no line, the view has no rates and says "no line known". With no known opponent, head-to-head is left out and a note says so. Past games with no known opponent are left out of head-to-head and counted in a note, never guessed.
 - Every view lists the fetch IDs it read, flags a sample under 5 counted games, and says when a window is short ("only 3 of 10 games played"). No percentages or probabilities are produced. These views are descriptive and do not change the 15-game rule.
 

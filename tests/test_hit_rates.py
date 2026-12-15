@@ -30,7 +30,7 @@ class HitRateMathTests(unittest.TestCase):
         l5 = rates["L5"]
         self.assertEqual((l5.hits, l5.misses, l5.pushes, l5.missing), (2, 1, 1, 1))
         self.assertEqual(l5.game_ids, ("g0", "g1", "g2", "g3", "g4"))
-        self.assertFalse(l5.complete)
+        self.assertFalse(l5.window_filled)
         self.assertEqual(l5.text(), "L5: 2 of 4, 1 push, 1 missing, small sample")
         self.assertEqual((rates["L15"].games, rates["Season"].games), (15, 16))
         self.assertEqual(rates["Season"].requested, None)
@@ -42,13 +42,16 @@ class HitRateMathTests(unittest.TestCase):
         under = hit_rates(Sport.NFL, history, D(10), Direction.UNDER, AS_OF)[0]
         self.assertEqual((over.hits, over.misses), (2, 3))
         self.assertEqual((under.hits, under.misses), (3, 2))
-        self.assertTrue(under.complete)
+        self.assertTrue(under.window_filled)
+        row = under.to_dict()
+        self.assertEqual(row["stored_game_rows"], 5)
+        self.assertNotIn("complete", row)
         self.assertEqual(under.text(), "L5: 3 of 5")
 
     def test_short_history_says_so(self):
         rate = hit_rates(Sport.MLB, [obs(0, 3), obs(1, 1)], D("1.5"), Direction.OVER, AS_OF)[1]
-        self.assertEqual(rate.text(), "L10: 1 of 2, only 2 of 10 games played, small sample")
-        self.assertFalse(rate.complete)
+        self.assertEqual(rate.text(), "L10: 1 of 2, only 2 of 10 stored game rows, small sample")
+        self.assertFalse(rate.window_filled)
 
     def test_rejects_future_rows_and_needs_opponent(self):
         future = [Observation("x", AS_OF, D(1))]
@@ -141,6 +144,8 @@ class StoredHitRateTests(unittest.TestCase):
         self.assertIn(self.box, view.source_fetch_ids)
         data = view.to_dict()
         self.assertEqual((data["line"], data["note"]), ("21.5", NOTE))
+        self.assertIs(data["participation_coverage_verified"], False)
+        self.assertTrue(all("complete" not in row for row in data["rates"]))
         self.assertEqual(data["rates"][-1]["game_ids"], ["h0", "h2", "h4", "p0"])
 
     def test_more_prior_seasons_reach_further(self):
@@ -223,7 +228,8 @@ class HitRateChatTests(unittest.TestCase):
         self.assertFalse(answer.refused)
         self.assertIn("Hit rates for P1, over 21.5 pts in gT (NBA)", answer.text)
         self.assertIn("- vs BOS: 3 of 4, small sample", answer.text)
-        self.assertIn("Descriptive counts, not a forecast.", answer.text)
+        self.assertIn("Stored rows only; participation coverage is not verified.", answer.text)
+        self.assertIn("Not a forecast or a qualified research result.", answer.text)
         self.assertTrue(answer.citations)
 
     def test_vague_hit_rate_question_gets_help(self):
