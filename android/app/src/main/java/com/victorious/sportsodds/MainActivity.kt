@@ -507,10 +507,28 @@ private fun ScheduleScreen() {
                             }
                         }
                     }) { Text("Browse stored reports") }
-                }
-                if (busy && !loadingChat) item {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    Text(if (loadingNotebook) "Loading notebook…" else "Loading schedule…")
+                    // Keep the same announcement region across loading and its outcome.
+                    Column(modifier = Modifier.semantics(mergeDescendants = true) {
+                        liveRegion = LiveRegionMode.Polite
+                    }) {
+                        val listError = error
+                        val loadedNotebook = notebook
+                        val loadedSlate = slate
+                        when {
+                            busy && !loadingChat -> {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                Text(if (loadingNotebook) "Loading notebook…" else "Loading schedule…")
+                            }
+                            listError != null -> Text(listError, color = MaterialTheme.colorScheme.error)
+                            loadedNotebook != null -> Text(if (loadedNotebook.isEmpty()) {
+                                "No stored reports are registered."
+                            } else "Stored reports loaded.")
+                            loadedSlate?.demo == false -> Text(if (loadedSlate.games.isEmpty()) {
+                                "No games in the available snapshot for this selection."
+                            } else "Stored schedule loaded.")
+                            else -> Unit
+                        }
+                    }
                 }
                 notebook?.let { rows ->
                     val inLeague = rows.filter { league == null || it.sport == league }
@@ -544,10 +562,9 @@ private fun ScheduleScreen() {
                             }
                         }
                         when {
-                            rows.isEmpty() -> Text("No stored reports are registered.")
-                            inLeague.isEmpty() -> Text("No stored reports are registered for this league.")
-                            scoped.isEmpty() -> Text("No reports in this league are marked this session.")
-                            visible.isEmpty() -> Text("No loaded reports match that game ID in this selection.")
+                            rows.isNotEmpty() && inLeague.isEmpty() -> Text("No stored reports are registered for this league.")
+                            inLeague.isNotEmpty() && scoped.isEmpty() -> Text("No reports in this league are marked this session.")
+                            scoped.isNotEmpty() && visible.isEmpty() -> Text("No loaded reports match that game ID in this selection.")
                         }
                     }
                     items(visible, key = { it.id }) { row ->
@@ -560,9 +577,6 @@ private fun ScheduleScreen() {
                         }
                     }
                 }
-                error?.let { message ->
-                    item { Text(message, color = MaterialTheme.colorScheme.error) }
-                }
                 slate?.let { data ->
                     val query = teamFilter.trim()
                     val visibleGames = if (data.demo || query.isEmpty()) data.games else data.games.filter { game ->
@@ -572,7 +586,9 @@ private fun ScheduleScreen() {
                         Text(if (data.demo) "Synthetic demo • no real teams or statistics"
                             else "${data.day} · ${data.zone}\nStored schedule; freshness not verified.")
                         if (data.truncated) Text("More games exist. Select a league to narrow this list.")
-                        if (data.games.isEmpty()) Text("No games in the available snapshot for this selection.")
+                        if (data.demo && data.games.isEmpty()) {
+                            Text("No synthetic games for this selection.")
+                        }
                     }
                     if (!data.demo && data.games.isNotEmpty()) item {
                         OutlinedTextField(
