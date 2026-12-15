@@ -271,7 +271,9 @@ def _selected_statistic(value: object, retrieved: object, as_of: datetime) -> De
     if not isinstance(retrieved, str):
         raise ValueError("invalid stored statistic timestamp")
     known = datetime.fromisoformat(retrieved)
-    if known.utcoffset() is None or known > as_of:
+    # The query ranks UTC text before decoding. Refuse noncanonical selected
+    # rows rather than letting offsets or excess precision reorder observations.
+    if known.utcoffset() is None or known > as_of or retrieved != _ts(known):
         raise ValueError("invalid stored statistic timestamp")
     if value is None:
         return None
@@ -562,10 +564,17 @@ class Store:
             return None
         known_at = datetime.fromisoformat(retrieved)
         observed_at = known_at if observed is None else datetime.fromisoformat(observed)
-        # Saved snapshots may not have been written by record_lines. An
-        # impossible selected market time cannot be replaced with an older line.
+        # Legacy sources without a market timestamp also used whole-second
+        # UTC text. Preserve that read-only fallback, never offsets or rounded times.
+        canonical_retrieval = (known_at.utcoffset() is not None
+                               and (retrieved == _ts(known_at)
+                                    or (observed is None and retrieved == known_at.astimezone(timezone.utc).isoformat())))
+        # SQLite ranks retrieval times before parsing, so a malformed selected
+        # row cannot be silently normalized or replaced by an older capture.
         if (known_at.utcoffset() is None or observed_at.utcoffset() is None
-                or not observed_at <= known_at <= as_of):
+                or not observed_at <= known_at <= as_of
+                or not canonical_retrieval
+                or (observed is not None and observed != _ts(observed_at))):
             raise ValueError("invalid stored line chronology")
         return Decimal(line), observed_at, fetch_id
 
