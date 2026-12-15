@@ -234,6 +234,37 @@ class ReviewedNewsImportTest(TestCase):
         receipt = self.publisher.publish("operator", "grant", body)
         self.assertEqual(self.store.latest_news_evidence("p1", attempted), (REVIEWED, receipt.fetch_id))
 
+    def test_publication_denies_grant_expiring_between_admission_and_write(self):
+        body = self.body()
+        expiry = NOW + timedelta(seconds=1)
+        self.approve(body, lifetime=expiry - NOW)
+        with patch.object(self.admission, "clock", side_effect=[NOW, NOW, expiry]):
+            with self.assertRaises(NewsReviewDenied):
+                self.publisher.publish("operator", "grant", body)
+
+        self.assertEqual(self.store.db.execute("SELECT outcome FROM artifact_admission_audit").fetchall(),
+                         [("allowed",)])
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM fetches").fetchone(), (0,))
+        self.assertIsNone(self.store.latest_news_evidence("p1", expiry))
+
+        # Refusal did not consume the digest; a new, valid independent grant can publish.
+        self.now = expiry + timedelta(seconds=1)
+        self.approve(body, "renewed", anchor=self.now)
+        receipt = self.publisher.publish("operator", "renewed", body)
+        self.assertEqual(self.store.latest_news_evidence("p1", self.now), (REVIEWED, receipt.fetch_id))
+
+    def test_publication_accepts_last_microsecond_before_expiry_without_backdating(self):
+        body = self.body()
+        expiry = NOW + timedelta(seconds=1)
+        last_valid = expiry - timedelta(microseconds=1)
+        self.approve(body, lifetime=expiry - NOW)
+        with patch.object(self.admission, "clock", side_effect=[NOW, NOW, last_valid]):
+            receipt = self.publisher.publish("operator", "grant", body)
+
+        self.assertEqual(receipt.known_at, last_valid)
+        self.assertIsNone(self.store.latest_news_evidence("p1", last_valid - timedelta(microseconds=1)))
+        self.assertEqual(self.store.latest_news_evidence("p1", last_valid), (REVIEWED, receipt.fetch_id))
+
     def test_publication_requires_committed_grant_and_its_own_transaction(self):
         body = self.body()
         with self.store._tx():
