@@ -80,4 +80,4 @@ Use the same ordered IDs as the preview. Code 0 emits historic qualification tie
 
 ### Only after the owner approves the build
 
-Verify the Android toolchain and dependencies, then compile the agreed APK from the reviewed revision. Record artifact signing and checksum. Test clean installs in an emulator and on a physical device, including offline or missing data, authorization failures, and screen-reader behavior. Python CI and an emulator run are not physical-device verification.
+Verify the Android toolchain and dependencies, then compile the agreed APK from the reviewed revision. Record artifact signing and checksum. Test clean installs in an emulator and on a physical device, including offline or missing data, authorization failures, and screen-reader behavior. With TalkBack and synthetic data, verify that loading a schedule or notebook announces progress and then success, an empty result, or a failure without moving focus. Verify that clearing the session removes the old status. Python CI and an emulator run are not physical-device verification.
