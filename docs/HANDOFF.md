@@ -136,3 +136,11 @@ The [mobile evidence API](MOBILE_RESEARCH_API.md) can read the same approved man
 - Tests: the parity tests read the modules' DDL from their source. The PostgreSQL run grows to 29 suites (266 tests). Three SQLite-only tests are skipped by name there, with reasons. A store file path now maps to a fixed schema, so reopen tests run.
 - Open: standalone SQLite stores (`manifest_store`, `jobs`, `pacing`, `mobile_schedule`, `mobile_research`) and the data copy, listed in [POSTGRES.md](POSTGRES.md).
 - Paths owned by this PR: `sportsodds/pg_schema.py`, `sportsodds/pg_store.py`, the alias lines in `sportsodds/news_review_import.py` and `sportsodds/stat_import.py`, `tests/test_pg_schema.py`, `tests/test_pg_store_sql.py`, `pg_tests/`, `docs/POSTGRES.md`, the open-items line in `ARCHITECTURE.md`, this section.
+
+## Update — Claude Code, PostgreSQL job queue and pacer (2026-12-14)
+
+- Stacked on the module tables PR (#223). Adds `sportsodds/pg_workers.py`: `PgJobQueue` and `PgRequestPacer`, the existing queue and pacer on PostgreSQL. Nothing uses them by default.
+- `pg_store`: `open_connection()` now holds the connect, schema and DDL steps shared by the store and the new classes. With a `write_lock` key, `BEGIN IMMEDIATE` also takes a transaction-scoped advisory lock, so `claim` and `reserve` keep SQLite's one-writer behaviour. Rows read by column name when `row_factory` is set.
+- Tests: `tests/test_pg_workers_sql.py` (base CI: column parity with SQLite, named rows, the lock statement). The PostgreSQL run adds `test_jobs` and `test_pacing` and two stress tests (8 workers on 30 jobs, 8 callers against a limit of 25); 281 tests there now.
+- Open: `manifest_store`, `mobile_schedule`, `mobile_research` and the data copy, listed in [POSTGRES.md](POSTGRES.md).
+- Paths owned by this PR: `sportsodds/pg_workers.py`, `sportsodds/pg_store.py`, `tests/test_pg_workers_sql.py`, `pg_tests/test_pg_store.py`, `docs/POSTGRES.md`, the open-items line in `ARCHITECTURE.md`, this section.

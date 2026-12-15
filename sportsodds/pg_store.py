@@ -11,7 +11,10 @@ small adapter that accepts the same calls:
 * ``?`` placeholders become pg8000 named parameters (string literals and
   quoted identifiers are left alone);
 * ``INSERT OR IGNORE`` becomes ``INSERT ... ON CONFLICT DO NOTHING`` and
-  ``BEGIN IMMEDIATE`` becomes ``BEGIN``;
+  ``BEGIN IMMEDIATE`` becomes ``BEGIN`` (plus an advisory lock when the
+  connection has a ``write_lock`` key, as the job queue and pacer in
+  ``pg_workers`` do);
+* with ``row_factory`` set, rows also read by column name, like ``sqlite3.Row``;
 * an ``INSERT`` into a table with an identity row ID gets ``RETURNING`` so
   ``lastrowid`` works as it does in SQLite;
 * the reference, artifacts and checkpoints modules create their tables and
@@ -134,11 +137,35 @@ def _sqlite_error(exc: Exception) -> sqlite3.Error:
     return sqlite3.OperationalError(message)
 
 
+class _Row(tuple):
+    """A tuple that also reads by column name, like ``sqlite3.Row``."""
+
+    def __new__(cls, values, index: dict[str, int]):
+        row = super().__new__(cls, values)
+        row._index = index
+        return row
+
+    def __getitem__(self, key):
+        if isinstance(key, str):
+            try:
+                key = self._index[key]
+            except KeyError:
+                raise IndexError("No item with that key") from None
+        return super().__getitem__(key)
+
+    def keys(self) -> list[str]:
+        return list(self._index)
+
+
 class _Cursor:
     """The part of sqlite3.Cursor that Store uses."""
 
-    def __init__(self, rows: list, rowcount: int, lastrowid: int | None, columns):
+    def __init__(self, rows: list, rowcount: int, lastrowid: int | None, columns,
+                 named: bool = False):
         self._rows = [tuple(r) for r in rows]
+        if named and columns:
+            index = {c["name"]: i for i, c in enumerate(columns)}
+            self._rows = [_Row(r, index) for r in self._rows]
         self._pos = 0
         self.rowcount = rowcount
         self.lastrowid = lastrowid
@@ -163,17 +190,34 @@ class _Cursor:
 
 
 class _Connection:
-    """Accepts the sqlite3.Connection calls that Store makes, on pg8000."""
+    """Accepts the sqlite3.Connection calls that Store makes, on pg8000.
 
-    def __init__(self, native):
+    ``row_factory = sqlite3.Row`` makes rows readable by column name. With
+    ``write_lock`` set, ``BEGIN IMMEDIATE`` also takes that transaction-scoped
+    advisory lock, so writers on the same tables run one at a time, as they
+    do under SQLite's write lock.
+    """
+
+    def __init__(self, native, *, write_lock: int | None = None):
         self._native = native
         self._in_tx = False
+        self._write_lock = write_lock
+        self.row_factory = None
 
     @property
     def in_transaction(self) -> bool:
         return self._in_tx
 
     def execute(self, sql: str, params: Sequence[Any] = ()) -> _Cursor:
+        immediate = re.fullmatch(r"\s*BEGIN\s+IMMEDIATE\s*;?\s*", sql, re.I) is not None
+        if immediate and self._write_lock is not None:
+            cursor = self.execute("BEGIN")
+            try:
+                self.execute(f"SELECT pg_advisory_xact_lock({int(self._write_lock)})")
+            except BaseException:
+                self.rollback()
+                raise
+            return cursor
         rewritten, identity = _rewrite(sql)
         statement, count = _translate(rewritten)
         params = tuple(params)
@@ -196,7 +240,8 @@ class _Connection:
         rowcount = self._native.row_count
         return _Cursor([] if identity else rows,
                        -1 if rowcount is None else rowcount, lastrowid,
-                       None if identity else self._native.columns)
+                       None if identity else self._native.columns,
+                       named=self.row_factory is not None)
 
     def executemany(self, sql: str, seq_of_params) -> _Cursor:
         total = 0
@@ -204,6 +249,14 @@ class _Connection:
             cur = self.execute(sql, params)
             total += max(cur.rowcount, 0)
         return _Cursor([], total, None, None)
+
+    def commit(self) -> None:
+        if self._in_tx:
+            self.execute("COMMIT")
+
+    def rollback(self) -> None:
+        if self._in_tx:
+            self.execute("ROLLBACK")
 
     def executescript(self, script: str) -> None:
         try:
@@ -259,20 +312,29 @@ def connect(*, host: str | None = None, port: int | None = None, user: str | Non
         raise sqlite3.OperationalError("PostgreSQL connection failed") from exc
 
 
+def open_connection(ddl: str, *, schema: str | None = None, write_lock: int | None = None,
+                    **connect_kwargs) -> _Connection:
+    """Connect, select ``schema`` (created if needed) and apply ``ddl`` under a lock."""
+    if schema is not None and not _SCHEMA_NAME.fullmatch(schema):
+        raise ValueError("Use a lower-case PostgreSQL schema name")
+    db = _Connection(connect(**connect_kwargs), write_lock=write_lock)
+    try:
+        if schema is not None:
+            db.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+            db.execute(f"SET search_path TO {schema}")
+        db.execute("BEGIN")
+        db.execute(f"SELECT pg_advisory_xact_lock({_LOCK_KEY})")
+        db.executescript(ddl)
+        db.commit()
+    except BaseException:
+        db.rollback()
+        db.close()
+        raise
+    return db
+
+
 class PostgresStore(Store):
     """``Store`` on PostgreSQL. Same methods, same append-only and quota rules."""
 
     def __init__(self, *, schema: str | None = None, **connect_kwargs):
-        if schema is not None and not _SCHEMA_NAME.fullmatch(schema):
-            raise ValueError("Use a lower-case PostgreSQL schema name")
-        self.db = _Connection(connect(**connect_kwargs))
-        try:
-            if schema is not None:
-                self.db.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
-                self.db.execute(f"SET search_path TO {schema}")
-            with self._tx():
-                self.db.execute(f"SELECT pg_advisory_xact_lock({_LOCK_KEY})")
-                self.db.executescript(postgres_schema())
-        except BaseException:
-            self.db.close()
-            raise
+        self.db = open_connection(postgres_schema(), schema=schema, **connect_kwargs)

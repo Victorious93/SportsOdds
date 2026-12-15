@@ -67,7 +67,7 @@ service with the hash-pinned pg8000 extra. No Android job.
 - #101 live NFL player-prop fetch needs a shared `credentials.Binding` path-pattern change.
 - #99 no free NFL news source with storage rights is verified yet.
 - #49 Phase A2: trusted offline artifact admission and Pandera validation.
-- PostgreSQL port of the store: schema, pg8000 driver, store backend and the module tables done; standalone SQLite stores (`manifest_store`, `jobs`, `pacing`, `mobile_schedule`) and the data copy are open (see `docs/POSTGRES.md`); authorized production of coverage manifests.
+- PostgreSQL port of the store: schema, pg8000 driver, store backend, the module tables and the job queue and pacer (`pg_workers`) done; `manifest_store`, `mobile_schedule` and the data copy are open (see `docs/POSTGRES.md`); authorized production of coverage manifests.
 
 ---
 _Victorious Framework · SportsOddsAIPlus_
