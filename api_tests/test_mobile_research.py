@@ -110,6 +110,37 @@ class MobileResearchTest(TestCase):
         self.assertNotIn("fixture:", r.text)
         self.assertEqual(self.db.read_bytes(), before)
 
+    def test_noncanonical_game_times_cannot_pass_strict_snapshot(self):
+        self.publish_through_admission()
+        self.select_archive()
+        valid = self.response()
+        self.assertEqual(valid.status_code, 200, valid.text)
+        self.assertEqual(valid.json()["qualification"]["hits"], 13)
+        for game_id, transform in (
+            ("target", lambda stamp: stamp.replace("+00:00", "1+00:00")),
+            ("g01", lambda stamp: stamp.replace("+00:00", "Z")),
+        ):
+            with self.subTest(game_id=game_id):
+                with contextlib.closing(Store(self.db)) as store, store._tx():
+                    original, = store.db.execute(
+                        "SELECT scheduled_at FROM games WHERE game_id = ?", (game_id,)
+                    ).fetchone()
+                    store.db.execute(
+                        "UPDATE games SET scheduled_at = ? WHERE game_id = ?",
+                        (transform(original), game_id),
+                    )
+                before = self.db.read_bytes()
+                result = self.response()
+                with contextlib.closing(Store(self.db)) as store, store._tx():
+                    unchanged = self.db.read_bytes() == before
+                    store.db.execute(
+                        "UPDATE games SET scheduled_at = ? WHERE game_id = ?",
+                        (original, game_id),
+                    )
+                self.assertEqual(result.status_code, 503, result.text)
+                self.assertEqual(result.json(), {"detail": "Stored research unavailable"})
+                self.assertTrue(unchanged)
+
     def test_report_revision_ignores_evidence_not_known_at_cutoff(self):
         before = self.response().json()
         revision = before["report_revision"]

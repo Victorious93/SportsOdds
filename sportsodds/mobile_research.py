@@ -17,7 +17,7 @@ from .history import Sport
 from .manifest_store import ManifestArchive, ManifestIntegrityError, ManifestRevision
 from .precision import (BASE_WINDOW, MAX_CHECK_AGE, MAX_LINE_AGE, REQUIRED_CHECKS,
                         Direction, evidence_age_status)
-from .store import Store
+from .store import Store, _ts
 
 GAME_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
 MAX_BYTES = 2_000_000
@@ -48,6 +48,19 @@ class ReadSnapshot(Store):
             self.db.close()
             raise
 
+
+    def game(self, game_id: str) -> tuple[Sport, str, datetime] | None:
+        """Require the store's exact UTC encoding for report and manifest games."""
+        row = self.db.execute(
+            "SELECT sport, season, scheduled_at FROM games WHERE game_id = ?", (game_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        sport, season, recorded = row
+        scheduled_at = _time(recorded)
+        if recorded != _ts(scheduled_at):
+            raise ValueError("invalid stored research game timestamp")
+        return Sport(sport), season, scheduled_at
 
     @contextmanager
     def _tx(self):
