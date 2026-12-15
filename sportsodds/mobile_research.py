@@ -190,9 +190,19 @@ def read_research(db: str | Path, catalog: Path | None, game_id: str, now: datet
     except (OSError, sqlite3.Error, KeyError, ValueError, TypeError, AttributeError,
             OverflowError, RecursionError, DecimalException, ManifestIntegrityError):
         raise ResearchUnavailable("Stored research unavailable") from None
+    freshness = {
+        "line": evidence_age_status(result.line_evidence[0] if result.line_evidence else None,
+                                    result.as_of, MAX_LINE_AGE),
+        **{name: evidence_age_status(result.context.checks_verified_at.get(name),
+                                     result.as_of, MAX_CHECK_AGE) for name in REQUIRED_CHECKS},
+    }
     q = result.qualification
     hits = None if q is None else q.hits.get(BASE_WINDOW)
-    if q is None:
+    if q is not None and not q.qualified and freshness["line"] == "outside_window":
+        status = "not_qualified_at_cutoff"
+        summary = ("Did not meet the research rule at the stored cutoff: the line was outside "
+                   "the freshness window. No verified hit count is available.")
+    elif q is None:
         status = "withheld"
         summary = "Qualification was withheld at the stored cutoff. No verified hit count is available."
     else:
@@ -212,16 +222,16 @@ def read_research(db: str | Path, catalog: Path | None, game_id: str, now: datet
     line_answer = "No usable stored line was found at this cutoff."
     if result.line_evidence is not None:
         line_at, fetch_id = result.line_evidence
-        line_answer = (
-            f"Stored line: {result.direction.value} {result.line}, evidence #{fetch_id}. "
-            f"Timestamp used for freshness: {line_at.isoformat()}. This is not a live line."
-        )
-    freshness = {
-        "line": evidence_age_status(result.line_evidence[0] if result.line_evidence else None,
-                                    result.as_of, MAX_LINE_AGE),
-        **{name: evidence_age_status(result.context.checks_verified_at.get(name),
-                                     result.as_of, MAX_CHECK_AGE) for name in REQUIRED_CHECKS},
-    }
+        if result.line is None:
+            line_answer = (
+                f"The stored line is outside the freshness window at this cutoff (evidence #{fetch_id}). "
+                f"Timestamp used for freshness: {line_at.isoformat()}. No usable line is shown."
+            )
+        else:
+            line_answer = (
+                f"Stored line: {result.direction.value} {result.line}, evidence #{fetch_id}. "
+                f"Timestamp used for freshness: {line_at.isoformat()}. This is not a live line."
+            )
     findings = []
     for state, label in (("missing", "No verified timestamp"),
                          ("outside_window", "Outside the allowed window")):

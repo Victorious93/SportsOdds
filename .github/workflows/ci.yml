@@ -59,4 +59,6 @@ jobs:
         with:
           python-version: '3.12'
       - run: psql --version
+      - run: python -m pip install --require-hashes -r requirements-postgres.txt
+      - run: python -m compileall -q sportsodds pg_tests
       - run: python -m unittest discover -s pg_tests -v

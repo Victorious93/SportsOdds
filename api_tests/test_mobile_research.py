@@ -524,7 +524,10 @@ class MobileResearchTest(TestCase):
         self.assertEqual(provenance.get("line_freshness_at"), market_time.isoformat())
         self.assertIn(winner, provenance["line_and_stat_fetch_ids"])
         self.assertIn("stale or future line", data["reasons"])
-        self.assertEqual(data["line"], "5.0")
+        self.assertIsNone(data["line"])
+        self.assertEqual(data["qualification"], {"hits": None, "window": 15, "tier": None})
+        self.assertIn("outside the freshness window", data["guided_answers"]["line"])
+        self.assertNotIn("5.0", data["guided_answers"]["line"])
         self.assertNotIn("fixture:", response.text)
 
     def test_impossible_line_observation_cannot_qualify_or_fall_back(self):
@@ -711,6 +714,10 @@ class MobileResearchTest(TestCase):
         self.assertEqual(stale["status"], "not_qualified_at_cutoff")
         self.assertIn("stale or future line", stale["reasons"])
         self.assertEqual(stale["evidence_freshness"]["line"], "outside_window")
+        self.assertIsNone(stale["line"])
+        self.assertEqual(stale["qualification"], {"hits": None, "window": 15, "tier": None})
+        self.assertIn("No verified hit count", stale["evidence_summary"])
+        self.assertNotIn("15-game hits", " ".join(stale["reasons"]))
 
     def test_incomplete_coverage_does_not_backfill_or_emit_hit_count(self):
         store = Store(self.db)

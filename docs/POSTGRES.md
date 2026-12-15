@@ -3,11 +3,11 @@
 The research store (`sportsodds/store.py`) runs on SQLite. The blueprint's target is PostgreSQL.
 This document tracks the port, which is done in steps so that each one can be checked on its own.
 
-## Step 1: schema (this change)
+## Step 1: schema (done)
 
 `sportsodds/pg_schema.py` holds a PostgreSQL translation of `store.SCHEMA`, table for table and
-column for column. Nothing reads or writes it yet; `Store` still uses SQLite only, and no Python
-database driver is added.
+column for column. `PostgresStore` (step 3) applies it on every open; it can also be applied by
+hand.
 
 Print and apply it:
 
@@ -45,18 +45,146 @@ to SQLite and the store code can be ported without changing how it writes them. 
   removable once only, CHECK and foreign-key constraints, and the newer-version guard. Locally the
   tests skip without `PGHOST`; with `SPORTSODDS_REQUIRE_PG=1` (as in CI) a missing server fails.
 
+## Step 2: driver (done)
+
+The owner chose pg8000 (BSD-3-Clause, pure Python). It is an optional extra with hash-pinned
+requirements, like the Pandera validation set, so the base package stays stdlib-only:
+
+```sh
+python -m pip install --require-hashes -r requirements-postgres.txt
+```
+
+| Package | Version | Licence |
+|---|---|---|
+| pg8000 | 1.31.8 | BSD-3-Clause |
+| scramp | 1.5.0 | MIT-0 |
+| asn1crypto | 1.5.1 | MIT |
+| python-dateutil | 4.0.0 | BSD-3-Clause / Apache-2.0 |
+| tzdata | 2026.6 | Apache-2.0 |
+
+## Step 3: store backend (done)
+
+`sportsodds/pg_store.py` adds `PostgresStore`, which is `Store` with its connection swapped for a
+small adapter over `pg8000.native`. Every `Store` method is reused unchanged:
+
+- `?` placeholders become pg8000 named parameters; string literals and quoted identifiers are
+  left alone.
+- `INSERT OR IGNORE` becomes `INSERT ... ON CONFLICT DO NOTHING`, and `BEGIN IMMEDIATE` becomes
+  `BEGIN`.
+- Inserts into the four identity tables get `RETURNING`, so `lastrowid` works as in SQLite.
+- PostgreSQL errors are raised as the matching `sqlite3` classes: integrity and trigger
+  violations as `IntegrityError`, syntax and missing-object errors as `ProgrammingError`, and the
+  rest as `OperationalError`. Messages carry no parameter values.
+- Opening a store creates the named schema if needed and applies `pg_schema` under an advisory
+  lock, so concurrent opens are safe.
+- Quota reservation is still one conditional `UPDATE`. Under READ COMMITTED, PostgreSQL re-checks
+  the limit against the newest row after waiting on its lock, so concurrent reservations cannot
+  overspend. A test runs 8 connections × 10 reservations against a limit of 25 and gets exactly
+  25.
+
+Connections read the usual libpq variables (`PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE`,
+`PGPASSWORD`) or keyword arguments. A Unix socket or loopback host may run without TLS. Any other
+host gets TLS with certificate and host-name checks, and a context without them is refused.
+Passwords are never logged.
+
+```python
+from sportsodds.pg_store import PostgresStore
+store = PostgresStore(database="sportsodds", schema="research")
+```
+
+One query in `store.py` changed: `line_universe` now groups by `g.scheduled_at` as well, because
+PostgreSQL rejects a selected column that is not grouped. SQLite returns the same rows either way.
+
+### Tests
+
+- `tests/test_pg_store_sql.py` (base CI, no driver needed): placeholder and statement rewriting,
+  error mapping, the TLS rules against a stubbed driver, the missing-driver message and schema
+  name checks.
+- `pg_tests/test_pg_store.py` (`postgres-schema` CI job): runs 17 existing store suites
+  (`test_store`, `test_alerts`, `test_backtest`, `test_ingest`, `test_research_chat` and others)
+  against `PostgresStore`, each test in a fresh schema of a throwaway database, plus
+  PostgreSQL-only checks (concurrent reservations, append-only errors, rollback of a failed
+  transaction, reopening an existing schema). Tests that open a SQLite file are skipped there.
+
+## Step 4a: module tables on the store (done)
+
+Three modules create their own tables on first use, inside the store's database:
+
+| Module | Tables | Rule |
+|---|---|---|
+| `reference` | `bdl_reference_records` | rows never change ("reference evidence is immutable") |
+| `artifacts` | `artifact_grants`, `artifact_admission_audit` | the audit is append-only ("artifact audit is append-only") |
+| `checkpoints` | `reference_checkpoints`, `reference_checkpoint_pages` | |
+
+`pg_schema` now creates these up front, translated by the same rules, and records schema
+version 2. Applying it to a version 1 database adds the tables and raises the version; nothing is
+dropped. The immutability triggers raise the same messages as SQLite and also refuse TRUNCATE.
+
+The modules still issue their SQLite `CREATE TABLE IF NOT EXISTS` and `CREATE TRIGGER IF NOT
+EXISTS` statements. `PostgresStore` treats those as already satisfied for exactly these tables and
+triggers. Any other `CREATE ... IF NOT EXISTS` raises `sqlite3.ProgrammingError`, so a new module
+table can't be created silently with SQLite types or without its trigger. The parity tests read
+the modules' DDL from their source, so a column or trigger change there fails CI until
+`pg_schema` matches.
+
+Two queries (`news_review_import`, `stat_import`) used `grant` as a table alias, which PostgreSQL
+reserves. They now use `g` and `s`.
+
+The PostgreSQL run covered 29 store suites (266 tests) at this step, including the reference, artifacts,
+checkpoints, nflverse, Odds API, Chadwick, approved stat batch and news review imports. Three
+tests are skipped by name because they test SQLite itself: two upgrade an old SQLite file, and
+one runs the chat CLI, which reads its schedule through `mobile_schedule`.
+
+## Step 4b, part 1: job queue and request pacer (done)
+
+`sportsodds/pg_workers.py` adds `PgJobQueue` and `PgRequestPacer`. They keep every method of
+`JobQueue` and `RequestPacer` and only open a PostgreSQL connection instead of a SQLite file, with
+the same tables translated by the same rules (`COLLATE "C"` text, `BIGINT` microsecond times).
+
+SQLite's `BEGIN IMMEDIATE` lets one writer in at a time, and `claim` and `reserve` rely on that:
+they read a row and then update it. On PostgreSQL the adapter now turns `BEGIN IMMEDIATE` into
+`BEGIN` plus a transaction-scoped advisory lock, one key for the queue and one for the pacer, so
+those steps still run one at a time across processes. Without the lock, the PostgreSQL-only test
+with 8 workers claiming 30 jobs claims some jobs twice; with it, each job is claimed once. The
+adapter also gives rows read-by-name access when `row_factory` is set, as `sqlite3.Row` does.
+
+Nothing uses these classes by default yet. `tests/test_jobs.py` and `tests/test_pacing.py` run on
+both backends; `tests/test_pg_workers_sql.py` checks in base CI that the PostgreSQL tables keep
+SQLite's columns, order, NOT NULL and keys.
+
+## Step 4b, part 2: coverage manifest archive (done)
+
+`sportsodds/pg_manifest.py` adds `PgManifestArchive`, the existing `ManifestArchive` with its
+revisions in PostgreSQL. The table keeps SQLite's columns; revisions cannot be updated, deleted
+or truncated, with SQLite's message.
+
+- **Writes** take their own advisory lock, so the "corrections need a later knowledge time" and
+  "publish once" checks always see every earlier revision. Without the lock, the stress test (8
+  writers, 40 corrections in random order) saves revisions out of knowledge order.
+- **Reads** in `revision_snapshot` and `replay_snapshot` run in one read-only REPEATABLE READ
+  transaction, so a replay sees one fixed view, as in SQLite.
+- **Read-only** opens an existing archive and refuses writes. A missing archive raises
+  `sqlite3.OperationalError` (SQLite raises `FileNotFoundError` for a missing file).
+- **Publishing with consent.** In SQLite, a store and an archive in one file publish in one
+  transaction. Here the same holds when both use the same database and schema: each archive has a
+  random identity row, and when the consent connection sees the same identity, the revision is
+  written inside the consent transaction, so both commit or neither does. In different schemas the
+  archive commits on its own connection, as with two SQLite files.
+
+The adapter changes behind this: a connection can be opened read-only, and with `pinned_reads`
+a plain `BEGIN` starts the read-only snapshot. Internal transactions now start with
+`START TRANSACTION`, so they are never pinned.
+
+The PostgreSQL run now includes `test_manifest_import`, `test_nfl_pipeline`,
+`test_nba_mlb_pipeline` and `test_stat_batch_plan` (318 tests). Three archive tests are skipped
+there by name because they use SQLite statements or a second `sqlite3` connection; PostgreSQL-only
+tests check the same rules.
+
 ## Next steps (not done)
 
-2. **Driver.** `Store` needs a Python PostgreSQL driver. This is a new dependency and needs the
-   owner's choice. The two usual candidates are psycopg 3 (LGPL-3.0, the most widely used) and
-   pg8000 (BSD-3-Clause, pure Python). It would be an optional, hash-pinned extra like the
-   Pandera validation set, so the base package stays stdlib-only.
-3. **Store backend.** Port `Store` behind the driver: `%s` parameters instead of `?`,
-   `RETURNING` instead of `lastrowid`, savepoint-based nesting as today, and `SELECT ... FOR UPDATE`
-   or serializable transactions where SQLite relies on `BEGIN IMMEDIATE` for atomic quota
-   reservation. Run the existing store tests against both backends.
-4. **Other SQLite users.** `manifest_store`, `jobs`, `pacing`, `mobile_schedule`,
-   `mobile_research` and `registered_comparison` open SQLite directly and need their own decision.
+4b. **Remaining SQLite-only modules.** `mobile_schedule` and `mobile_research` open their own
+   SQLite files (another agent owns those files), and `registered_comparison` copies the store
+   with the SQLite backup API. `test_comparison` and `test_mobile_schedule` run on SQLite only.
 5. **Data copy.** A one-way, verified copy from an existing SQLite file into PostgreSQL that keeps
    fetch IDs and append-only history.
 

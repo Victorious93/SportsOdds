@@ -230,6 +230,21 @@ class DeterministicChatTests(unittest.TestCase):
         self.assertEqual(detail.citations[0].fetch_ids, (7, 9))
         self.assertEqual(self.readers.report_calls, ["nba-2026-0308-1"])
 
+    def test_stale_report_does_not_print_a_placeholder_line(self):
+        self.readers.report = dict(
+            REPORT, line=None, status="not_qualified_at_cutoff",
+            guided_answers={
+                "line": "The stored line is outside the freshness window at this cutoff.",
+                "decision": "No verified hit count is available.",
+            },
+        )
+        answer = self.chat.ask("Show the report for nba-2026-0308-1")
+        self.assertTrue(answer.grounded)
+        self.assertIn("no usable stored line", answer.text)
+        self.assertIn("outside the freshness window", answer.text)
+        self.assertNotIn("over None", answer.text)
+        self.assertEqual(answer.citations[0].fetch_ids, (7, 9))
+
     def test_unknown_report_is_said_plainly(self):
         answer = self.chat.ask("report for nba-2099-1")
         self.assertFalse(answer.grounded)
