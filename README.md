@@ -33,7 +33,7 @@ SportsOdds (working project name **SportsOddsAIPlus**) is an Android-first resea
 | Android | A [Kotlin/Compose source preview](android/README.md) for the slate, a synthetic demo, stored reports and saved chat. **Not compiled, no APK, not tried on a device.** |
 | Providers | Approved saved inputs can be imported offline. GDELT gives discovery leads only. Live credentials, verified participation coverage and production feed rights are still open. |
 
-[Certain] This is a private repo. There are no releases and no downloads. Not finished: live provider feeds, notebook sync, multi-user authorization, and the first Android build (see the [remaining gates](docs/MOBILE_READINESS.md#remaining-gates)).
+[Certain] There are no releases and no downloads. Not finished: live provider feeds, notebook sync, multi-user authorization, and the first Android build (see the [remaining gates](docs/MOBILE_READINESS.md#remaining-gates)).
 
 ## Design goals
 
