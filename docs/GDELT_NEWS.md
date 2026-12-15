@@ -40,6 +40,12 @@ items or an explicit, player-scoped no-material-news review with a short audit
 note and source reference. This is a storage boundary, not a new intake route:
 the GDELT adapter does not have permission to create either kind of evidence.
 
+The reserved `gdelt-discovery` source can only represent an empty audit marker
+with no article, review note or review time. No DOC response is stored. If a
+restored snapshot mislabels a selected review as coming from that discovery
+source, strict replay refuses the report instead of citing it or substituting
+an older review.
+
 ### Publish an independent review offline
 
 The server-only `NewsReviewPublisher` accepts bytes already approved through
@@ -58,6 +64,7 @@ offset; fractional seconds, if supplied, must have one to six digits.
 Timestamps are refused rather than rounded into an approved window. No headlines,
 links or external publisher material are permitted in this input. The search
 itself must not be substituted for independent review. Publication requires the grant and operator session to remain active at the write. A prior admission audit records permission to inspect the bytes, not permission to publish after consent is withdrawn. The publication time
-controls visibility; the earlier review time controls freshness. An identical
-payload cannot be recorded again under a different grant. Mobile replay shows
+controls visibility; the earlier review time controls freshness. A stored
+operator review without its explicit review timestamp is rejected rather than
+treated as fresh at publication. An identical payload cannot be recorded again under a different grant. Mobile replay shows
 only the selected numeric check reference and time, never the review notes.

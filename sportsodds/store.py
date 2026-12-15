@@ -15,6 +15,8 @@ from .policy import ProviderBudget
 from .session_policy import AccessTier, ConnectionType, Profile, Session
 
 ODDS_API_PROVIDER_ID = "the_odds_api"
+OPERATOR_REVIEWED_NEWS = "operator-reviewed-news"
+GDELT_DISCOVERY_NEWS = "gdelt-discovery"
 
 SCHEMA = """
 -- One row per provider billing/account quota scope (canonical quota_subject
@@ -740,15 +742,26 @@ class Store:
         """
         if not source_ref or not checked_players or len(set(checked_players)) != len(checked_players):
             raise ValueError("source_ref and distinct checked players required")
+        if provider_id == OPERATOR_REVIEWED_NEWS and reviewed_at is None:
+            raise ValueError("operator-reviewed news requires its review time")
         if reviewed_empty is not None and not isinstance(reviewed_empty, dict):
             raise ValueError("reviewed_empty must map player IDs to review notes")
         notes = {} if reviewed_empty is None else reviewed_empty
+        if provider_id == OPERATOR_REVIEWED_NEWS and (items or set(notes) != set(checked_players)):
+            raise ValueError("operator-reviewed news requires a no-material-news note for every player")
+        # A discovery run may be recorded as an empty audit marker, never as review evidence.
+        if provider_id == GDELT_DISCOVERY_NEWS and (items or notes or reviewed_at is not None):
+            raise ValueError("discovery-only news cannot record review evidence")
         review_time = retrieved_at if reviewed_at is None else reviewed_at
         if (not isinstance(review_time, datetime) or review_time.utcoffset() is None
-                or not isinstance(retrieved_at, datetime) or retrieved_at.utcoffset() is None
-                or review_time > retrieved_at):
+                or not isinstance(retrieved_at, datetime) or retrieved_at.utcoffset() is None):
             raise ValueError("invalid news review chronology")
-        review_timestamp = None if reviewed_at is None else _ts(review_time)
+        # Datetimes with the same ZoneInfo compare by wall time, ignoring fold.
+        # Compare canonical UTC instants, including during the repeated DST hour.
+        review_utc, retrieved_utc = _ts(review_time), _ts(retrieved_at)
+        if review_utc > retrieved_utc:
+            raise ValueError("invalid news review chronology")
+        review_timestamp = None if reviewed_at is None else review_utc
         with_items = {player for player, _, _, _ in items}
         for player, note in notes.items():
             if (player not in checked_players or player in with_items
@@ -757,7 +770,7 @@ class Store:
         with self._tx():
             cur = self.db.execute(
                 "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
-                (provider_id, source_ref, _ts(retrieved_at)))
+                (provider_id, source_ref, retrieved_utc))
             fetch_id = cur.lastrowid
             for player_id in checked_players:
                 if not self.db.execute("SELECT 1 FROM players WHERE player_id = ?", (player_id,)).fetchone():
@@ -767,11 +780,14 @@ class Store:
                     (player_id, fetch_id, notes.get(player_id), review_timestamp))
             for player_id, headline, url, published_at in items:
                 if (player_id not in checked_players or not _valid_news_article(headline, url)
-                        or published_at.utcoffset() is None or published_at > review_time):
+                        or not isinstance(published_at, datetime) or published_at.utcoffset() is None):
+                    raise ValueError(f"invalid news item for {player_id}")
+                published_utc = _ts(published_at)
+                if published_utc > review_utc:
                     raise ValueError(f"invalid news item for {player_id}")
                 self.db.execute("INSERT INTO news_items (player_id, headline, url, published_at, "
                                 "fetch_id) VALUES (?, ?, ?, ?, ?)",
-                                (player_id, headline, url, _ts(published_at), fetch_id))
+                                (player_id, headline, url, published_utc, fetch_id))
             return fetch_id
 
     def latest_news_check(self, player_id: str, as_of: datetime) -> datetime | None:
@@ -786,10 +802,12 @@ class Store:
     def latest_news_review(self, player_id: str, as_of: datetime) -> tuple[datetime, int, datetime] | None:
         """(review time, fetch_id, known time) from the same selected row."""
         reviewed = "n.empty_review_note IS NOT NULL OR " if self._empty_news_review else ""
-        effective = "COALESCE(n.reviewed_at, f.retrieved_at)" if self._news_review_time else "f.retrieved_at"
+        explicit_review = "n.reviewed_at" if self._news_review_time else "NULL"
+        effective = f"COALESCE({explicit_review}, f.retrieved_at)"
         note_column = "n.empty_review_note" if self._empty_news_review else "NULL"
         row = self.db.execute(
-            f"SELECT {effective} AS reviewed, f.fetch_id, f.retrieved_at, {note_column} FROM news_checks n "
+            f"SELECT {effective} AS reviewed, f.fetch_id, f.retrieved_at, {note_column}, "
+            f"f.provider_id, {explicit_review} FROM news_checks n "
             "JOIN fetches f ON f.fetch_id = n.fetch_id "
             "WHERE n.player_id = ? AND f.retrieved_at <= ? "
             f"AND ({reviewed}EXISTS (SELECT 1 FROM news_items i "
@@ -798,6 +816,13 @@ class Store:
             (player_id, _ts(as_of))).fetchone()
         if row is None:
             return None
+        # A later publication is never a substitute for the time of an
+        # independently approved review. Older synchronous sources still use
+        # their retrieval time; the operator-reviewed source is never one.
+        if row[4] == GDELT_DISCOVERY_NEWS:
+            raise ValueError("stored discovery-only news cannot qualify as review evidence")
+        if row[4] == OPERATOR_REVIEWED_NEWS and row[5] is None:
+            raise ValueError("stored operator-reviewed news requires its review time")
         reviewed_at, known_at = datetime.fromisoformat(row[0]), datetime.fromisoformat(row[2])
         # Read-only replay can consume imported snapshots that never passed ingestion.
         # An impossible selected review cannot fall back to older qualifying evidence.
@@ -808,6 +833,8 @@ class Store:
                 or row[0] != _ts(reviewed_at) or row[2] != _ts(known_at)):
             raise ValueError("invalid stored news review chronology")
         empty_note = row[3]
+        if row[4] == OPERATOR_REVIEWED_NEWS and empty_note is None:
+            raise ValueError("stored operator-reviewed news requires a no-material-news note")
         if empty_note is not None and not _valid_empty_news_note(empty_note):
             raise ValueError("invalid stored no-material-news review")
         # Validate only the items belonging to this player and selected review.
