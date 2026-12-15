@@ -14,6 +14,9 @@ small adapter that accepts the same calls:
   ``BEGIN IMMEDIATE`` becomes ``BEGIN``;
 * an ``INSERT`` into a table with an identity row ID gets ``RETURNING`` so
   ``lastrowid`` works as it does in SQLite;
+* the reference, artifacts and checkpoints modules create their tables and
+  SQLite triggers on first use; ``pg_schema`` creates them up front, so those
+  statements become no-ops, and any other ``CREATE ... IF NOT EXISTS`` fails;
 * PostgreSQL errors are raised as the matching ``sqlite3`` exception classes
   (constraint and trigger violations as ``IntegrityError``), so existing
   ``except`` clauses keep working. Messages are kept short and carry no
@@ -39,12 +42,23 @@ import sqlite3
 import ssl
 from typing import Any
 
-from .pg_schema import postgres_schema
+from .pg_schema import MODULE_IMMUTABLE, MODULE_TABLES, postgres_schema
 from .store import Store
 
 # Tables whose primary key is an identity row ID, mapped to that column.
 IDENTITY_KEYS = {"fetches": "fetch_id", "news_items": "item_id", "watches": "watch_id",
-                 "evaluations": "evaluation_id"}
+                 "evaluations": "evaluation_id", "artifact_admission_audit": "audit_id"}
+# SQLite trigger names the modules create, each provided by pg_schema's
+# equivalent trigger on the same table.
+_MODULE_TRIGGERS = {
+    "bdl_reference_no_update": "bdl_reference_records",
+    "bdl_reference_no_delete": "bdl_reference_records",
+    "artifact_audit_no_update": "artifact_admission_audit",
+    "artifact_audit_no_delete": "artifact_admission_audit",
+}
+assert set(_MODULE_TRIGGERS.values()) == set(MODULE_IMMUTABLE)
+_CREATE = re.compile(r"\s*CREATE\s+(TABLE|TRIGGER)\s+IF\s+NOT\s+EXISTS\s+(\w+)", re.I)
+_NO_OP = "SELECT 1 WHERE FALSE"
 _SCHEMA_NAME = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 _INSERT = re.compile(r"\s*INSERT\s+(OR\s+IGNORE\s+)?INTO\s+(\w+)", re.I)
 _LOCK_KEY = 0x50_4F_44_44  # arbitrary constant for the schema advisory lock
@@ -84,6 +98,17 @@ def _rewrite(sql: str) -> tuple[str, str | None]:
     stripped = sql.strip().rstrip(";")
     if re.fullmatch(r"BEGIN\s+IMMEDIATE", stripped, re.I):
         return "BEGIN", None
+    create = _CREATE.match(stripped)
+    if create is not None:
+        # Store modules create their tables and SQLite triggers on first use.
+        # pg_schema already provides them, translated, so the statement is
+        # satisfied. Anything it does not provide fails closed rather than
+        # being created with SQLite types or left without its trigger.
+        kind, name = create.group(1).upper(), create.group(2).lower()
+        if (kind == "TABLE" and name in MODULE_TABLES) or \
+                (kind == "TRIGGER" and name in _MODULE_TRIGGERS):
+            return _NO_OP, None
+        raise sqlite3.ProgrammingError(f"no PostgreSQL schema for {kind.lower()} {name}")
     match = _INSERT.match(stripped)
     if match is None:
         return stripped, None

@@ -142,13 +142,13 @@ def import_approved_batch(admission: ArtifactAdmission, archive: ManifestArchive
             raise ValueError("publication time outside the current approval window")
         # An allowed audit permits inspecting bytes, not publishing after consent ends.
         if store.db.execute("""
-            SELECT 1 FROM artifact_grants AS grant
-            JOIN sessions AS session ON session.session_id = grant.session_id
-                AND session.tenant_id = grant.tenant_id
-            WHERE grant.grant_id = ? AND grant.tenant_id = ?
-              AND grant.session_id = ? AND grant.purpose = ?
-              AND grant.source_id = ? AND grant.asset_id = ? AND grant.digest = ?
-              AND grant.revoked_at IS NULL AND session.enabled = 1
+            SELECT 1 FROM artifact_grants AS g
+            JOIN sessions AS s ON s.session_id = g.session_id
+                AND s.tenant_id = g.tenant_id
+            WHERE g.grant_id = ? AND g.tenant_id = ?
+              AND g.session_id = ? AND g.purpose = ?
+              AND g.source_id = ? AND g.asset_id = ? AND g.digest = ?
+              AND g.revoked_at IS NULL AND s.enabled = 1
         """, (grant.grant_id, tenant_id, session_id, BATCH_PURPOSE,
               grant.source_id, asset, grant.sha256)).fetchone() is None:
             raise ValueError("stat batch approval no longer current")

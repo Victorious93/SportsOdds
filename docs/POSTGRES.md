@@ -62,7 +62,7 @@ python -m pip install --require-hashes -r requirements-postgres.txt
 | python-dateutil | 4.0.0 | BSD-3-Clause / Apache-2.0 |
 | tzdata | 2026.6 | Apache-2.0 |
 
-## Step 3: store backend (done for the core store)
+## Step 3: store backend (done)
 
 `sportsodds/pg_store.py` adds `PostgresStore`, which is `Store` with its connection swapped for a
 small adapter over `pg8000.native`. Every `Store` method is reused unchanged:
@@ -106,15 +106,43 @@ PostgreSQL rejects a selected column that is not grouped. SQLite returns the sam
   PostgreSQL-only checks (concurrent reservations, append-only errors, rollback of a failed
   transaction, reopening an existing schema). Tests that open a SQLite file are skipped there.
 
+## Step 4a: module tables on the store (done)
+
+Three modules create their own tables on first use, inside the store's database:
+
+| Module | Tables | Rule |
+|---|---|---|
+| `reference` | `bdl_reference_records` | rows never change ("reference evidence is immutable") |
+| `artifacts` | `artifact_grants`, `artifact_admission_audit` | the audit is append-only ("artifact audit is append-only") |
+| `checkpoints` | `reference_checkpoints`, `reference_checkpoint_pages` | |
+
+`pg_schema` now creates these up front, translated by the same rules, and records schema
+version 2. Applying it to a version 1 database adds the tables and raises the version; nothing is
+dropped. The immutability triggers raise the same messages as SQLite and also refuse TRUNCATE.
+
+The modules still issue their SQLite `CREATE TABLE IF NOT EXISTS` and `CREATE TRIGGER IF NOT
+EXISTS` statements. `PostgresStore` treats those as already satisfied for exactly these tables and
+triggers. Any other `CREATE ... IF NOT EXISTS` raises `sqlite3.ProgrammingError`, so a new module
+table can't be created silently with SQLite types or without its trigger. The parity tests read
+the modules' DDL from their source, so a column or trigger change there fails CI until
+`pg_schema` matches.
+
+Two queries (`news_review_import`, `stat_import`) used `grant` as a table alias, which PostgreSQL
+reserves. They now use `g` and `s`.
+
+The PostgreSQL run now covers 29 store suites (266 tests), including the reference, artifacts,
+checkpoints, nflverse, Odds API, Chadwick, approved stat batch and news review imports. Three
+tests are skipped by name because they test SQLite itself: two upgrade an old SQLite file, and
+one runs the chat CLI, which reads its schedule through `mobile_schedule`.
+
 ## Next steps (not done)
 
-4. **Other SQLite users.** These modules add their own tables or triggers with SQLite-only DDL
-   (`CREATE TRIGGER IF NOT EXISTS`, `RAISE(ABORT)`), or use SQLite-only APIs, and do not run on
-   `PostgresStore` yet: `reference`, `artifacts`, `checkpoints`, the nflverse importers,
-   `odds_api_nfl`, `manifest_import`, `news_review_import`, `chadwick_import`,
-   `approved_stat_batch`, the pipelines, `reference_dispatch`, and `registered_comparison` (SQLite
-   backup API). `manifest_store`, `jobs`, `pacing`, `mobile_schedule` and `mobile_research` open
-   SQLite directly. Each needs its tables added to `pg_schema` or its own decision.
+4b. **Standalone SQLite stores.** These open their own SQLite files and need their own decision:
+   `manifest_store` (the coverage archive; `manifest_import` publishes into it in the same
+   transaction as the store when both share one file), `jobs`, `pacing`, `mobile_schedule` and
+   `mobile_research`. `registered_comparison` uses the SQLite backup API. Until then,
+   `test_manifest_import`, `test_nfl_pipeline`, `test_nba_mlb_pipeline`, `test_comparison` and
+   `test_mobile_schedule` run on SQLite only.
 5. **Data copy.** A one-way, verified copy from an existing SQLite file into PostgreSQL that keeps
    fetch IDs and append-only history.
 

@@ -6,13 +6,19 @@ SPORTSODDS_REQUIRE_PG=1 is set (as in CI), in which case they fail: a skipped
 database check is not a passing one.
 """
 import os
+from pathlib import Path
 import secrets
 import shutil
 import subprocess
+import sys
 import unittest
 
-from sportsodds.pg_schema import APPEND_ONLY, SCHEMA_VERSION, postgres_schema
+from sportsodds.pg_schema import (APPEND_ONLY, MODULE_IMMUTABLE, MODULE_TABLES,
+                                  SCHEMA_VERSION, postgres_schema)
 from sportsodds.store import Store
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
+from test_pg_schema import sqlite_store_with_module_tables  # noqa: E402
 
 REQUIRED = os.environ.get("SPORTSODDS_REQUIRE_PG") == "1"
 AVAILABLE = bool(os.environ.get("PGHOST")) and shutil.which("psql") is not None
@@ -87,7 +93,7 @@ class LivePostgresSchemaTests(unittest.TestCase):
         self.assertEqual(self.query("SELECT version FROM schema_meta"), str(SCHEMA_VERSION))
 
     def test_columns_match_sqlite(self):
-        store = Store()
+        store = sqlite_store_with_module_tables()
         try:
             for table in self.query(
                     "SELECT table_name FROM information_schema.tables "
@@ -143,6 +149,43 @@ class LivePostgresSchemaTests(unittest.TestCase):
         self.assertIn("newer than version", newer.stderr)
         # The single transaction rolled back, so the recorded version is unchanged.
         self.assertEqual(self.query("SELECT version FROM schema_meta"), str(SCHEMA_VERSION))
+
+    def test_module_tables_keep_their_sqlite_rules(self):
+        self.query("""INSERT INTO fetches (fetch_id, provider_id, source_ref, retrieved_at)
+            VALUES (900, 'balldontlie', 'ref', 't');
+            INSERT INTO bdl_reference_records VALUES (900, 'teams', 'T1', NULL);
+            INSERT INTO artifact_admission_audit (grant_id, tenant_id, session_id, purpose,
+                attempted_at, outcome, reason) VALUES ('g', 't', 's', 'p', 'a', 'allowed', '');""")
+        for table, message in MODULE_IMMUTABLE.items():
+            self.refused(f"UPDATE {table} SET tenant_id = tenant_id;"
+                         if table == "artifact_admission_audit"
+                         else f"UPDATE {table} SET status_state = 'x';", message)
+            self.refused(f"DELETE FROM {table};", message)
+            self.refused(f"TRUNCATE {table};", message)
+        self.refused("INSERT INTO reference_checkpoints VALUES ('r', 'b', NULL, NULL, 'paused');",
+                     "check constraint")
+
+    def test_version_1_database_is_upgraded(self):
+        db = "sportsodds_upgrade_" + secrets.token_hex(6)
+        admin = os.environ.get("PGDATABASE", "postgres")
+        subprocess.run(["psql", "-X", "-q", "-d", admin, "-c", f"CREATE DATABASE {db}"],
+                       check=True, capture_output=True, timeout=60)
+        try:
+            first = psql(db, postgres_schema())
+            self.assertEqual(first.returncode, 0, first.stderr)
+            # Make it look like version 1: no module tables, version 1 recorded.
+            drop = "".join(f"DROP TABLE {t} CASCADE;" for t in reversed(MODULE_TABLES))
+            downgraded = psql(db, drop + "UPDATE schema_meta SET version = 1;")
+            self.assertEqual(downgraded.returncode, 0, downgraded.stderr)
+            upgraded = psql(db, postgres_schema())
+            self.assertEqual(upgraded.returncode, 0, upgraded.stderr)
+            result = psql(db, "SELECT version FROM schema_meta; SELECT count(*) FROM "
+                          "information_schema.tables WHERE table_schema = 'public' AND "
+                          f"table_name IN ({', '.join(repr(t) for t in MODULE_TABLES)});")
+            self.assertEqual(result.stdout.split(), [str(SCHEMA_VERSION), str(len(MODULE_TABLES))])
+        finally:
+            subprocess.run(["psql", "-X", "-q", "-d", admin, "-c", f"DROP DATABASE IF EXISTS {db}"],
+                           capture_output=True, timeout=60)
 
 
 if __name__ == "__main__":
