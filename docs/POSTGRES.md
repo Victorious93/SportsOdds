@@ -180,13 +180,42 @@ The PostgreSQL run now includes `test_manifest_import`, `test_nfl_pipeline`,
 there by name because they use SQLite statements or a second `sqlite3` connection; PostgreSQL-only
 tests check the same rules.
 
+## Step 5: one-way data copy (done)
+
+`sportsodds/pg_copy.py` copies an existing SQLite research file into an empty PostgreSQL schema:
+
+    python -m sportsodds.pg_copy research.sqlite --schema research
+
+- **The SQLite file is only read.** It is opened read-only and read in one snapshot.
+- **Only known tables, with the same columns.** Every table must be one the port knows (the
+  store, its module tables, the manifest archive, the job queue and the pacer). An unknown table,
+  or columns that differ, stops the copy before a row is written. An older file is opened once
+  with the current version first, so it upgrades.
+- **Choose an explicit dedicated empty schema.** `--schema` is required. The default
+  search path, `public` and system schemas are refused before opening the source or connecting.
+  Use a dedicated destination role and database settings; a schema name does not verify that
+  the intended database was selected. The copy never deletes, updates or merges research rows.
+- **Same IDs, one transaction.** Rows keep their IDs, so fetch IDs and the append-only history
+  stay the same; identity sequences continue after the highest copied ID. Tables are filled in
+  foreign-key order, inside one transaction under the schema lock. Identity counters are
+  restarted transactionally, so a refused copy leaves them unchanged along with the rows.
+  Use the role that owns the destination tables for the copy.
+- **Verified before commit.** Each table is read back and compared with the source by row count
+  and a SHA-256 digest of every row in key order (NULLs sorted first on both sides). Any
+  difference rolls the research rows back. Empty destination schema objects created during
+  setup may remain after refusal.
+- The report is JSON with tables, row counts and digests. Passwords are never printed.
+
+Tests: `tests/test_pg_copy_sql.py` (base CI) checks that the copy knows exactly the tables a SQLite
+file can hold. `pg_tests/test_pg_copy.py` runs eleven store suites on SQLite files, copies each
+file and compares every row independently, and checks that IDs continue, that a non-empty target,
+an unknown table and changed columns are refused with nothing written, and the command line.
+
 ## Next steps (not done)
 
 4b. **Remaining SQLite-only modules.** `mobile_schedule` and `mobile_research` open their own
    SQLite files (another agent owns those files), and `registered_comparison` copies the store
    with the SQLite backup API. `test_comparison` and `test_mobile_schedule` run on SQLite only.
-5. **Data copy.** A one-way, verified copy from an existing SQLite file into PostgreSQL that keeps
-   fetch IDs and append-only history.
 
 ---
 _Victorious Framework · SportsOddsAIPlus_

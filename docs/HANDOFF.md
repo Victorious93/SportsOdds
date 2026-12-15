@@ -154,6 +154,14 @@ The [mobile evidence API](MOBILE_RESEARCH_API.md) can read the same approved man
 - Open: `mobile_schedule`, `mobile_research` (another agent's files), `registered_comparison` (SQLite backup API) and the data copy, listed in [POSTGRES.md](POSTGRES.md).
 - Paths owned by this PR: `sportsodds/pg_manifest.py`, `sportsodds/pg_store.py`, `tests/test_pg_manifest_sql.py`, `tests/test_pg_workers_sql.py`, `pg_tests/test_pg_store.py`, `docs/POSTGRES.md`, the open-items line in `ARCHITECTURE.md`, this section.
 
+## Update — Claude Code, PostgreSQL data copy (2026-12-14)
+
+- Stacked on the manifest archive PR (#225). Adds `sportsodds/pg_copy.py`: a one-way, verified copy of a SQLite research file into an empty PostgreSQL schema, with a command line (`python -m sportsodds.pg_copy`). The SQLite file is only read.
+- Refuses unknown tables, changed columns and a non-empty target before writing. Rows keep their IDs; identity sequences continue after them. Every table is compared by count and digest before commit, and any difference rolls back.
+- Tests: `tests/test_pg_copy_sql.py` (base CI, 474 tests there now). `pg_tests/test_pg_copy.py` copies the databases written by eleven store suites and compares every row (323 PostgreSQL tests now).
+- Open: `mobile_schedule`, `mobile_research` (another agent's files) and `registered_comparison` (SQLite backup API), listed in [POSTGRES.md](POSTGRES.md).
+- Paths owned by this PR: `sportsodds/pg_copy.py`, `tests/test_pg_copy_sql.py`, `pg_tests/test_pg_copy.py`, `docs/POSTGRES.md`, the open-items line in `ARCHITECTURE.md`, this section.
+
 ## Update — Claude Code, hit-rate views (2026-12-15)
 
 - Adds `sportsodds/hit_rates.py` and `tests/test_hit_rates.py`: L5, L10, L15, season and head-to-head hit counts against the stored line, from the gap report's top fix. Descriptive counts only; the 15-game rule, `report.py` and `precision.py` are unchanged.
