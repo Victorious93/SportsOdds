@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 from sportsodds.covered_research import covered_research
 from sportsodds.eligibility import CoverageManifest,Event,Eligibility,Scope
 from sportsodds.history import Sport
-from sportsodds.precision import Direction,Tier
+from sportsodds.precision import Direction,MAX_LINE_AGE,Tier
 from sportsodds.store import Store
 
 NOW=datetime(2026,12,5,tzinfo=timezone.utc)
@@ -52,6 +52,26 @@ class CoveredResearchTests(unittest.TestCase):
             self.assertEqual(r.qualification.tier,Tier.MINIMUM)
             self.assertEqual(r.windows[15].above,13)
             self.assertEqual(len(r.source_fetch_ids),16)
+
+    def test_stale_market_line_preserves_provenance_but_is_never_scored(self):
+        m=self.setup_case()
+        key=("p","target","metric")
+        boundary=NOW-MAX_LINE_AGE
+        self.s.record_lines("fixture","market-at-boundary",NOW,
+                            [(*key,Decimal(5))],observed_at={key:boundary})
+        self.assertTrue(self.run_case(m).qualification.qualified)
+        stale=boundary-timedelta(microseconds=1)
+        fetch=self.s.record_lines("fixture","stale-market",NOW,
+                                  [(*key,Decimal(1))],observed_at={key:stale})
+        r=self.run_case(m)
+        self.assertTrue(r.coverage.complete)
+        self.assertEqual((r.line,r.windows),(None,None))
+        self.assertFalse(r.qualification.qualified)
+        self.assertIsNone(r.qualification.tier)
+        self.assertEqual(r.qualification.hits,{})
+        self.assertIn("stale or future line",r.reasons)
+        self.assertEqual(r.line_evidence,(stale,fetch))
+        self.assertIn(fetch,r.source_fetch_ids)
 
     def test_missing_latest_blocks_without_backfill(self):
         m=self.setup_case(missing=1)
