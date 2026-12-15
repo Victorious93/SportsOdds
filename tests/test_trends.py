@@ -1,6 +1,7 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
+from zoneinfo import ZoneInfo
 
 from sportsodds.history import Observation, Sport
 from sportsodds.precision import Direction
@@ -24,6 +25,18 @@ STEADY = [15, 16, 14, 15, 16, 14, 15, 16, 14, 15, 16, 14, 15, 9, 8]  # 13/15, mi
 
 
 class TrendTests(unittest.TestCase):
+    def test_repeated_hour_keeps_both_most_recent_misses(self):
+        eastern = ZoneInfo("America/New_York")
+        first_hour = datetime(2026, 11, 1, 1, 0, tzinfo=eastern)
+        old = [Observation(f"early{i}", first_hour.replace(minute=30+i), D("5"))
+               for i in range(15)]
+        later = [Observation(f"late{i}", first_hour.replace(minute=i, fold=1), D("0"))
+                 for i in range(2)]
+        cutoff = first_hour.replace(hour=2)
+        result = trend_flags(Sport.NBA, old + later, D("1"), Direction.OVER, cutoff)
+        self.assertEqual((result.hits, result.recent_non_hits), (13, 2))
+        self.assertIn("recent_misses", result.flags)
+
     def test_clean_pass_has_no_flags(self):
         r = flags(STEADY)
         self.assertEqual((r.observed, r.hits, r.flags), (15, 13, ()))
