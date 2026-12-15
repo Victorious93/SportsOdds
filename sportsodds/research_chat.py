@@ -563,9 +563,12 @@ def _phrase_index(data: Mapping[str, Any]) -> str:
 
 def _phrase_report(data: Mapping[str, Any]) -> str:
     answers = data.get("guided_answers", {})
+    line = data.get("line")
+    metric = data.get("metric")
+    selection = (f"{data.get('direction')} {line} {metric}" if line is not None
+                 else f"{metric} (no usable stored line)")
     head = (f"Saved report for {data.get('player_id')} in {data.get('game_id')} "
-            f"({data.get('sport')}), {data.get('direction')} {data.get('line')} "
-            f"{data.get('metric')}, cutoff {data.get('as_of')}.")
+            f"({data.get('sport')}), {selection}, cutoff {data.get('as_of')}.")
     parts = [head] + [answers[key] for key in ("decision", "coverage", "line", "timing")
                       if isinstance(answers.get(key), str)]
     reasons = [r for r in data.get("reasons", []) if isinstance(r, str)]
