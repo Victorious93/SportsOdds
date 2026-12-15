@@ -35,9 +35,9 @@ Data flows top to bottom. Each layer only reads from the store; writes go throug
 | Evidence and context | `availability`, `context`, `eligibility`, `frame_validation` | Point-in-time injury, availability, matchup and news checks; eligible-game windows; optional dataframe validation. |
 | Research rules | `history`, `precision`, `trends`, `research`, `covered_research` | 15-game window, 13/15 minimum and 14/15 preferred; line ≤ 30 min and context ≤ 2 h old by default; trend flags; strict qualification against a coverage manifest. Descriptive only, never a forecast. |
 | Evaluation | `backtest`, `calibration`, `alerts` | Chronological backtests with immutable records; count-only calibration and drift; material-change detection (no delivery). |
-| Reports and comparisons | `report`, `comparison`, `comparison_preview`, `comparison_result`, `registered_comparison`, `stored_research_preflight` | Point-in-time candidate reports; 2- and 3-item comparisons with dependence evidence; same-game and same-player comparisons refused. |
+| Reports and comparisons | `report`, `hit_rates`, `comparison`, `comparison_preview`, `comparison_result`, `registered_comparison`, `stored_research_preflight` | Point-in-time candidate reports; descriptive L5/L10/L15, season and head-to-head hit rates ([`docs/RESEARCH_ANALYTICS.md`](docs/RESEARCH_ANALYTICS.md)); 2- and 3-item comparisons with dependence evidence; same-game and same-player comparisons refused. |
 | Read surface | `mobile_api`, `mobile_research`, `mobile_schedule` | Single-owner FastAPI entry point exposing stored evidence read-only to the mobile client. |
-| Research chat | `research_chat`, `model_adapters` | Evidence-only chat: fixed read-only tools over the read surface, a model-free default responder, a fail-closed AI profile gate, and local Ollama / OpenAI-compatible adapters. See [`docs/RESEARCH_CHAT.md`](docs/RESEARCH_CHAT.md). |
+| Research chat | `research_chat`, `model_adapters` | Evidence-only chat: fixed read-only tools over the read surface and stored hit rates, a model-free default responder, a fail-closed AI profile gate, and local Ollama / OpenAI-compatible adapters. See [`docs/RESEARCH_CHAT.md`](docs/RESEARCH_CHAT.md). |
 
 ## 3. Invariants that shape the code
 

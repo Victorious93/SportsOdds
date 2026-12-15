@@ -120,3 +120,10 @@ The [mobile evidence API](MOBILE_RESEARCH_API.md) can read the same approved man
 - Open for the owner: which PostgreSQL driver to add (psycopg 3, LGPL-3.0, or pg8000, BSD-3-Clause) before the store backend can be ported.
 - Paths owned by this PR: `sportsodds/pg_schema.py`, `tests/test_pg_schema.py`, `pg_tests/`, `docs/POSTGRES.md`, the `postgres-schema` job in `.github/workflows/ci.yml`, the Store row, CI section and open-items line in `ARCHITECTURE.md`, this section.
 
+## Update — Claude Code, hit-rate views (2026-12-15)
+
+- Adds `sportsodds/hit_rates.py` and `tests/test_hit_rates.py`: L5, L10, L15, season and head-to-head hit counts against the stored line, from the gap report's top fix. Descriptive counts only; the 15-game rule, `report.py` and `precision.py` are unchanged.
+- Adds a read-only `stored_hit_rates` tool to the research chat, with a fixed renderer and a model-free question form. Reads use `mobile_research.ReadSnapshot`; `mobile_research.py` is not changed.
+- Not done here, for the owner of `mobile_api.py`: an owner-only route such as `GET /research/hit-rates?game_id=&player_id=&metric=&direction=` returning `HitRateView.to_dict()`, and an Android screen for it.
+- Tested offline with synthetic stores only. Not checked against licensed data.
+- Paths owned by this PR: `sportsodds/hit_rates.py`, `tests/test_hit_rates.py`, `sportsodds/research_chat.py`, `tests/test_research_chat.py`, `docs/RESEARCH_CHAT.md`, the hit-rate section of `docs/RESEARCH_ANALYTICS.md`, the Reports and Research chat rows in `ARCHITECTURE.md`, this section.

@@ -26,10 +26,14 @@ never a database, catalog, archive or timezone; those are pinned by the server i
 | `stored_schedule` | `mobile_schedule.read_schedule` | `day`: yesterday, today, tomorrow or `YYYY-MM-DD` within 31 days; `sport`: NBA, NFL or MLB |
 | `stored_report_index` | `mobile_research.list_registered_research` | none |
 | `stored_report` | `mobile_research.read_research` | `game_id` |
+| `stored_hit_rates` | `hit_rates.stored_hit_rates` on a read-only snapshot, as of the chat clock | `game_id`, `player_id`, `metric` (lower-case key), `direction`: over or under |
 
 Unknown tools, unexpected or non-string arguments and out-of-window dates are refused before any
 read. Unavailable data is returned as a result, not raised. A result over 64 KB is refused rather
-than truncated. There is no tool that writes, fetches a provider, or touches wagers or money.
+than truncated. `stored_hit_rates` is pre-game only: a game that has started is refused, and its
+answer is descriptive counts, never the research rule or a forecast. The model-free responder
+answers `hit rates for P1 pts over in G1` and asks for those four parts when a hit-rate question
+leaves them out. There is no tool that writes, fetches a provider, or touches wagers or money.
 
 ## Responders
 
