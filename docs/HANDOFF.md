@@ -120,3 +120,8 @@ The [mobile evidence API](MOBILE_RESEARCH_API.md) can read the same approved man
 - Open for the owner: which PostgreSQL driver to add (psycopg 3, LGPL-3.0, or pg8000, BSD-3-Clause) before the store backend can be ported.
 - Paths owned by this PR: `sportsodds/pg_schema.py`, `tests/test_pg_schema.py`, `pg_tests/`, `docs/POSTGRES.md`, the `postgres-schema` job in `.github/workflows/ci.yml`, the Store row, CI section and open-items line in `ARCHITECTURE.md`, this section.
 
+## Update — Claude Code, free-tier decisions for #101 and #99 (2026-12-15)
+
+- The owner delegated these choices ("You decide all of this"). #101: six markets for the free-plan pilot, listed in [ODDS_API_NFL.md](ODDS_API_NFL.md); the owner adds The Odds API key. #99: automated news stays off; GDELT stays discovery-only; the owner-reviewed import is the only news route. See [GDELT_NEWS.md](GDELT_NEWS.md).
+- Docs only. No code, default, credential, schedule or live call changed.
+- Paths owned by this PR: the decision paragraphs in `docs/ODDS_API_NFL.md` and `docs/GDELT_NEWS.md`, this section.
