@@ -145,7 +145,8 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual((result.ok, result.payload["error"]), (False, "result_too_large"))
 
     def test_tool_contract_offers_reads_only(self):
-        self.assertEqual(set(TOOLS), {"stored_schedule", "stored_report_index", "stored_report"})
+        self.assertEqual(set(TOOLS), {"stored_schedule", "stored_report_index", "stored_report",
+                                      "stored_hit_rates"})
 
     def test_bad_timezone_is_rejected_at_configuration(self):
         with self.assertRaises(ValueError):
