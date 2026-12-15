@@ -190,6 +190,28 @@ class MobileApiTest(unittest.TestCase):
             self.assertIn("one league or all leagues", answer["text"])
             self.assertEqual(self.path.read_bytes(), before)
 
+    def test_chat_clarifies_multiple_dates_without_showing_a_partial_slate(self):
+        with TestClient(create_app(self.path, self.token, clock=self.clock, research_chat_enabled=True)) as client:
+            result = client.post("/v1/research-chat", headers=self.headers,
+                                 json={"question": "NBA games today and tomorrow"})
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.headers["Cache-Control"], "no-store")
+            answer = result.json()
+            self.assertFalse(answer["grounded"])
+            self.assertEqual(answer["tool_calls"], 0)
+            self.assertEqual(answer["citations"], [])
+            self.assertIn("one day", answer["text"])
+            self.assertNotIn("g1", answer["text"])
+
+    def test_chat_asks_for_an_exact_date_instead_of_answering_for_today(self):
+        with TestClient(create_app(self.path, self.token, clock=self.clock, research_chat_enabled=True)) as client:
+            reply = client.post("/v1/research-chat", headers=self.headers, json={"question": "NBA games next Friday"})
+        self.assertEqual(reply.status_code, 200)
+        answer = reply.json()
+        self.assertEqual(answer["tool_calls"], 0)
+        self.assertEqual(answer["citations"], [])
+        self.assertIn("YYYY-MM-DD", answer["text"])
+
     def test_chat_validation_refuses_unknown_duplicate_and_oversized_requests(self):
         secret = "SENTINEL-QUESTION-DO-NOT-REFLECT"
         packets = (
