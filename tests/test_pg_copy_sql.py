@@ -3,6 +3,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from sportsodds import pg_copy
 from sportsodds.jobs import JobQueue
@@ -31,6 +32,29 @@ class KnownTablesTests(unittest.TestCase):
             finally:
                 db.close()
         self.assertEqual(pg_copy._known_tables(), names | set(MODULE_TABLES))
+
+    def test_copy_requires_explicit_dedicated_schema_before_connecting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "empty.sqlite")
+            sqlite3.connect(path).close()
+            with patch.object(pg_copy, "open_connection",
+                              side_effect=AssertionError("PostgreSQL must not be contacted")) as connect:
+                for schema in (None, "", "public", "pg_catalog", "pg_temp", "information_schema",
+                               "research-prod", "x" * 64):
+                    with self.subTest(schema=schema), self.assertRaisesRegex(
+                            pg_copy.CopyRefused, "explicit dedicated PostgreSQL schema"):
+                        pg_copy.copy_sqlite_to_postgres(path, schema=schema)
+                connect.assert_not_called()
+
+    def test_copy_passes_explicit_dedicated_schema_to_the_connector(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "empty.sqlite")
+            sqlite3.connect(path).close()
+            marker = RuntimeError("test connector")
+            with patch.object(pg_copy, "open_connection", side_effect=marker) as connect:
+                with self.assertRaisesRegex(RuntimeError, "test connector"):
+                    pg_copy.copy_sqlite_to_postgres(path, schema="research_migration")
+            self.assertEqual(connect.call_args.kwargs["schema"], "research_migration")
 
     def test_target_only_tables_are_never_copied(self):
         self.assertFalse(pg_copy._known_tables() & pg_copy._TARGET_ONLY)
