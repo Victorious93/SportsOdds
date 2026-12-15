@@ -145,7 +145,8 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual((result.ok, result.payload["error"]), (False, "result_too_large"))
 
     def test_tool_contract_offers_reads_only(self):
-        self.assertEqual(set(TOOLS), {"stored_schedule", "stored_report_index", "stored_report"})
+        self.assertEqual(set(TOOLS), {"stored_schedule", "stored_report_index", "stored_report",
+                                      "stored_hit_rates"})
 
     def test_bad_timezone_is_rejected_at_configuration(self):
         with self.assertRaises(ValueError):
@@ -228,6 +229,21 @@ class DeterministicChatTests(unittest.TestCase):
         self.assertIn("14 hits in 15 eligible games", detail.text)
         self.assertEqual(detail.citations[0].fetch_ids, (7, 9))
         self.assertEqual(self.readers.report_calls, ["nba-2026-0308-1"])
+
+    def test_stale_report_does_not_print_a_placeholder_line(self):
+        self.readers.report = dict(
+            REPORT, line=None, status="not_qualified_at_cutoff",
+            guided_answers={
+                "line": "The stored line is outside the freshness window at this cutoff.",
+                "decision": "No verified hit count is available.",
+            },
+        )
+        answer = self.chat.ask("Show the report for nba-2026-0308-1")
+        self.assertTrue(answer.grounded)
+        self.assertIn("no usable stored line", answer.text)
+        self.assertIn("outside the freshness window", answer.text)
+        self.assertNotIn("over None", answer.text)
+        self.assertEqual(answer.citations[0].fetch_ids, (7, 9))
 
     def test_unknown_report_is_said_plainly(self):
         answer = self.chat.ask("report for nba-2099-1")
