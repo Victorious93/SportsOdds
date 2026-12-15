@@ -28,7 +28,7 @@ If an authorized environment already captured a response, inspect the links with
 python -m sportsodds.gdelt_news ./doc-response.json --retrieved-at '<actual-acquisition-time-with-offset>'
 ```
 
-Use the capture time recorded at download, not the time the preview is run. The command reads at most 256 KiB plus one byte, prints only attributable discovery metadata, and exits nonzero without JSON on invalid input. It does not fetch anything, create a news check, or write to the database.
+Use the capture time recorded at download, not the time the preview is run. Enter a full ISO 8601 timestamp with seconds and a UTC offset (or Z); fractional seconds must fit exactly in six digits or fewer. The command accepts only a regular saved UTF-8 JSON file without duplicate fields, reads at most 256 KiB plus one byte, prints only attributable discovery metadata, and exits nonzero without JSON on invalid input. It does not fetch anything, create a news check, or write to the database.
 
 ## Qualification boundary
 

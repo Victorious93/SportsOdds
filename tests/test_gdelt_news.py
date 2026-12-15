@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -61,12 +62,49 @@ class GdeltDiscoveryTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_discovery(body(), retrieved_at=NOW.replace(tzinfo=None))
 
+    def test_rejects_ambiguous_saved_json(self):
+        for raw in (
+            b'{"articles": [{"not": "a link"}], "articles": []}',
+            b'{"articles": [{"url": "https://wrong.example.org/story", '
+            b'"url": "https://news.example.org/story", "seendate": "20261207T120000Z"}]}',
+            b'{"articles": [], "ignored": NaN}',
+            '{"articles": []}'.encode("utf-16"),
+        ):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                parse_discovery(raw, retrieved_at=NOW)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "requires a named pipe")
+    def test_offline_preview_refuses_pipe_without_waiting_for_a_writer(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "response.json"
+            os.mkfifo(path)
+            preview = subprocess.run([
+                sys.executable, "-m", "sportsodds.gdelt_news", str(path),
+                "--retrieved-at", NOW.isoformat(),
+            ], capture_output=True, text=True, timeout=2, check=False)
+        self.assertEqual(2, preview.returncode)
+        self.assertEqual("", preview.stdout)
+
     def test_rejects_ambiguous_or_non_https_publisher_links(self):
         for url in ("http://news.example.com", "https://127.0.0.1/story",
                     "https://user@news.example.com/story", "https://site.example.com:8080",
                     "https://a.example.com\\@fake.example.com", "javascript:alert(1)"):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 parse_discovery(body(sample(url=url)), retrieved_at=NOW)
+
+    def test_preview_refuses_lossy_or_noncanonical_acquisition_time(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "sample.json"
+            path.write_bytes(body(sample()))
+            for stamp in ("2026-12-07T16:00:00.0000001Z", "2026-12-07 16:00:00Z",
+                          "2026-12-07T15:00:00+00:60", "2026-12-07T16:00:00-00:00:00"):
+                with self.subTest(stamp=stamp):
+                    r = subprocess.run([
+                        sys.executable, "-m", "sportsodds.gdelt_news", str(path),
+                        "--retrieved-at", stamp,
+                    ], capture_output=True, text=True, timeout=5, check=False)
+                    self.assertEqual(2, r.returncode)
+                    self.assertEqual("", r.stdout)
 
     def test_offline_preview_outputs_only_attributed_links_and_actual_acquisition_time(self):
         def run_preview(path, timestamp):
