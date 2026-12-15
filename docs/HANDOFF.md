@@ -169,3 +169,9 @@ The [mobile evidence API](MOBILE_RESEARCH_API.md) can read the same approved man
 - Not done here, for the owner of `mobile_api.py`: an owner-only route such as `GET /research/hit-rates?game_id=&player_id=&metric=&direction=` returning `HitRateView.to_dict()`, and an Android screen for it.
 - Tested offline with synthetic stores only. Not checked against licensed data.
 - Paths owned by this PR: `sportsodds/hit_rates.py`, `tests/test_hit_rates.py`, `sportsodds/research_chat.py`, `tests/test_research_chat.py`, `docs/RESEARCH_CHAT.md`, the hit-rate section of `docs/RESEARCH_ANALYTICS.md`, the Reports and Research chat rows in `ARCHITECTURE.md`, this section.
+
+## Update — Claude Code, free-tier decisions for #101 and #99 (2026-12-15)
+
+- The owner delegated these choices ("You decide all of this"). #101: six markets for the free-plan pilot, listed in [ODDS_API_NFL.md](ODDS_API_NFL.md); the owner adds The Odds API key. #99: automated news stays off; GDELT stays discovery-only; the owner-reviewed import is the only news route. See [GDELT_NEWS.md](GDELT_NEWS.md).
+- Docs only. No code, default, credential, schedule or live call changed.
+- Paths owned by this PR: the decision paragraphs in `docs/ODDS_API_NFL.md` and `docs/GDELT_NEWS.md`, this section.

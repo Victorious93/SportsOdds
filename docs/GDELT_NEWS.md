@@ -18,6 +18,8 @@ The [official GDELT terms](https://gdeltproject.org/about.html#termsofuse) permi
 | [GDELT Article List dataset (GAL)](https://blog.gdeltproject.org/announcing-the-gdelt-article-list-rss-feed/) | A named released dataset; its RSS feed is described as appropriate for mirroring discovery. The dataset can contain duplicate URLs, and its date may be first-seen rather than publication. | Candidate for a separately approved, attributed link-index experiment only. No implementation or new network access. If revisited, limit scope to URL/host and actual acquisition time; exclude titles, descriptions, author, logos, images, and publisher content. Do not treat its date field as verified publication or availability. |
 | Independent, player-scoped review | An operator must establish source rights, coverage, and a timely review separately from discovery. | Use the existing offline approval and publication boundary for licensed evidence; otherwise the news gate remains unmet. |
 
+**Decision (2026-12-15, delegated by the owner).** No free NFL news source with storage rights for headlines or article text has been found, so automated news stays off. GDELT stays discovery-only and stores nothing. A news check can still be recorded through the existing owner-reviewed import (`news_review_import`), and without one the research rule keeps failing closed with "news check missing or stale". This is revisited only if a free source publishes terms that allow storing and displaying its items.
+
 This is a source assessment, not a live API test, a provider activation, or a finding that free storage rights for verified sports news have been secured. No changes to qualification, scope, or evidence ingestion.
 
 ## Preview a saved response offline
