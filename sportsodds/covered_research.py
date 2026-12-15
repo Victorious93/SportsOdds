@@ -118,6 +118,9 @@ def covered_research(store: Store, player_id: str, game_id: str, metric: str,
             fetch_ids.add(line_fetch)
             if evidence_age_status(observed_at, as_of, MAX_LINE_AGE) != "within_window":
                 reasons.append("stale or future line")
+                if coverage.complete:
+                    q=Qualification(f"{player_id}:{game_id}:{metric}:{direction.value}",
+                                    False,None,{},("stale or future line",))
             else:
                 line=candidate_line
             if line is not None and coverage.complete:

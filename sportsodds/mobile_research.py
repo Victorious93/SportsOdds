@@ -198,7 +198,7 @@ def read_research(db: str | Path, catalog: Path | None, game_id: str, now: datet
     }
     q = result.qualification
     hits = None if q is None else q.hits.get(BASE_WINDOW)
-    if q is None and result.coverage.complete and freshness["line"] == "outside_window":
+    if q is not None and not q.qualified and freshness["line"] == "outside_window":
         status = "not_qualified_at_cutoff"
         summary = ("Did not meet the research rule at the stored cutoff: the line was outside "
                    "the freshness window. No verified hit count is available.")

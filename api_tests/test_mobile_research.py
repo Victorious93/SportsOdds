@@ -525,7 +525,7 @@ class MobileResearchTest(TestCase):
         self.assertIn(winner, provenance["line_and_stat_fetch_ids"])
         self.assertIn("stale or future line", data["reasons"])
         self.assertIsNone(data["line"])
-        self.assertIsNone(data["qualification"])
+        self.assertEqual(data["qualification"], {"hits": None, "window": 15, "tier": None})
         self.assertIn("outside the freshness window", data["guided_answers"]["line"])
         self.assertNotIn("5.0", data["guided_answers"]["line"])
         self.assertNotIn("fixture:", response.text)
@@ -715,7 +715,7 @@ class MobileResearchTest(TestCase):
         self.assertIn("stale or future line", stale["reasons"])
         self.assertEqual(stale["evidence_freshness"]["line"], "outside_window")
         self.assertIsNone(stale["line"])
-        self.assertIsNone(stale["qualification"])
+        self.assertEqual(stale["qualification"], {"hits": None, "window": 15, "tier": None})
         self.assertIn("No verified hit count", stale["evidence_summary"])
         self.assertNotIn("15-game hits", " ".join(stale["reasons"]))
 
