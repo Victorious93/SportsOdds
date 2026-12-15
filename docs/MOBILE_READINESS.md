@@ -26,6 +26,8 @@ From the repository, run `python -m sportsodds.news_review_import /path/to/revie
 
 A valid format says nothing about whether an independent review occurred, who can publish it, whether the source rights are sufficient, or whether those bytes can be used at the stored cutoff. Publication still requires the existing matching grant, source, tenant, session, consent and timing checks. Publish only after the independent approval has committed, outside any caller-managed store transaction. Search results and discovery-only articles are not valid inputs. A selected saved review with a noncanonical timestamp, an invalid no-material-news note, a conflicting or malformed article, or an article published after the review makes the report unavailable rather than falling back to older evidence.
 
+The Python mobile API contract suite exercises the synthetic approval-to-report path: without reviewed news the candidate does not qualify, discovery or an unapproved submission does not change that result, and a review independently approved and published at the registered cutoff is cited and allows the otherwise qualifying fixture to pass, and a review published after it cannot change the saved result. The API exposes evidence timing, not the operator’s notes or approval details. This test does not establish licensed live coverage.
+
 ## Redacted local preflight for one saved report
 
 On the server, with files the operator is authorized to read:

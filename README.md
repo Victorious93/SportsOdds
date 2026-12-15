@@ -1,52 +1,56 @@
-# SportsOddsAIPlus
+<div align="center">
 
-AI sports intelligence and player-statistics research, by Victorious. Independent Android-first application with a future web client. NBA, NFL and MLB. No wager placement, deposits, withdrawals or sportsbook account automation.
+<img src="docs/assets/sportsodds-logo.jpg" alt="SportsOdds logo: glass ball with neon V and arrow" width="360" />
 
-## Branding
+# SportsOdds
 
-Working project name: SportsOddsAIPlus. Proposed display name: SportsOdds AI Plus. Developer: Victorious. Trademark clearance remains pending; do not treat this working name as cleared for public release. Existing SportsOdds commercial usage requires review.
+**AI sports research with attributed evidence. Source-first preview, by Victorious.**
 
-## Product requirements
+No wagering. This project never places bets, moves money or touches sportsbook accounts.
 
-- Chatbot-first daily briefing: schedules, broadcast networks, individual player and team statistics, injuries, lineup changes, rest, workload, weather and attributed news.
-- Provider-neutral ingestion of authorized statistics and projection feeds, including PrizePicks and Dabble where access permits.
-- Historical research: NBA, NFL and MLB up to 15 recent current-season games (owner decision 2026-12-05; MLB previously 35). Full-season aggregates separate. Distinguish team matchups from individual opponents and pitcher starts from relief appearances.
-- Precision Engine: 2- or 3-item research comparisons, prioritize 2; minimum 13/15 historical hits, prefer 14/15, identical for NBA, NFL and MLB. No cherry-picked windows, incomplete samples, stale lines or forced combinations. Require injury, availability, matchup, news and correlation checks. Historical frequency is not a calibrated probability.
-- Watchlists, material-change alerts, deterministic calculations, chronological backtesting and immutable evaluation records.
-- Free-first provider budget; no automatic upgrades or paid overages; no credentials in git or client binaries.
+<p>
+  <img src="https://img.shields.io/badge/Status-Source--first%20preview-00E5FF?style=flat-square&labelColor=0B0F1A" alt="Status: Source-first preview" />
+  <img src="https://img.shields.io/badge/Leagues-NBA%20/%20NFL%20/%20MLB-00E5FF?style=flat-square&labelColor=0B0F1A" alt="Leagues: NBA / NFL / MLB" />
+  <a href="https://victorious-framework.pages.dev"><img src="https://img.shields.io/badge/Fleet-Victorious_Framework-FF2BD6?style=flat-square&labelColor=0B0F1A" alt="Victorious Framework fleet" /></a>
+</p>
 
-## Architecture
+</div>
 
-Kotlin/Jetpack Compose Android client; Python/FastAPI backend; PostgreSQL; optional Valkey and background workers; provider adapters; deterministic sport-specific analytics; tool-enabled chatbot with attributed evidence.
+## What it is
 
-## External data provider targets
+SportsOdds (working project name **SportsOddsAIPlus**) is an Android-first research app and Python backend for sports statistics. It is built to answer questions from **saved, attributed evidence**, not from guesses. It covers NBA, NFL and MLB. It has **no wager placement, deposits, withdrawals or sportsbook account automation**.
 
-BALLDONTLIE, The Odds API, OpticOdds, SportsDataIO, Sportradar, PreciseAPI, RotoWire, BALLDONTLIE Lab, Brave Search, OpenWeather, Open-Meteo, Firebase, official league sources and candidate open datasets. Free access, historical coverage and redistribution rights are not guaranteed.
+[Certain] Trademark clearance for the working name is still pending. Do not treat it as cleared for public release.
 
-## AI Control Center and optional fleet connectivity
-
-Support named AI provider profiles for OpenAI, Anthropic, Google Gemini, configurable OpenAI-compatible gateways, Ollama, llama.cpp and VictorLinux-hosted inference. Additional providers such as xAI, Mistral and OpenRouter may be implemented through documented adapters. Discover models where supported; manual model ID otherwise. Capability detection, streaming, cancellation, bounded tool calls, explicit usage limits, diagnostics and opt-in fallback. Cloud off by default; free-first fail closed when quota/cost cannot be verified. Never pass provider keys between apps. Keep server-side secrets encrypted and Android pairing credentials in Keystore.
-
-- [droidcommand-AI](https://github.com/Victorious93/droidcommand-AI): optional research/status and briefing connector. SportsOddsAIPlus remains an independent EXTERNAL_NODE; no mandatory companion dependency, root, shell or unrestricted device execution. Follow the existing [companion protocol](https://github.com/Victorious93/droidcommand-AI/blob/main/COMPANION_PROTOCOL.md) external-node rules; implement versioned paired Messenger transport only after agreement on actual contract and both-side tests.
-- [VictorBots](https://github.com/Victorious93/VictorBots): optional specialized sports research bots and read-only evidence retrieval through an allow-listed PC runner/MCP bridge. VictorBots owns its bot profiles and conversations; SportsOddsAIPlus owns statistical evidence and calculation. No implicit sharing of memories or API secrets. No claim that SportsOddsAIPlus-specific integration already exists.
-- [VictorLinux](https://github.com/Victorious93/VictorLinux): optional local inference and backend hosting; not a prerequisite.
-
-All fleet integrations default off, require explicit pairing, scoped permissions and revocation. Verify caller package and signing certificate for local IPC, authenticated TLS for remote transport; use timeouts, request IDs, bounded payloads, redacted audit logs and capability negotiation. Treat external data and bot text as untrusted. No wagering operations exposed.
-
-## Original design and contribution workflow
-
-See [product blueprint](docs/PRODUCT_BLUEPRINT.md) for the original evidence-first research notebook, expanded features, scope and roadmap. Every change must use a feature branch and PR; merge only when all required CI checks succeed on the latest head.
-
-## Implementation status
+## Status (what exists today)
 
 | Area | Current evidence |
 | --- | --- |
-| Research engine | Python tests cover point-in-time NBA, NFL and MLB-starts reports using synthetic inputs, independent coverage manifests, and audited stat and news imports. The 15 eligible games / 13 hits rule and stale or incomplete evidence refusals are covered. These fixtures do not establish live coverage. |
-| Stored research API | [Single-owner FastAPI preview](docs/MOBILE_READINESS.md) serves saved schedules and [registered reports](docs/MOBILE_RESEARCH_API.md). The index lists registrations, not qualifications; a report detail evaluates stored evidence at the declared cutoff. No public API, player-selection endpoint, or live verification. |
-| Android | [Kotlin/Compose source preview](android/README.md) for the slate, synthetic demo and stored-report notebook. No Android compilation, APK, or device verification. |
-| Providers | Approved saved inputs can be imported offline. [GDELT](docs/GDELT_NEWS.md) provides discovery leads only; a separate audited review is required for news evidence. Live credentials, independently verified participation coverage, and authorization for production feeds remain open. |
+| Research engine | Python tests cover point-in-time NBA, NFL and MLB-starts reports using synthetic inputs, independent coverage manifests, and audited stat and news imports. The 15 eligible games / 13 hits rule and stale or incomplete evidence refusals are covered. These fixtures do not prove live coverage. |
+| Stored research API | A single-owner FastAPI preview serves saved schedules and [registered reports](docs/MOBILE_RESEARCH_API.md) ([readiness](docs/MOBILE_READINESS.md)). The index lists registrations, not qualifications; a report detail evaluates stored evidence at the declared cutoff. No public API, no player-selection endpoint, no live verification. |
+| Research chat | An opt-in, owner-only chat over **stored evidence only** ([docs/RESEARCH_CHAT.md](docs/RESEARCH_CHAT.md)). A fixed read-only tool set reads saved schedules and reports, fixed formatters write the displayed claims (not the model), and every answer carries citations. A request about wagering is refused. The Android saved-chat screen is connected in source. |
+| Research store | SQLite store with append-only rules. A PostgreSQL schema is the first step of the port ([docs/POSTGRES.md](docs/POSTGRES.md)); the store itself still runs on SQLite. |
+| Android | A [Kotlin/Compose source preview](android/README.md) for the slate, a synthetic demo, stored reports and saved chat. **Not compiled, no APK, not tried on a device.** |
+| Providers | Approved saved inputs can be imported offline. GDELT gives discovery leads only. Live credentials, verified participation coverage and production feed rights are still open. |
 
-See [Android source and release readiness](docs/MOBILE_READINESS.md#remaining-gates) for what must be completed before the owner can authorize the first build. The chatbot, notebook sync, multi-user authorization and production integrations are not finished. The Python research core remains dependency-free; the FastAPI preview and optional dataframe validation use separate dependencies.
+[Certain] There are no releases and no downloads. Not finished: live provider feeds, notebook sync, multi-user authorization, and the first Android build (see the [remaining gates](docs/MOBILE_READINESS.md#remaining-gates)).
+
+## Design goals
+
+These are goals from the [product blueprint](docs/PRODUCT_BLUEPRINT.md), not shipped features:
+
+- A chatbot-first daily briefing: schedules, networks, player and team statistics, injuries, rest, weather and attributed news.
+- Historical research over up to 15 recent current-season games for NBA, NFL and MLB, with full-season numbers kept separate.
+- A **Precision Engine** for 2- or 3-item research comparisons: at least 13 of 15 historical hits, no cherry-picked windows, no incomplete samples or stale lines. Historical frequency is not a calibrated probability.
+- Watchlists, change alerts, deterministic calculations, chronological backtests and immutable evaluation records.
+- A free-first provider budget with no automatic upgrades or paid overages, and no credentials in git or in client binaries.
+- An AI Control Center with named provider profiles (cloud gateways, Ollama, llama.cpp, or VictorLinux-hosted inference).
+
+## How it is built
+
+Kotlin and Jetpack Compose Android client; Python and FastAPI backend; SQLite today with PostgreSQL planned; deterministic sport-specific analytics in `sportsodds/`; a tool-limited chatbot gateway. Code map: [ARCHITECTURE.md](ARCHITECTURE.md). Agent rules: [AGENTS.md](AGENTS.md).
+
+## Run the checks
 
 ```sh
 python -m unittest discover -s tests -v
@@ -54,4 +58,24 @@ python -m unittest discover -s tests -v
 python -m unittest discover -s api_tests -v
 ```
 
-CI also runs the optional Pandera validation suite. These are Python checks, not an Android build.
+[Certain] CI (`ci.yml`, Python 3.12) runs the research core tests, the mobile API tests, the dataframe validation tests, and the PostgreSQL schema checks (`pg_tests`). These are Python checks, **not an Android build**. The research core itself needs no extra packages.
+
+## Optional fleet connectivity
+
+All connections are off by default and need explicit pairing and scoped permissions. SportsOdds stays independent and runs without any of them.
+
+- [droidcommand-AI](https://github.com/Victorious93/droidcommand-AI): optional research and briefing connector.
+- [VictorBots](https://github.com/Victorious93/VictorBots): optional research bots with read-only evidence retrieval. No claim that this integration exists yet.
+- [VictorLinux](https://github.com/Victorious93/VictorLinux): optional local inference and backend hosting.
+
+## Data sources
+
+Target providers include BALLDONTLIE, The Odds API, SportsDataIO, Sportradar and official league sources. Free access, history and redistribution rights are **not guaranteed**.
+
+## License
+
+[Certain] No license file is in this repo. All rights reserved by the owner for now.
+
+## Part of the Victorious fleet
+
+Built by Victorious (Don Victor, Team Victorious). See the [fleet roster](https://github.com/Victorious93/victorious-fleet), live status in [fleet-manifest](https://github.com/Victorious93/fleet-manifest), and the [Victorious Framework site](https://victorious-framework.pages.dev).

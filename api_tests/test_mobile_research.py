@@ -18,6 +18,9 @@ from sportsodds.history import Sport
 from sportsodds.manifest_import import ManifestPublisher, PURPOSE
 from sportsodds.manifest_store import ManifestArchive
 from sportsodds.mobile_api import create_app
+from sportsodds.news_review_import import (
+    NewsReviewDenied, NewsReviewPublisher, PURPOSE as NEWS_PURPOSE, SOURCE_ID as NEWS_SOURCE_ID,
+)
 from sportsodds.session_policy import Session
 from sportsodds.stored_research_preflight import main as preflight
 from sportsodds.store import Store
@@ -53,7 +56,7 @@ class MobileResearchTest(TestCase):
     def publish(self):
         self.catalog.write_text(json.dumps({"version": 1, "reports": {"target": self.report}}))
 
-    def seed(self):
+    def seed(self, *, include_news=True):
         store = Store(self.db)
         try:
             sport, cutoff = Sport.NBA, self.cutoff
@@ -74,8 +77,9 @@ class MobileResearchTest(TestCase):
             store.record_availability("fixture", "fixture:injury", at,
                                       [("p", "target", "available", None)])
             store.record_participations("fixture", "fixture:matchup", at, [("p", "target", "a")])
-            store.record_news("fixture", "fixture:news", at, ["p"], [],
-                              reviewed_empty={"p": "Synthetic review."})
+            if include_news:
+                store.record_news("fixture", "fixture:news", at, ["p"], [],
+                                  reviewed_empty={"p": "Synthetic review."})
             store.record_lines("fixture", "fixture:line", at,
                                [("p", "target", "metric", Decimal("5.0"))])
         finally:
@@ -289,6 +293,70 @@ class MobileResearchTest(TestCase):
         response = self.response()
         self.assertEqual(response.status_code, 503, response.text)
         self.assertNotIn("fixture:corrupt-review", response.text)
+        self.assertNotIn("qualified_at_cutoff", response.text)
+        self.assertEqual(self.db.read_bytes(), before)
+
+    def test_imported_article_under_no_news_grant_cannot_qualify_or_be_cited(self):
+        self.publish_through_admission()
+        self.select_archive()
+        self.assertEqual(self.response().json()["status"], "qualified_at_cutoff")
+        stamp = (self.cutoff - timedelta(minutes=1)).isoformat(timespec="microseconds")
+        headline = "Synthetic article outside the no-news scope"
+        url = "https://example.test/unapproved-article"
+        with contextlib.closing(Store(self.db)) as store, store._tx():
+            fetch_id = store.db.execute(
+                "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
+                (NEWS_SOURCE_ID, "fixture:unapproved-article", stamp),
+            ).lastrowid
+            store.db.execute(
+                "INSERT INTO news_checks (player_id, fetch_id, reviewed_at) VALUES (?, ?, ?)",
+                ("p", fetch_id, stamp),
+            )
+            store.db.execute(
+                "INSERT INTO news_items (player_id, headline, url, published_at, fetch_id) "
+                "VALUES (?, ?, ?, ?, ?)", ("p", headline, url, stamp, fetch_id),
+            )
+        before = self.db.read_bytes()
+        app = create_app(self.db, "a" * 43, clock=self.now, research_catalog=self.catalog,
+                         research_archive=self.archive, research_chat_enabled=True)
+        with TestClient(app) as client:
+            detail = client.get(self.url, headers=self.headers)
+            chat = client.post("/v1/research-chat", headers=self.headers,
+                               json={"question": "report for target"})
+        with self.subTest(surface="detail"):
+            self.assertEqual(detail.status_code, 503, detail.text)
+            self.assertEqual(detail.headers["Cache-Control"], "no-store")
+            self.assertNotIn("qualified_at_cutoff", detail.text)
+        with self.subTest(surface="chat"):
+            self.assertEqual(chat.status_code, 200, chat.text)
+            self.assertEqual(chat.headers["Cache-Control"], "no-store")
+            self.assertFalse(chat.json()["grounded"])
+            self.assertEqual(chat.json()["citations"], [])
+        for response in (detail, chat):
+            self.assertNotIn(headline, response.text)
+            self.assertNotIn(url, response.text)
+        self.assertEqual(self.db.read_bytes(), before)
+
+    def test_imported_gdelt_discovery_cannot_be_read_as_verified_news(self):
+        self.publish_through_admission()
+        self.select_archive()
+        self.assertEqual(self.response().json()["status"], "qualified_at_cutoff")
+        stamp = (self.cutoff - timedelta(minutes=1)).isoformat(timespec="microseconds")
+        # Emulate an older imported database which misclassified discovery.
+        with contextlib.closing(Store(self.db)) as store, store._tx():
+            fetch_id = store.db.execute(
+                "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
+                ("gdelt-discovery", "fixture:misclassified-discovery", stamp),
+            ).lastrowid
+            store.db.execute(
+                "INSERT INTO news_checks (player_id, fetch_id, empty_review_note, reviewed_at) "
+                "VALUES (?, ?, ?, ?)", ("p", fetch_id, "Synthetic archived discovery note.", stamp),
+            )
+        before = self.db.read_bytes()
+        response = self.response()
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertNotIn("misclassified-discovery", response.text)
         self.assertNotIn("qualified_at_cutoff", response.text)
         self.assertEqual(self.db.read_bytes(), before)
 
@@ -759,6 +827,87 @@ class MobileResearchTest(TestCase):
         self.assertNotIn("synthetic", r.text)
         self.assertEqual((self.db.read_bytes(), self.archive.read_bytes()), before)
         self.assertEqual(self.client.get(self.url).status_code, 401)
+
+    def test_mobile_report_uses_only_admitted_news_known_by_the_registered_cutoff(self):
+        # Use a clean database with no pre-seeded reviewed news. The shared
+        # fixture otherwise already qualifies, masking a fail-open admission.
+        self.db = self.db.with_name("no-reviewed-news.sqlite")
+        self.events.clear()
+        self.seed(include_news=False)
+        self.publish_through_admission()
+        self.select_archive()
+        original = self.response()
+        self.assertEqual(original.status_code, 200, original.text)
+        original_report = original.json()
+        self.assertEqual(original_report["status"], "not_qualified_at_cutoff")
+        self.assertIsNone(original_report["qualification"]["tier"])
+        self.assertEqual(original_report["evidence_freshness"]["news"], "missing")
+
+        note = "Private operator observation, never an API citation."
+        reviewed = self.cutoff - timedelta(minutes=2)
+
+        def publish_review(store, name, known, *, approve=True):
+            body = json.dumps({
+                "version": 1, "reviewed_at": reviewed.isoformat(),
+                "players": {"p": f"{note} {name}"},
+            }).encode()
+            admission = ArtifactAdmission(store, clock=lambda: known)
+            grant = ArtifactGrant(
+                name, "owner", "fixture", NEWS_SOURCE_ID, "r1", name, NEWS_PURPOSE,
+                sha256(body).hexdigest(), len(body), "synthetic", "private-review-ref",
+                "fixture-reviewer", reviewed, reviewed, reviewed,
+                self.cutoff + timedelta(days=1), True,
+            )
+            if approve:
+                admission.approve(grant)
+            return NewsReviewPublisher(admission, tenant_id="owner").publish("fixture", name, body)
+
+        store = Store(self.db)
+        try:
+            # A completed search without an independent review is not evidence.
+            store.record_news("gdelt-discovery", "fixture:discovery", self.cutoff, ["p"], [])
+        finally:
+            store.close()
+        self.assertEqual(self.response().json(), original_report)
+
+        store = Store(self.db)
+        try:
+            with self.assertRaises(NewsReviewDenied):
+                publish_review(store, "timely-review", self.cutoff, approve=False)
+        finally:
+            store.close()
+        self.assertEqual(self.response().json(), original_report)
+
+        store = Store(self.db)
+        try:
+            timely = publish_review(store, "timely-review", self.cutoff)
+        finally:
+            store.close()
+
+        before = (self.db.read_bytes(), self.archive.read_bytes())
+        reply = self.response()
+        self.assertEqual(reply.status_code, 200, reply.text)
+        report = reply.json()
+        evidence = report["provenance"]
+        self.assertEqual(report["evidence_freshness"]["news"], "within_window")
+        self.assertEqual(evidence["news_check_fetch_id"], timely.fetch_id)
+        self.assertEqual(evidence["news_check_known_at"], self.cutoff.isoformat())
+        self.assertEqual(evidence["context_checked_at"]["news"], reviewed.isoformat())
+        self.assertEqual(report["status"], "qualified_at_cutoff")
+        self.assertEqual(report["qualification"], {"hits": 13, "window": 15, "tier": "minimum"})
+        self.assertNotEqual(report["report_revision"], original_report["report_revision"])
+        self.assertFalse(report["live_verified"])
+        for private in (note, "private-review-ref", "timely-review", "late-review"):
+            self.assertNotIn(private, reply.text)
+        self.assertEqual((self.db.read_bytes(), self.archive.read_bytes()), before)
+
+        store = Store(self.db)
+        try:
+            late = publish_review(store, "late-review", self.cutoff + timedelta(microseconds=1))
+        finally:
+            store.close()
+        self.assertGreater(late.fetch_id, timely.fetch_id)
+        self.assertEqual(self.response().json(), report)
 
     def call_preflight(self, game="target"):
         output = io.StringIO()
