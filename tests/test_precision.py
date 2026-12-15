@@ -1,6 +1,8 @@
 import unittest
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from sportsodds.history import Observation, Sport, summarize
 from sportsodds.precision import (Candidate, Direction, Tier, build_comparison,
@@ -74,6 +76,32 @@ class QualifyTests(unittest.TestCase):
             self.assertIn(f"{missing} check missing or stale", q.reasons)
         stale = {c: NOW - timedelta(hours=3) for c in REQUIRED_CHECKS}
         self.assertFalse(qualify(cand("a", hits_pattern(15), checks=stale), NOW).qualified)
+
+    def test_future_news_in_second_repeated_hour_cannot_qualify(self):
+        zone = ZoneInfo("America/New_York")
+        cutoff = datetime(2026, 11, 1, 1, 50, tzinfo=zone, fold=0)
+        news = datetime(2026, 11, 1, 1, 45, tzinfo=zone, fold=1)
+        candidate = replace(cand("a", hits_pattern(15)), line_observed_at=cutoff,
+                            checks_verified_at={c: news if c == "news" else cutoff
+                                                for c in REQUIRED_CHECKS})
+        self.assertEqual(qualify(candidate, cutoff).reasons, ("news check missing or stale",))
+
+    def test_stale_news_in_first_repeated_hour_uses_elapsed_time(self):
+        zone = ZoneInfo("America/New_York")
+        cutoff = datetime(2026, 11, 1, 1, 45, tzinfo=zone, fold=1)
+        news = datetime(2026, 11, 1, 0, 30, tzinfo=zone)
+        candidate = replace(cand("a", hits_pattern(15)), line_observed_at=cutoff,
+                            checks_verified_at={c: news if c == "news" else cutoff
+                                                for c in REQUIRED_CHECKS})
+        self.assertEqual(qualify(candidate, cutoff).reasons, ("news check missing or stale",))
+
+    def test_fresh_line_stays_fresh_when_wall_clock_moves_backward(self):
+        zone = ZoneInfo("America/New_York")
+        cutoff = datetime(2026, 11, 1, 1, 10, tzinfo=zone, fold=1)
+        line = datetime(2026, 11, 1, 1, 50, tzinfo=zone, fold=0)
+        candidate = replace(cand("a", hits_pattern(15)), line_observed_at=line,
+                            checks_verified_at={c: cutoff for c in REQUIRED_CHECKS})
+        self.assertTrue(qualify(candidate, cutoff).qualified)
 
     def test_naive_cutoff_rejected(self):
         with self.assertRaises(ValueError):

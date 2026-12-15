@@ -9,14 +9,14 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
-from .history import Observation, Sport, summarize
+from .history import Observation, Sport, observation_order_key, summarize
 from .precision import BASE_MINIMUM, BASE_WINDOW, Direction
 
 
 def _window(sport: Sport, observations: list[Observation], line: Decimal,
             as_of: datetime) -> list[Observation]:
     summarize(sport, observations, line, as_of)  # same validation as the core
-    ordered = sorted(observations, key=lambda r: (r.played_at, r.game_id), reverse=True)
+    ordered = sorted(observations, key=observation_order_key, reverse=True)
     return ordered[:BASE_WINDOW]
 
 
