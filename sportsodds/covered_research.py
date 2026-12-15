@@ -11,7 +11,8 @@ import json
 from .context import ContextEvidence, context_checks
 from .eligibility import CoverageManifest, CoveredWindow, MetricEvidence, Scope, assemble_window
 from .history import Observation, Sport, WindowSummary, summarize
-from .precision import Candidate, Direction, Qualification, qualify
+from .precision import (Candidate, Direction, MAX_LINE_AGE, Qualification,
+                        evidence_age_status, qualify)
 from .store import Store
 from .trends import trend_flags
 
@@ -113,9 +114,13 @@ def covered_research(store: Store, player_id: str, game_id: str, metric: str,
         if line_row is None:
             reasons.append("no line known")
         else:
-            line,observed_at,line_fetch=line_row
+            candidate_line,observed_at,line_fetch=line_row
             fetch_ids.add(line_fetch)
-            if coverage.complete:
+            if evidence_age_status(observed_at, as_of, MAX_LINE_AGE) != "within_window":
+                reasons.append("stale or future line")
+            else:
+                line=candidate_line
+            if line is not None and coverage.complete:
                 windows=coverage.summaries(sport,line,as_of)
                 cand=Candidate(f"{player_id}:{game_id}:{metric}:{direction.value}",sport,
                                game_id,player_id,direction,windows,observed_at,
