@@ -11,7 +11,7 @@ trend flags in ``FAILING_TREND_FLAGS`` (see trends.py) fail qualification.
 A candidate whose trend flags were not computed fails closed.
 """
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 
 from .history import Sport, WindowSummary
@@ -97,7 +97,11 @@ def evidence_age_status(observed_at: datetime | None, as_of: datetime, max_age: 
     """Describe the timestamp check only, never an overall qualification."""
     if observed_at is None:
         return "missing"
-    return "within_window" if timedelta(0) <= as_of - observed_at <= max_age else "outside_window"
+    if observed_at.utcoffset() is None or as_of.utcoffset() is None:
+        raise ValueError("timezone-aware evidence and cutoff required")
+    # Subtraction with a shared ZoneInfo ignores fold. Measure elapsed UTC time.
+    age = as_of.astimezone(timezone.utc) - observed_at.astimezone(timezone.utc)
+    return "within_window" if timedelta(0) <= age <= max_age else "outside_window"
 
 
 def qualify(candidate: Candidate, as_of: datetime,

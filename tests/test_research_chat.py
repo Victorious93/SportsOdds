@@ -183,6 +183,39 @@ class DeterministicChatTests(unittest.TestCase):
         self.assertIsNone(self.readers.schedule_calls[0][2])
         self.assertIn("Not a live feed", answer.text)
 
+    def test_multiple_schedule_dates_ask_for_one_day_before_reading(self):
+        for question in ("NBA games yesterday and today", "NBA games today or 2026-03-08",
+                         "NBA games 2026-03-08 and 2026-03-09"):
+            with self.subTest(question=question):
+                answer = self.chat.ask(question)
+                self.assertFalse(answer.grounded)
+                self.assertEqual(answer.tool_calls, 0)
+                self.assertEqual(answer.citations, ())
+                self.assertIn("one day", answer.text)
+        self.assertEqual(self.readers.schedule_calls, [])
+
+    def test_unsupported_schedule_days_do_not_default_to_today_or_return_a_partial_day(self):
+        for question in ("NBA games Friday", "NFL games this weekend", "MLB schedule next week",
+                         "NBA games 03/08", "NBA games today through next Friday"):
+            with self.subTest(question=question):
+                answer = self.chat.ask(question)
+                self.assertFalse(answer.grounded)
+                self.assertEqual(answer.tool_calls, 0)
+                self.assertEqual(answer.citations, ())
+                self.assertIn("YYYY-MM-DD", answer.text)
+        self.assertEqual(self.readers.schedule_calls, [])
+
+    def test_no_named_day_still_uses_the_default_calendar_day(self):
+        answer = self.chat.ask("NBA games")
+        self.assertTrue(answer.grounded)
+        self.assertEqual(answer.citations[0].day, "2026-03-08")
+
+    def test_repeated_same_schedule_date_is_one_selection(self):
+        answer = self.chat.ask("NBA games on 2026-03-08; show the 2026-03-08 slate")
+        self.assertTrue(answer.grounded)
+        self.assertEqual(answer.tool_calls, 1)
+        self.assertEqual(answer.citations[0].day, "2026-03-08")
+
     def test_empty_day_does_not_claim_no_games(self):
         answer = self.chat.ask("NFL schedule for tomorrow")
         self.assertIn("doesn't mean none are scheduled", answer.text)

@@ -2,6 +2,7 @@ import unittest
 from dataclasses import replace
 from datetime import datetime,timedelta,timezone
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 from sportsodds.eligibility import (Eligibility,Scope,Event,CoverageManifest,MetricEvidence,assemble_window)
 from sportsodds.history import Observation,Sport
 NOW=datetime(2026,12,5,tzinfo=timezone.utc)
@@ -25,6 +26,37 @@ class EligibilityTests(unittest.TestCase):
             self.assertEqual(w.expected_game_ids,tuple(f"g{i:02}" for i in range(1,16)))
             self.assertEqual(w.observations[0].value,Decimal(0))
             self.assertEqual(w.summaries(sport,Decimal(5),NOW)[15].observed,15)
+
+    def test_event_observed_after_verification_is_refused_during_repeated_hour(self):
+        ny = ZoneInfo("America/New_York")
+        m, _ = self.fixture()
+        verified = datetime(2026, 11, 1, 1, 45, tzinfo=ny, fold=0)
+        late = datetime(2026, 11, 1, 1, 15, tzinfo=ny, fold=1)
+        event = replace(m.events[0], scheduled_at=datetime(2026, 10, 31, tzinfo=ny), known_at=late)
+        with self.assertRaises(ValueError):
+            assemble_window(replace(m, verified_at=verified, events=(event,)), "metric", ())
+
+    def test_newest_window_uses_actual_order_in_repeated_hour(self):
+        ny = ZoneInfo("America/New_York")
+        m, _ = self.fixture()
+        first = datetime(2026, 11, 1, 1, 50, tzinfo=ny, fold=0)
+        second = datetime(2026, 11, 1, 1, 10, tzinfo=ny, fold=1)
+        older = replace(m.events[14], scheduled_at=first, known_at=NOW)
+        newer = replace(m.events[15], scheduled_at=second, known_at=NOW)
+        result = assemble_window(replace(m, events=m.events[:14] + (older, newer)), "metric", ())
+        self.assertTrue(result.eligibility_complete)
+        self.assertIn(newer.game_id, result.expected_game_ids)
+        self.assertNotIn(older.game_id, result.expected_game_ids)
+
+    def test_metric_timestamp_must_match_actual_event_instant(self):
+        ny = ZoneInfo("America/New_York")
+        m, v = self.fixture()
+        first = datetime(2026, 11, 1, 1, 10, tzinfo=ny, fold=0)
+        second = first.replace(fold=1)
+        event = replace(m.events[0], scheduled_at=first)
+        metric = replace(v[0], observation=replace(v[0].observation, played_at=second))
+        with self.assertRaises(ValueError):
+            assemble_window(replace(m, events=(event,)), "metric", (metric,))
 
     def test_missing_recent_does_not_backfill(self):
         m,v=self.fixture()

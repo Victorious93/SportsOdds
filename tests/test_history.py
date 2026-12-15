@@ -1,6 +1,7 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 from sportsodds.history import Sport, Observation, summarize
 from sportsodds.policy import ProviderBudget
 
@@ -32,6 +33,32 @@ class HistoryTests(unittest.TestCase):
                   [Observation("x",NOW-timedelta(days=1),Decimal("NaN"))]):
             with self.assertRaises(ValueError):
                 summarize(Sport.MLB,r,Decimal("1"),NOW)
+
+    def test_repeated_local_hour_accepts_earlier_instant(self):
+        eastern = ZoneInfo("America/New_York")
+        prior = datetime(2026, 11, 1, 1, 50, tzinfo=eastern, fold=0)
+        cutoff = datetime(2026, 11, 1, 1, 10, tzinfo=eastern, fold=1)
+        result = summarize(Sport.NBA, [Observation("prior", prior, Decimal(2))],
+                           Decimal(1), cutoff)
+        self.assertEqual(result[5].above, 1)
+
+    def test_repeated_local_hour_rejects_a_future_instant(self):
+        eastern = ZoneInfo("America/New_York")
+        future = datetime(2026, 11, 1, 1, 10, tzinfo=eastern, fold=1)
+        cutoff = datetime(2026, 11, 1, 1, 50, tzinfo=eastern, fold=0)
+        with self.assertRaisesRegex(ValueError, "future observation"):
+            summarize(Sport.NFL, [Observation("future", future, Decimal(2))],
+                      Decimal(1), cutoff)
+
+    def test_repeated_local_hour_orders_window_by_actual_time(self):
+        eastern = ZoneInfo("America/New_York")
+        morning = datetime(2026, 11, 1, 1, 0, tzinfo=eastern)
+        early = [Observation(f"early{i}", morning.replace(minute=50+i), Decimal(0))
+                 for i in range(5)]
+        late = Observation("late", morning.replace(minute=5, fold=1), Decimal(2))
+        cutoff = morning.replace(hour=2)
+        actual = summarize(Sport.MLB, [late, *early], Decimal(1), cutoff)[5]
+        self.assertEqual((actual.above, actual.below), (1, 4))
 
     def test_order(self):
         self.assertEqual(summarize(Sport.MLB,rows(40),Decimal("1"),NOW),

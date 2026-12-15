@@ -30,7 +30,7 @@ If an authorized environment already captured a response, inspect the links with
 python -m sportsodds.gdelt_news ./doc-response.json --retrieved-at '<actual-acquisition-time-with-offset>'
 ```
 
-Use the capture time recorded at download, not the time the preview is run. The command reads at most 256 KiB plus one byte, prints only attributable discovery metadata, and exits nonzero without JSON on invalid input. It does not fetch anything, create a news check, or write to the database.
+Use the capture time recorded at download, not the time the preview is run. Enter a full ISO 8601 timestamp with seconds and a UTC offset (or Z); fractional seconds must fit exactly in six digits or fewer. The command accepts only a regular saved UTF-8 JSON file without duplicate fields, reads at most 256 KiB plus one byte, prints only attributable discovery metadata, and exits nonzero without JSON on invalid input. It does not fetch anything, create a news check, or write to the database.
 
 ## Qualification boundary
 
@@ -41,6 +41,12 @@ ingestion caller that has completed an independent review can record reviewed
 items or an explicit, player-scoped no-material-news review with a short audit
 note and source reference. This is a storage boundary, not a new intake route:
 the GDELT adapter does not have permission to create either kind of evidence.
+
+The reserved `gdelt-discovery` source can only represent an empty audit marker
+with no article, review note or review time. No DOC response is stored. If a
+restored snapshot mislabels a selected review as coming from that discovery
+source, strict replay refuses the report instead of citing it or substituting
+an older review.
 
 ### Publish an independent review offline
 
@@ -60,6 +66,7 @@ offset; fractional seconds, if supplied, must have one to six digits.
 Timestamps are refused rather than rounded into an approved window. No headlines,
 links or external publisher material are permitted in this input. The search
 itself must not be substituted for independent review. Publication requires the grant and operator session to remain active at the write. A prior admission audit records permission to inspect the bytes, not permission to publish after consent is withdrawn. The publication time
-controls visibility; the earlier review time controls freshness. An identical
-payload cannot be recorded again under a different grant. Mobile replay shows
+controls visibility; the earlier review time controls freshness. A stored
+operator review without its explicit review timestamp is rejected rather than
+treated as fresh at publication. An identical payload cannot be recorded again under a different grant. Mobile replay shows
 only the selected numeric check reference and time, never the review notes.

@@ -1,6 +1,7 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
+from zoneinfo import ZoneInfo
 
 from sportsodds.history import Observation, Sport
 from sportsodds.precision import Direction
@@ -16,6 +17,18 @@ def obs(values):
 
 
 class MarginTests(unittest.TestCase):
+    def test_margin_window_matches_utc_history_at_repeated_hour(self):
+        eastern = ZoneInfo("America/New_York")
+        first_hour = datetime(2026, 11, 1, 1, 0, tzinfo=eastern)
+        old = [Observation(f"early{i}", first_hour.replace(minute=30+i), D("5"))
+               for i in range(15)]
+        later = [Observation(f"late{i}", first_hour.replace(minute=i, fold=1), D("0"))
+                 for i in range(2)]
+        cutoff = first_hour.replace(hour=2)
+        result = margin_profile(Sport.NBA, old + later, D("1"), cutoff)
+        self.assertTrue(result.complete)
+        self.assertEqual(result.min_margin, D("-1"))
+
     def test_profile_uses_only_latest_15(self):
         rows = obs([12] * 10 + [10] * 5 + [100] * 5)  # games 16-20 must be ignored
         p = margin_profile(Sport.NBA, rows, D("10.5"), NOW)
