@@ -18,20 +18,20 @@ the cutoff are left out and counted in a note rather than guessed.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 import re
 from typing import Any
 
-from .history import WINDOWS, Observation, Sport, summarize
-from .precision import Direction
+from .history import WINDOWS, Observation, Sport, observation_order_key, summarize
+from .precision import Direction, MAX_LINE_AGE, evidence_age_status
 from .store import Store
 
 H2H_LIMIT = 15
 SMALL_SAMPLE = 5
 MAX_PRIOR_SEASONS = 3
-NOTE = ("Descriptive counts from stored games. Not the research rule, a forecast or advice. "
-        "Missing values are never counted as hits or misses.")
+NOTE = ("Stored rows only; participation coverage is not verified. "
+        "Not a forecast or a qualified research result. Missing values are not hits or misses.")
 
 _YEAR = re.compile(r"\d{4}")
 _SPLIT_YEAR = re.compile(r"(\d{4})-(\d{2})")
@@ -54,7 +54,8 @@ class HitRate:
         return self.hits + self.misses + self.pushes
 
     @property
-    def complete(self) -> bool:
+    def window_filled(self) -> bool:
+        """All requested stored rows have values; this is not participation coverage."""
         short = self.requested is not None and self.games < self.requested
         return not short and self.missing == 0
 
@@ -69,21 +70,21 @@ class HitRate:
         if self.missing:
             parts.append(f"{self.missing} missing")
         if self.requested is not None and self.games < self.requested:
-            parts.append(f"only {self.games} of {self.requested} games played")
+            parts.append(f"only {self.games} of {self.requested} stored game rows")
         if self.counted and self.small_sample:
             parts.append("small sample")
         return ", ".join(parts)
 
     def to_dict(self) -> dict[str, Any]:
-        return {"label": self.label, "requested": self.requested, "games": self.games,
+        return {"label": self.label, "requested": self.requested, "stored_game_rows": self.games,
                 "hits": self.hits, "misses": self.misses, "pushes": self.pushes,
-                "missing": self.missing, "complete": self.complete,
+                "missing": self.missing,
                 "small_sample": self.small_sample, "game_ids": list(self.game_ids),
                 "text": self.text()}
 
 
 def _ordered(rows: list[Observation]) -> list[Observation]:
-    return sorted(rows, key=lambda row: (row.played_at, row.game_id), reverse=True)
+    return sorted(rows, key=observation_order_key, reverse=True)
 
 
 def _rate(label: str, requested: int | None, rows: list[Observation], line: Decimal,
@@ -101,9 +102,9 @@ def hit_rates(sport: Sport, history: list[Observation], line: Decimal, direction
               opponent: str | None = None) -> tuple[HitRate, ...]:
     """L windows and season from current-season ``history``; head-to-head from ``h2h``.
 
-    ``history`` must be one player's complete current-season sequence for one
-    metric (missing values included), as ``history.summarize`` requires. ``h2h``
-    is the set of past games against ``opponent``, from any covered season.
+    ``history`` contains one player's current-season rows for one metric, including
+    stored rows with missing values. ``h2h`` contains known opponent matches.
+    Neither input establishes whether every eligible appearance is present.
     """
     if not isinstance(direction, Direction):
         raise ValueError("direction must be a Direction")
@@ -157,6 +158,7 @@ class HitRateView:
                                  else self.line_observed_at.isoformat()),
             "opponent": self.opponent, "head_to_head_seasons": list(self.seasons),
             "rates": [rate.to_dict() for rate in self.rates], "notes": list(self.notes),
+            "participation_coverage_verified": False,
             "note": NOTE, "source_fetch_ids": list(self.source_fetch_ids),
         }
 
@@ -175,19 +177,25 @@ def stored_hit_rates(store: Store, player_id: str, game_id: str, metric: str,
     if game is None:
         raise ValueError(f"unknown game {game_id}")
     sport, season, start = game
-    if as_of >= start:
+    if as_of.astimezone(timezone.utc) >= start.astimezone(timezone.utc):
         raise ValueError("hit rates are pre-game only: as_of must be before the game starts")
+
+    line_row = store.latest_line(player_id, game_id, metric, as_of)
+    if line_row is None:
+        return HitRateView(player_id, game_id, metric, direction, as_of, sport, season, None,
+                           None, None, (), (), ("no line known",), ())
+    line, observed_at, line_fetch = line_row
+    # Compare actual instants even when a caller uses the repeated local DST hour.
+    if evidence_age_status(observed_at.astimezone(timezone.utc),
+                           as_of.astimezone(timezone.utc), MAX_LINE_AGE) != "within_window":
+        return HitRateView(player_id, game_id, metric, direction, as_of, sport, season, None,
+                           observed_at, None, (), (), ("stored line outside the freshness window",),
+                           (line_fetch,))
 
     pairs = store.observations(player_id, metric, season, as_of)
     history = [obs for obs, _ in pairs]
     fetch_ids = {fid for _, fid in pairs}
     notes: list[str] = []
-
-    line_row = store.latest_line(player_id, game_id, metric, as_of)
-    if line_row is None:
-        return HitRateView(player_id, game_id, metric, direction, as_of, sport, season, None,
-                           None, None, (), (), ("no line known",), tuple(sorted(fetch_ids)))
-    line, observed_at, line_fetch = line_row
     fetch_ids.add(line_fetch)
 
     target = store.game_context(player_id, [game_id], as_of).get(game_id)
@@ -210,7 +218,7 @@ def stored_hit_rates(store: Store, player_id: str, game_id: str, metric: str,
         unknown = sum(1 for obs, _ in candidates if obs.game_id not in context)
         meetings = [(obs, fid) for obs, fid in candidates
                     if obs.game_id in context and context[obs.game_id][1] == opponent]
-        meetings.sort(key=lambda pair: (pair[0].played_at, pair[0].game_id), reverse=True)
+        meetings.sort(key=lambda pair: observation_order_key(pair[0]), reverse=True)
         meetings = meetings[:H2H_LIMIT]
         h2h = [obs for obs, _ in meetings]
         fetch_ids.update(fid for _, fid in meetings)
