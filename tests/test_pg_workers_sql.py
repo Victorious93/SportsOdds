@@ -61,8 +61,17 @@ class WriteLockTests(unittest.TestCase):
         native = _FakeNative()
         db = _Connection(native, write_lock=42)
         db.execute("BEGIN IMMEDIATE")
-        self.assertEqual(native.sql, ["BEGIN", "SELECT pg_advisory_xact_lock(42)"])
+        self.assertEqual(native.sql, ["START TRANSACTION", "SELECT pg_advisory_xact_lock(42)"])
         self.assertTrue(db.in_transaction)
+
+    def test_pinned_reads_begin_a_read_only_snapshot(self):
+        native = _FakeNative()
+        db = _Connection(native, write_lock=7, pinned_reads=True)
+        db.execute("BEGIN")
+        db.execute("ROLLBACK")
+        db.execute("BEGIN IMMEDIATE")
+        self.assertEqual(native.sql, ["BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY", "ROLLBACK",
+                                      "START TRANSACTION", "SELECT pg_advisory_xact_lock(7)"])
 
     def test_no_lock_without_a_key(self):
         native = _FakeNative()
