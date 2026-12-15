@@ -84,12 +84,16 @@ class ManifestImportTests(unittest.TestCase):
             return result["claimed_window"]
 
         self.assertEqual(window(self.payload),
-                         {"status": "unambiguous_from_claims", "selected_candidate_count": 15})
+                         {"status": "unambiguous_from_claims", "selected_candidate_count": 15,
+                          "eligibility_reasons": []})
         self.assertEqual(window(self.payload | {"events": self.events[:-1]}),
-                         {"status": "withheld", "selected_candidate_count": 14})
-        self.assertEqual(window(self.payload | {"universe_complete": False})["status"], "withheld")
+                         {"status": "withheld", "selected_candidate_count": 14,
+                          "eligibility_reasons": ["fewer than 15 eligible games"]})
+        self.assertEqual(window(self.payload | {"universe_complete": False})["eligibility_reasons"],
+                         ["event universe not independently verified"])
         newest = self.events[0] | {"game_id": "unknown-new", "status": "unknown"}
-        self.assertEqual(window(self.payload | {"events": self.events + [newest]})["status"], "withheld")
+        self.assertEqual(window(self.payload | {"events": self.events + [newest]})["eligibility_reasons"],
+                         ["unknown eligibility or role in potential window"])
         older = CUTOFF - timedelta(days=16)
         old = newest | {"game_id": "unknown-old", "scheduled_at": older.isoformat(),
                         "known_at": (older + timedelta(hours=4)).isoformat()}
@@ -97,7 +101,31 @@ class ManifestImportTests(unittest.TestCase):
                          "unambiguous_from_claims")
         tied = self.events[-1] | {"game_id": "tied-game"}
         self.assertEqual(window(self.payload | {"events": self.events + [tied]}),
-                         {"status": "withheld", "selected_candidate_count": 14})
+                         {"status": "withheld", "selected_candidate_count": 14,
+                          "eligibility_reasons": ["ambiguous event order at 15-game boundary"]})
+
+    def test_preview_cli_only_outputs_fixed_reasons_for_withheld_window(self):
+        private_event = self.events[0] | {"status": "unknown", "reason": "opaque-private-note"}
+        payload = self.payload | {"universe_complete": False, "events": [private_event]}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fixture.json"
+            path.write_text(json.dumps(payload))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(checker.main(["--window", str(path)]), 0)
+        preview = json.loads(out.getvalue())
+        self.assertEqual(preview["status"], "shape_valid_not_approved")
+        self.assertEqual(preview["claimed_window"], {
+            "status": "withheld", "selected_candidate_count": 0, "eligibility_reasons": [
+                "event universe not independently verified",
+                "fewer than 15 eligible games",
+                "unknown eligibility or role in potential window",
+            ],
+        })
+        for private in ("opaque-private-note", "fixture:", "history-"):
+            self.assertNotIn(private, out.getvalue())
+        self.assertIsNone(self.archive.manifest_at("player", "2026", CUTOFF))
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM artifact_admission_audit").fetchone(), (0,))
 
     def test_post_acquisition_timestamp_must_not_round_into_the_grant(self):
         falsely_rounded = ACQUIRED.isoformat().replace("+00:00", ".0000009+00:00")

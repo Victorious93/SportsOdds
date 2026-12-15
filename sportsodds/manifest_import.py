@@ -94,6 +94,7 @@ def preview_coverage_manifest(body: bytes, *, include_window: bool = False) -> d
         result["claimed_window"] = {
             "status": "unambiguous_from_claims" if window.eligibility_complete else "withheld",
             "selected_candidate_count": len(window.expected_game_ids),
+            "eligibility_reasons": list(window.eligibility_reasons),
         }
     return result
 

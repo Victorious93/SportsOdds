@@ -136,17 +136,13 @@ private fun ScheduleScreen() {
         chatError = null
     }
 
-    fun clearSession() {
+    fun clearStoredData() {
         // Invalidate pending responses before cancellation can run their cleanup.
         listRevision += 1
         listJob?.cancel()
         finishListLoad()
         closeReport()
         clearChat()
-        origin = ""
-        token = ""
-        league = null
-        dayOffset = 0
         teamFilter = ""
         notebookQuery = ""
         slate = null
@@ -154,6 +150,30 @@ private fun ScheduleScreen() {
         reviewedVersions = emptyMap()
         showMarkedOnly = false
         error = null
+    }
+
+    fun clearSession() {
+        clearStoredData()
+        origin = ""
+        token = ""
+        league = null
+        dayOffset = 0
+    }
+
+    fun changeOrigin(input: String) {
+        val next = input.take(512)
+        if (next == origin) return
+        clearStoredData()
+        // A token entered for one origin must not silently travel to another.
+        token = ""
+        origin = next
+    }
+
+    fun changeToken(input: String) {
+        val next = input.take(128)
+        if (next == token) return
+        clearStoredData()
+        token = next
     }
 
     fun discardRejectedSession() {
@@ -333,23 +353,16 @@ private fun ScheduleScreen() {
                 }
                 item {
                     OutlinedTextField(
-                        value = origin, onValueChange = {
-                            origin = it.take(512); slate = null; notebook = null; teamFilter = ""
-                            clearChat()
-                            reviewedVersions = emptyMap(); showMarkedOnly = false; notebookQuery = ""; error = null
-                        },
+                        value = origin, onValueChange = { changeOrigin(it) },
                         modifier = Modifier.fillMaxWidth(), enabled = !busy,
                         label = { Text("HTTPS server origin") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        supportingText = { Text("Changing servers clears the token and loaded data.") },
                     )
                 }
                 item {
                     OutlinedTextField(
-                        value = token, onValueChange = {
-                            token = it.take(128); slate = null; notebook = null; teamFilter = ""
-                            clearChat()
-                            reviewedVersions = emptyMap(); showMarkedOnly = false; notebookQuery = ""; error = null
-                        },
+                        value = token, onValueChange = { changeToken(it) },
                         modifier = Modifier.fillMaxWidth(), enabled = !busy,
                         label = { Text("Mobile access token") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),

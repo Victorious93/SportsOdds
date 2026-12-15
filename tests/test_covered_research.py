@@ -2,6 +2,7 @@ import unittest
 from dataclasses import replace
 from datetime import datetime,timedelta,timezone
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 from sportsodds.covered_research import covered_research
 from sportsodds.eligibility import CoverageManifest,Event,Eligibility,Scope
 from sportsodds.history import Sport
@@ -11,17 +12,17 @@ from sportsodds.store import Store
 NOW=datetime(2026,12,5,tzinfo=timezone.utc)
 
 class CoveredResearchTests(unittest.TestCase):
-    def setup_case(self,sport=Sport.NBA,missing=None,low=(),scope=Scope.ALL):
+    def setup_case(self,sport=Sport.NBA,missing=None,low=(),scope=Scope.ALL,now=NOW):
         self.s=Store()
         self.addCleanup(self.s.close)
         s=self.s
         s.add_team("a",sport,"A")
         s.add_team("b",sport,"B")
         s.add_player("p",sport,"P")
-        s.add_game("target",sport,"2026",NOW+timedelta(hours=1),"a","b")
+        s.add_game("target",sport,"2026",now+timedelta(hours=1),"a","b")
         events=[]
         for i in range(1,18):
-            at=NOW-timedelta(days=i)
+            at=now-timedelta(days=i)
             gid=f"g{i:02}"
             s.add_game(gid,sport,"2026",at,"a","b")
             events.append(Event(gid,sport,"2026",at,Eligibility.ELIGIBLE,
@@ -29,16 +30,16 @@ class CoveredResearchTests(unittest.TestCase):
             if i!=missing:
                 s.record_fetch("fixture",f"stat:{i}",at+timedelta(hours=4),
                     [("p",gid,"metric",Decimal(0 if i in low else 10))])
-        s.record_availability("fixture","availability",NOW-timedelta(minutes=10),
+        s.record_availability("fixture","availability",now-timedelta(minutes=10),
                               [("p","target","available",None)])
-        s.record_participations("fixture","matchup",NOW-timedelta(minutes=10),
+        s.record_participations("fixture","matchup",now-timedelta(minutes=10),
                                 [("p","target","a")])
-        s.record_news("fixture", "news", NOW-timedelta(minutes=10), ["p"], [],
+        s.record_news("fixture", "news", now-timedelta(minutes=10), ["p"], [],
                       reviewed_empty={"p": "Synthetic review."})
-        s.record_lines("fixture","line",NOW-timedelta(minutes=5),
+        s.record_lines("fixture","line",now-timedelta(minutes=5),
                        [("p","target","metric",Decimal(5))])
-        return CoverageManifest("p",sport,"2026",scope,NOW,tuple(events),
-                                "fixture:universe",NOW,True)
+        return CoverageManifest("p",sport,"2026",scope,now,tuple(events),
+                                "fixture:universe",now,True)
 
     def run_case(self,m,scope=Scope.ALL):
         return covered_research(self.s,"p","target","metric",Direction.OVER,NOW,m,scope=scope)
@@ -77,6 +78,36 @@ class CoveredResearchTests(unittest.TestCase):
                     replace(m,scope=Scope.STARTS)):
             with self.assertRaises(ValueError):
                 self.run_case(bad)
+
+    def test_repeated_wall_time_cannot_match_a_different_manifest_cutoff(self):
+        zone = ZoneInfo("America/New_York")
+        earlier = datetime(2026, 11, 1, 1, 20, tzinfo=zone, fold=0)
+        later = earlier.replace(fold=1)
+        m = self.setup_case(now=earlier.astimezone(timezone.utc))
+        with self.assertRaisesRegex(ValueError, "manifest does not match"):
+            covered_research(self.s, "p", "target", "metric", Direction.OVER, earlier,
+                             replace(m, cutoff=later))
+
+    def test_same_cutoff_in_utc_and_repeated_local_hour_is_accepted(self):
+        at = datetime(2026, 11, 1, 1, 20, tzinfo=ZoneInfo("America/New_York"), fold=1)
+        m = self.setup_case(now=at.astimezone(timezone.utc))
+        result = covered_research(self.s, "p", "target", "metric", Direction.OVER, at, m)
+        self.assertTrue(result.coverage.complete)
+        self.assertTrue(result.qualification.qualified)
+
+    def test_manifest_event_matches_stored_game_by_utc_instant(self):
+        at = datetime(2026, 11, 1, 1, 20, tzinfo=ZoneInfo("America/New_York"), fold=1)
+        cutoff = at.astimezone(timezone.utc) + timedelta(days=1)
+        m = self.setup_case(now=cutoff)
+        for actual, matches in ((at, True), (at.replace(fold=0), False)):
+            with self.subTest(fold=actual.fold):
+                candidate = replace(m, events=(replace(m.events[0], scheduled_at=actual), *m.events[1:]))
+                if matches:
+                    result = covered_research(self.s, "p", "target", "metric", Direction.OVER, cutoff, candidate)
+                    self.assertTrue(result.coverage.complete)
+                else:
+                    with self.assertRaisesRegex(ValueError, "manifest event does not match"):
+                        covered_research(self.s, "p", "target", "metric", Direction.OVER, cutoff, candidate)
 
     def test_unlisted_stored_observation_is_conflict(self):
         m=self.setup_case()

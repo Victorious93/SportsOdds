@@ -47,6 +47,12 @@ def _manifest_fingerprint(manifest: CoverageManifest) -> str:
                            separators=(",", ":"), ensure_ascii=True)
     return sha256(canonical.encode("ascii")).hexdigest()
 
+def _utc_instant(value: datetime) -> datetime | None:
+    if not isinstance(value, datetime) or value.utcoffset() is None:
+        return None
+    return value.astimezone(timezone.utc)
+
+
 def covered_research(store: Store, player_id: str, game_id: str, metric: str,
                      direction: Direction, as_of: datetime, manifest: CoverageManifest,
                      *, scope: Scope = Scope.ALL) -> CoveredResearch:
@@ -60,15 +66,17 @@ def covered_research(store: Store, player_id: str, game_id: str, metric: str,
             or not isinstance(direction,Direction) or not isinstance(scope,Scope)
             or not isinstance(manifest,CoverageManifest)):
         raise ValueError("invalid research request")
+    cutoff_utc = as_of.astimezone(timezone.utc)
     with store._tx():
         game=store.game(game_id)
         if game is None:
             raise ValueError("unknown target game")
         sport,season,start=game
-        if as_of>=start:
+        start_utc = _utc_instant(start)
+        if start_utc is None or cutoff_utc >= start_utc:
             raise ValueError("research cutoff must precede target game")
         if (manifest.player_id!=player_id or manifest.sport is not sport
-                or manifest.season!=season or manifest.cutoff!=as_of
+                or manifest.season!=season or _utc_instant(manifest.cutoff) != cutoff_utc
                 or manifest.scope is not scope
                 or (scope is not Scope.ALL and sport is not Sport.MLB)):
             raise ValueError("manifest does not match research request")
@@ -77,7 +85,10 @@ def covered_research(store: Store, player_id: str, game_id: str, metric: str,
         if player is None or player[0]!=sport.value:
             raise ValueError("unknown or cross-sport player")
         for e in manifest.events:
-            if store.game(e.game_id)!=(sport,season,e.scheduled_at):
+            stored = store.game(e.game_id)
+            event_utc = _utc_instant(e.scheduled_at)
+            if (stored is None or stored[:2] != (sport, season) or event_utc is None
+                    or _utc_instant(stored[2]) != event_utc):
                 raise ValueError("manifest event does not match stored game")
         values=[]
         refs={}
