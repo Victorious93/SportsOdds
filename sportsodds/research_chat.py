@@ -24,18 +24,22 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable, Mapping
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 import json
 from pathlib import Path
 import re
+import sqlite3
 import sys
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from .hit_rates import stored_hit_rates
 from .history import Sport
-from .mobile_research import (GAME_ID, ResearchNotFound, ResearchUnavailable,
+from .mobile_research import (GAME_ID, ReadSnapshot, ResearchNotFound, ResearchUnavailable,
                               list_registered_research, read_research)
+from .precision import Direction
 from .mobile_schedule import ScheduleUnavailable, read_schedule
 from .providers import CATALOG, Kind
 
@@ -48,6 +52,11 @@ SCHEDULE_WINDOW_DAYS = 31
 SCHEDULE_LIMIT = 50
 
 _ZONE = re.compile(r"[A-Za-z0-9_+/-]{1,80}")
+_METRIC = re.compile(r"[a-z][a-z0-9_]{0,39}")
+_HIT_RATE_ASK = re.compile(
+    r"(?:show\s+)?hit[\s-]*rates?\s+(?:for\s+)?([A-Za-z0-9][A-Za-z0-9_.:-]{0,127})\s+"
+    r"([a-z][a-z0-9_]{0,39})\s+(over|under)\s+(?:in\s+|for\s+)?(?:game\s+)?"
+    r"([A-Za-z0-9][A-Za-z0-9_.:-]{0,127}?)\??", re.IGNORECASE)
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _RELATIVE_DAYS = {"yesterday": -1, "today": 0, "tomorrow": 1}
@@ -75,7 +84,8 @@ SYSTEM_PROMPT = (
 SCOPE_REMINDER = (
     "I answer from saved evidence only. Ask for the stored schedule (yesterday, today, "
     "tomorrow or a YYYY-MM-DD date, optionally NBA, NFL or MLB), the list of saved reports, "
-    "or a saved report by its game ID. I don't give live odds, predictions or betting advice."
+    "a saved report by its game ID, or hit rates (for example, 'hit rates for P1 pts over "
+    "in G1'). I don't give live odds, predictions or betting advice."
 )
 
 WAGERING_REFUSAL = (
@@ -113,6 +123,21 @@ TOOLS: Mapping[str, Mapping[str, Any]] = {
         "parameters": {
             "game_id": {"type": "string", "required": True,
                         "description": "A game ID from stored_report_index."},
+        },
+    },
+    "stored_hit_rates": {
+        "description": ("Last 5, 10 and 15 stored rows, season and head-to-head counts against the "
+                        "stored line for one player, metric and upcoming game, as known now. "
+                        "Participation coverage is not verified; not a qualified research result."),
+        "parameters": {
+            "game_id": {"type": "string", "required": True,
+                        "description": "The upcoming game ID, e.g. from stored_schedule."},
+            "player_id": {"type": "string", "required": True,
+                          "description": "The stored player ID."},
+            "metric": {"type": "string", "required": True,
+                       "description": "The stored metric key, e.g. pts or pass_yds."},
+            "direction": {"type": "string", "required": True,
+                          "enum": [d.value for d in Direction]},
         },
     },
 }
@@ -293,6 +318,8 @@ class ToolGateway:
                 result = self._run_schedule(args)
             elif name == "stored_report_index":
                 result = self._run_index()
+            elif name == "stored_hit_rates":
+                result = self._run_hit_rates(args)
             else:
                 result = self._run_report(args["game_id"])
         except ToolArgumentError as exc:
@@ -358,6 +385,37 @@ class ToolGateway:
         return ToolResult("stored_report", True, report,
                           (Citation("stored_report", game_id=report.get("game_id", game_id),
                                     as_of=report.get("as_of"), fetch_ids=fetch_ids),))
+
+
+    def _run_hit_rates(self, args: Mapping[str, str]) -> ToolResult:
+        game_id, player_id, metric = args["game_id"], args["player_id"], args["metric"]
+        if not GAME_ID.fullmatch(game_id) or not GAME_ID.fullmatch(player_id):
+            raise ToolArgumentError("Invalid game or player ID")
+        if not _METRIC.fullmatch(metric):
+            raise ToolArgumentError("Invalid metric")
+        direction = Direction(args["direction"])
+        now = self._now()
+        try:
+            with closing(ReadSnapshot(self._sources.db)) as snapshot, snapshot._tx():
+                game = snapshot.game(game_id)
+                if game is None:
+                    return ToolResult("stored_hit_rates", False,
+                                      {"error": "not_found", "game_id": game_id,
+                                       "detail": "No stored game with that ID."})
+                if now >= game[2]:
+                    return ToolResult("stored_hit_rates", False,
+                                      {"error": "started", "game_id": game_id,
+                                       "detail": "That game has started. Hit rates are "
+                                                 "pre-game only."})
+                view = stored_hit_rates(snapshot, player_id, game_id, metric, direction, now)
+        except (ValueError, OSError, sqlite3.Error):
+            return ToolResult("stored_hit_rates", False,
+                              {"error": "unavailable", "game_id": game_id,
+                               "detail": "Stored hit rates unavailable."})
+        payload = view.to_dict()
+        return ToolResult("stored_hit_rates", True, payload,
+                          (Citation("stored_hit_rates", game_id=game_id, as_of=payload["as_of"],
+                                    fetch_ids=view.source_fetch_ids),))
 
 
 def _path(value: str | Path | None) -> Path | None:
@@ -471,6 +529,15 @@ class DeterministicResponder:
             return ModelTurn(text=WAGERING_REFUSAL)
         if results:
             return ModelTurn(text=self._compose(question, results))
+        asked = _HIT_RATE_ASK.fullmatch(question.strip())
+        if asked is not None:
+            player, metric, direction, game = asked.groups()
+            return ModelTurn(tool_calls=(ToolCall("stored_hit_rates", {
+                "game_id": game, "player_id": player, "metric": metric.lower(),
+                "direction": direction.lower()}),))
+        if "hit" in words and words & {"rate", "rates"}:
+            return ModelTurn(text=("Ask for hit rates with a player ID, metric, over or under, "
+                                   "and a game ID, for example 'hit rates for P1 pts over in G1'."))
         game_id = _mentioned_game_id(question)
         if game_id is not None and words & _REPORT_WORDS:
             return ModelTurn(tool_calls=(ToolCall("stored_report", {"game_id": game_id}),))
@@ -510,6 +577,8 @@ def _phrase_result(tool: str | None, data: Mapping[str, Any]) -> str:
         return _phrase_index(data)
     if tool == "stored_report":
         return _phrase_report(data)
+    if tool == "stored_hit_rates":
+        return _phrase_hit_rates(data)
     raise ValueError("Unknown stored evidence result")
 
 
@@ -575,6 +644,27 @@ def _phrase_report(data: Mapping[str, Any]) -> str:
     if reasons:
         parts.append("Reasons recorded: " + "; ".join(reasons[:8]) + ".")
     return "\n".join(parts)
+
+
+def _phrase_hit_rates(data: Mapping[str, Any]) -> str:
+    who = (f"{data['player_id']}, {data['direction']} {data.get('line')} {data['metric']} "
+           f"in {data['game_id']} ({data['sport']})")
+    if data.get("line") is None:
+        if data.get("line_observed_at") is not None:
+            return (f"The stored line for {data['player_id']} {data['metric']} in "
+                    f"{data['game_id']} is outside the freshness window at {data['as_of']}, "
+                    "so there are no hit rates to show.")
+        return (f"No stored line is known for {data['player_id']} {data['metric']} in "
+                f"{data['game_id']} at {data['as_of']}, so there are no hit rates to show.")
+    lines = [f"Hit rates for {who}, line seen {data.get('line_observed_at')}, "
+             f"as of {data['as_of']}. Stored rows only; participation coverage is not verified. "
+             "Not a forecast or a qualified research result."]
+    lines += [f"- {rate['text']}" for rate in data.get("rates", [])
+              if isinstance(rate, Mapping) and isinstance(rate.get("text"), str)]
+    notes = [n for n in data.get("notes", []) if isinstance(n, str)]
+    if notes:
+        lines.append("Notes: " + "; ".join(notes[:4]) + ".")
+    return "\n".join(lines)
 
 
 def main(argv: list[str] | None = None) -> int:

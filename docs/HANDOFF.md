@@ -120,3 +120,58 @@ The [mobile evidence API](MOBILE_RESEARCH_API.md) can read the same approved man
 - Open for the owner: which PostgreSQL driver to add (psycopg 3, LGPL-3.0, or pg8000, BSD-3-Clause) before the store backend can be ported.
 - Paths owned by this PR: `sportsodds/pg_schema.py`, `tests/test_pg_schema.py`, `pg_tests/`, `docs/POSTGRES.md`, the `postgres-schema` job in `.github/workflows/ci.yml`, the Store row, CI section and open-items line in `ARCHITECTURE.md`, this section.
 
+## Update — Claude Code, PostgreSQL store backend (2026-12-13)
+
+- The owner chose pg8000. Adds `requirements-postgres.txt` (pg8000 1.31.8 and its four dependencies, hash-pinned) and `sportsodds/pg_store.py`: `PostgresStore`, the existing `Store` on PostgreSQL through a sqlite3-style adapter, with TLS required for non-local hosts and errors mapped to the `sqlite3` classes.
+- `store.py`: `line_universe` also groups by `g.scheduled_at` (PostgreSQL rejects the ungrouped column; SQLite results are the same).
+- Tests: `tests/test_pg_store_sql.py` (base CI) and `pg_tests/test_pg_store.py`, which runs 17 existing store suites on PostgreSQL plus concurrency, append-only and rollback checks. The `postgres-schema` CI job now installs the pinned extra.
+- Open: step 4 (modules with their own SQLite tables, listed in [POSTGRES.md](POSTGRES.md)) and step 5 (data copy). Nothing uses PostgreSQL by default; the API and CLI still open SQLite.
+- Paths owned by this PR: `sportsodds/pg_store.py`, `requirements-postgres.txt`, `tests/test_pg_store_sql.py`, `pg_tests/test_pg_store.py`, the `line_universe` GROUP BY line in `sportsodds/store.py`, the `postgres-schema` job in `.github/workflows/ci.yml`, `docs/POSTGRES.md`, the Store row, CI section and open-items line in `ARCHITECTURE.md`, this section.
+
+## Update — Claude Code, PostgreSQL module tables (2026-12-13)
+
+- Stacked on the store backend PR (#221). `pg_schema` version 2 adds the tables that `reference`, `artifacts` and `checkpoints` create on first use, with their immutability triggers and SQLite's messages. Reapplying it upgrades a version 1 database.
+- `pg_store` treats those modules' SQLite `CREATE ... IF NOT EXISTS` statements as satisfied and refuses any other, and adds `RETURNING` for `artifact_admission_audit`.
+- `news_review_import` and `stat_import`: the `grant`/`session` table aliases in one query each are now `g`/`s` (`grant` is reserved in PostgreSQL). SQLite behaviour is unchanged.
+- Tests: the parity tests read the modules' DDL from their source. The PostgreSQL run grows to 29 suites (266 tests). Three SQLite-only tests are skipped by name there, with reasons. A store file path now maps to a fixed schema, so reopen tests run.
+- Open: standalone SQLite stores (`manifest_store`, `jobs`, `pacing`, `mobile_schedule`, `mobile_research`) and the data copy, listed in [POSTGRES.md](POSTGRES.md).
+- Paths owned by this PR: `sportsodds/pg_schema.py`, `sportsodds/pg_store.py`, the alias lines in `sportsodds/news_review_import.py` and `sportsodds/stat_import.py`, `tests/test_pg_schema.py`, `tests/test_pg_store_sql.py`, `pg_tests/`, `docs/POSTGRES.md`, the open-items line in `ARCHITECTURE.md`, this section.
+
+## Update — Claude Code, PostgreSQL job queue and pacer (2026-12-14)
+
+- Stacked on the module tables PR (#223). Adds `sportsodds/pg_workers.py`: `PgJobQueue` and `PgRequestPacer`, the existing queue and pacer on PostgreSQL. Nothing uses them by default.
+- `pg_store`: `open_connection()` now holds the connect, schema and DDL steps shared by the store and the new classes. With a `write_lock` key, `BEGIN IMMEDIATE` also takes a transaction-scoped advisory lock, so `claim` and `reserve` keep SQLite's one-writer behaviour. Rows read by column name when `row_factory` is set.
+- Tests: `tests/test_pg_workers_sql.py` (base CI: column parity with SQLite, named rows, the lock statement). The PostgreSQL run adds `test_jobs` and `test_pacing` and two stress tests (8 workers on 30 jobs, 8 callers against a limit of 25); 281 tests there now.
+- Open: `manifest_store`, `mobile_schedule`, `mobile_research` and the data copy, listed in [POSTGRES.md](POSTGRES.md).
+- Paths owned by this PR: `sportsodds/pg_workers.py`, `sportsodds/pg_store.py`, `tests/test_pg_workers_sql.py`, `pg_tests/test_pg_store.py`, `docs/POSTGRES.md`, the open-items line in `ARCHITECTURE.md`, this section.
+
+## Update — Claude Code, PostgreSQL manifest archive (2026-12-14)
+
+- Stacked on the job queue and pacer PR (#224). Adds `sportsodds/pg_manifest.py`: `PgManifestArchive`, the coverage manifest archive on PostgreSQL, with immutable revisions, its own write lock, snapshot reads and read-only mode. Nothing uses it by default.
+- A store and an archive in the same database and schema publish in one transaction, as a shared SQLite file does; each archive has a random identity row that the consent connection must also see.
+- `pg_store`: read-only connections (`open_connection(None, ...)`), `pinned_reads` (a plain `BEGIN` starts a read-only REPEATABLE READ snapshot), internal `START TRANSACTION`, and `coverage_manifest_revisions` in `IDENTITY_KEYS`.
+- Tests: `tests/test_pg_manifest_sql.py` (base CI). The PostgreSQL run adds the manifest import, NFL and NBA/MLB pipeline and stat batch plan suites (318 tests), skips three SQLite-specific archive tests by name, and adds PostgreSQL-only checks for immutability, damage detection, the shared consent transaction, ordering under 8 writers and read-only mode.
+- Open: `mobile_schedule`, `mobile_research` (another agent's files), `registered_comparison` (SQLite backup API) and the data copy, listed in [POSTGRES.md](POSTGRES.md).
+- Paths owned by this PR: `sportsodds/pg_manifest.py`, `sportsodds/pg_store.py`, `tests/test_pg_manifest_sql.py`, `tests/test_pg_workers_sql.py`, `pg_tests/test_pg_store.py`, `docs/POSTGRES.md`, the open-items line in `ARCHITECTURE.md`, this section.
+
+## Update — Claude Code, PostgreSQL data copy (2026-12-14)
+
+- Stacked on the manifest archive PR (#225). Adds `sportsodds/pg_copy.py`: a one-way, verified copy of a SQLite research file into an empty PostgreSQL schema, with a command line (`python -m sportsodds.pg_copy`). The SQLite file is only read.
+- Refuses unknown tables, changed columns and a non-empty target before writing. Rows keep their IDs; identity sequences continue after them. Every table is compared by count and digest before commit, and any difference rolls back.
+- Tests: `tests/test_pg_copy_sql.py` (base CI, 474 tests there now). `pg_tests/test_pg_copy.py` copies the databases written by eleven store suites and compares every row (323 PostgreSQL tests now).
+- Open: `mobile_schedule`, `mobile_research` (another agent's files) and `registered_comparison` (SQLite backup API), listed in [POSTGRES.md](POSTGRES.md).
+- Paths owned by this PR: `sportsodds/pg_copy.py`, `tests/test_pg_copy_sql.py`, `pg_tests/test_pg_copy.py`, `docs/POSTGRES.md`, the open-items line in `ARCHITECTURE.md`, this section.
+
+## Update — Claude Code, hit-rate views (2026-12-15)
+
+- Adds `sportsodds/hit_rates.py` and `tests/test_hit_rates.py`: L5, L10, L15, season and head-to-head hit counts against the stored line, from the gap report's top fix. Descriptive counts only; the 15-game rule, `report.py` and `precision.py` are unchanged.
+- Adds a read-only `stored_hit_rates` tool to the research chat, with a fixed renderer and a model-free question form. Reads use `mobile_research.ReadSnapshot`; `mobile_research.py` is not changed.
+- Not done here, for the owner of `mobile_api.py`: an owner-only route such as `GET /research/hit-rates?game_id=&player_id=&metric=&direction=` returning `HitRateView.to_dict()`, and an Android screen for it.
+- Tested offline with synthetic stores only. Not checked against licensed data.
+- Paths owned by this PR: `sportsodds/hit_rates.py`, `tests/test_hit_rates.py`, `sportsodds/research_chat.py`, `tests/test_research_chat.py`, `docs/RESEARCH_CHAT.md`, the hit-rate section of `docs/RESEARCH_ANALYTICS.md`, the Reports and Research chat rows in `ARCHITECTURE.md`, this section.
+
+## Update — Claude Code, free-tier decisions for #101 and #99 (2026-12-15)
+
+- The owner delegated these choices ("You decide all of this"). #101: six markets for the free-plan pilot, listed in [ODDS_API_NFL.md](ODDS_API_NFL.md); the owner adds The Odds API key. #99: automated news stays off; GDELT stays discovery-only; the owner-reviewed import is the only news route. See [GDELT_NEWS.md](GDELT_NEWS.md).
+- Docs only. No code, default, credential, schedule or live call changed.
+- Paths owned by this PR: the decision paragraphs in `docs/ODDS_API_NFL.md` and `docs/GDELT_NEWS.md`, this section.
