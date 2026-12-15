@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/banner.png" alt="SportsOdds — Part of the Victorious Framework fleet" width="1280" />
+<img src="docs/assets/sportsodds-logo.jpg" alt="SportsOdds logo: glass ball with neon V and arrow" width="360" />
 
 # SportsOdds
 
