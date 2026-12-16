@@ -24,6 +24,23 @@ selector data, or evaluate any qualification. Fetch the individual detail
 to see the verified snapshot or the reason it is unavailable. This is a
 read-only notebook foundation, not a synced notebook or a public catalog.
 
+## Stored hit rates
+
+`GET /v1/hit-rates?game_id=&player_id=&metric=&direction=` returns the
+[descriptive hit-rate view](RESEARCH_ANALYTICS.md#hit-rate-views-l5-l10-l15-season-head-to-head)
+(`HitRateView.to_dict()`) for one player, metric and upcoming game, as known
+when the request arrives. It uses the same bearer token and needs exactly
+those four parameters, each once; any other or repeated parameter is refused
+with 400. `direction` is `over` or `under`. There is no client-supplied cutoff.
+
+The route runs the research chat's `stored_hit_rates` tool, so arguments,
+the read-only snapshot and the line freshness rule are the same in both
+places. An unknown game returns 404, a game that has started returns 409
+(hit rates are pre-game only), and an unreadable store returns 503. A stale
+or missing line returns 200 with no rates and a note saying why. The view
+reports `participation_coverage_verified: false`; it is not a qualified
+research result, a forecast or a probability.
+
 ## Legacy: supply separately verified inline coverage
 
 If no archive is configured, the existing v1 preview remains available for a service-account-readable JSON file configured as `SPORTSODDS_RESEARCH_CATALOG`. v1 is refused when an archive is configured; v2 is refused without an archive. Keep it outside the repo and restrict who can replace it. Publish replacements atomically. The service bounds the catalog and opens the existing evidence database read-only. Catalog entries must come from an independently verified coverage source; generating them from the set of stored statistics would turn missing games into false passes. No such producer is supplied or enabled by this slice.

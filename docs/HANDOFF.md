@@ -189,3 +189,11 @@ The [mobile evidence API](MOBILE_RESEARCH_API.md) can read the same approved man
 - Comments are now copied through unchanged. Nested or unterminated block comments are refused, because PostgreSQL nests them and SQLite does not.
 - Tests: four new cases in `tests/test_pg_store_sql.py` (base CI, 549 tests there now).
 - Paths owned by this PR: `_translate` in `sportsodds/pg_store.py`, `tests/test_pg_store_sql.py`, this section.
+
+## Update — Claude Code, mobile hit-rate route (2026-12-16)
+
+- Adds the owner-only `GET /v1/hit-rates` route left open by the hit-rate views section above. It maps the research chat's `stored_hit_rates` tool result onto HTTP: 400 for a bad query, 404 unknown game, 409 game started, 503 unavailable; file-backed tokens are rechecked after the lookup, as on the other routes.
+- `mobile_research.py`, `mobile_schedule.py`, `research_chat.py` and `hit_rates.py` are unchanged. No Android screen yet; that is for whoever owns the Android source.
+- Tests: `api_tests/test_mobile_hit_rates.py` (`mobile-api-tests` CI job), synthetic stores only. Not checked against licensed data.
+- Paths owned by this PR: the hit-rate route and its two constants in `sportsodds/mobile_api.py`, `api_tests/test_mobile_hit_rates.py`, the Stored hit rates section of `docs/MOBILE_RESEARCH_API.md`, one line in the hit-rate section of `docs/RESEARCH_ANALYTICS.md`, this section.
+
