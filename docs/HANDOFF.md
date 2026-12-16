@@ -175,3 +175,10 @@ The [mobile evidence API](MOBILE_RESEARCH_API.md) can read the same approved man
 - The owner delegated these choices ("You decide all of this"). #101: six markets for the free-plan pilot, listed in [ODDS_API_NFL.md](ODDS_API_NFL.md); the owner adds The Odds API key. #99: automated news stays off; GDELT stays discovery-only; the owner-reviewed import is the only news route. See [GDELT_NEWS.md](GDELT_NEWS.md).
 - Docs only. No code, default, credential, schedule or live call changed.
 - Paths owned by this PR: the decision paragraphs in `docs/ODDS_API_NFL.md` and `docs/GDELT_NEWS.md`, this section.
+
+## Update — Claude Code, comments in PostgreSQL store SQL (2026-12-16)
+
+- Bug-test finding: `pg_store._translate` read `?` and `:` inside `--` and `/* */` comments as SQL, so a comment with a `?` changed the placeholder count and a comment with a `:` was refused. No current store statement has such a comment; this closes the gap before one does.
+- Comments are now copied through unchanged. Nested or unterminated block comments are refused, because PostgreSQL nests them and SQLite does not.
+- Tests: four new cases in `tests/test_pg_store_sql.py` (base CI, 549 tests there now).
+- Paths owned by this PR: `_translate` in `sportsodds/pg_store.py`, `tests/test_pg_store_sql.py`, this section.

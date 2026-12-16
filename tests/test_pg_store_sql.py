@@ -22,6 +22,22 @@ class TranslateTests(unittest.TestCase):
         with self.assertRaises(sqlite3.ProgrammingError):
             _translate("SELECT a::text FROM t")
 
+    def test_comments_are_not_placeholders(self):
+        sql, count = _translate("SELECT a -- why? see note: x\nFROM t /* is it? a:b */ WHERE x = ?")
+        self.assertEqual(count, 1)
+        self.assertEqual(sql, "SELECT a -- why? see note: x\nFROM t /* is it? a:b */ WHERE x = :p1")
+
+    def test_trailing_line_comment(self):
+        self.assertEqual(_translate("SELECT ? -- last?"), ("SELECT :p1 -- last?", 1))
+
+    def test_dashes_inside_quotes_are_text(self):
+        self.assertEqual(_translate("SELECT '--?' WHERE a = ?"), ("SELECT '--?' WHERE a = :p1", 1))
+
+    def test_nested_or_open_block_comment_is_refused(self):
+        for bad in ("SELECT 1 /* a /* b */ c */", "SELECT ? /* open"):
+            with self.assertRaises(sqlite3.ProgrammingError):
+                _translate(bad)
+
 
 class RewriteTests(unittest.TestCase):
     def test_begin_immediate(self):
