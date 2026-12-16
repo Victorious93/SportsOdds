@@ -97,8 +97,9 @@ def create_app(db: str | Path, token: str | None = None, *,
             raise HTTPException(401, "Authentication required",
                                 headers={"WWW-Authenticate": "Bearer", "Cache-Control": "no-store"})
 
-    # File-backed consent must still be current when a successful result is returned.
-    # This cannot recall a response already sent.
+    # Recheck file-backed consent after a stored-data lookup, including refusals
+    # that could otherwise reveal whether a saved result exists. This cannot
+    # recall a response already sent.
     @app.get("/v1/games", dependencies=[Depends(authorize)])
     def games(request: Request, response: Response, day: date | None = None,
               zone: str = Query(default="UTC", max_length=80),
@@ -126,9 +127,11 @@ def create_app(db: str | Path, token: str | None = None, *,
             raise HTTPException(503, "Stored schedule unavailable", headers=no_store) from None
         except ValueError:
             raise HTTPException(400, "Invalid schedule query", headers=no_store) from None
-        encoded = jsonable_encoder(result)
-        if token_file is not None:
-            authorize(request)
+        else:
+            encoded = jsonable_encoder(result)
+        finally:
+            if token_file is not None:
+                authorize(request)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         return encoded
@@ -141,8 +144,9 @@ def create_app(db: str | Path, token: str | None = None, *,
             index = list_registered_research(catalog, now(), archive_path=archive)
         except ResearchUnavailable:
             raise HTTPException(503, "Stored research index unavailable", headers=no_store) from None
-        if token_file is not None:
-            authorize(request)
+        finally:
+            if token_file is not None:
+                authorize(request)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         return index
@@ -158,8 +162,9 @@ def create_app(db: str | Path, token: str | None = None, *,
             raise HTTPException(404, "No stored research snapshot", headers=no_store) from None
         except ResearchUnavailable:
             raise HTTPException(503, "Stored research unavailable", headers=no_store) from None
-        if token_file is not None:
-            authorize(request)
+        finally:
+            if token_file is not None:
+                authorize(request)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         return report
@@ -191,13 +196,14 @@ def create_app(db: str | Path, token: str | None = None, *,
                 question.encode("utf-8")  # Reject escaped lone surrogates too.
             except (ClientDisconnect, ValueError, RecursionError):
                 raise HTTPException(422, "Invalid stored-data request", headers=no_store) from None
-            answer = await run_in_threadpool(chat.ask, question)
-            if answer.refused == "invalid_question":
-                raise HTTPException(422, "Invalid stored-data request", headers=no_store)
-            result = JSONResponse(answer.to_dict(), headers={**no_store, "X-Content-Type-Options": "nosniff"})
-            if token_file is not None:
-                await run_in_threadpool(authorize, request)
-            return result
+            try:
+                answer = await run_in_threadpool(chat.ask, question)
+                if answer.refused == "invalid_question":
+                    raise HTTPException(422, "Invalid stored-data request", headers=no_store)
+                return JSONResponse(answer.to_dict(), headers={**no_store, "X-Content-Type-Options": "nosniff"})
+            finally:
+                if token_file is not None:
+                    await run_in_threadpool(authorize, request)
 
     return app
 

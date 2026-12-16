@@ -330,6 +330,35 @@ class MobileApiTest(unittest.TestCase):
             self.assertEqual(response.headers["Cache-Control"], "no-store")
             self.assertNotIn(self.token_file().name, response.text)
 
+    def test_inflight_lookup_errors_are_withheld_after_file_token_revocation(self):
+        from sportsodds.mobile_research import ResearchNotFound, ResearchUnavailable
+        from sportsodds.mobile_schedule import ScheduleUnavailable
+
+        cases = (
+            ("/v1/games", "read_schedule", ScheduleUnavailable, 503),
+            ("/v1/research", "list_registered_research", ResearchUnavailable, 503),
+            ("/v1/research/g1", "read_research", ResearchNotFound, 404),
+            ("/v1/research/g1", "read_research", ResearchUnavailable, 503),
+        )
+        with TestClient(create_app(self.path, token_file=self.token_file(), clock=self.clock)) as client:
+            for route, target, error, status in cases:
+                with self.subTest(route=route, status=status):
+                    self.set_file_token(self.token)
+                    with patch("sportsodds.mobile_api." + target, side_effect=error):
+                        self.assertEqual(client.get(route, headers=self.headers).status_code, status)
+
+                    def revoke_then_refuse(*_args, **_kwargs):
+                        self.token_file().unlink()
+                        raise error("private synthetic lookup detail")
+
+                    with patch("sportsodds.mobile_api." + target, side_effect=revoke_then_refuse) as lookup:
+                        response = client.get(route, headers=self.headers)
+                    lookup.assert_called_once()
+                    self.assertEqual(response.status_code, 401)
+                    self.assertEqual(response.headers["Cache-Control"], "no-store")
+                    self.assertEqual(response.headers["WWW-Authenticate"], "Bearer")
+                    self.assertEqual(response.json(), {"detail": "Authentication required"})
+
     def test_inflight_success_is_withheld_if_file_token_is_rotated_or_removed(self):
         sentinel = "PRIVATE-SYNTHETIC-RESULT"
         replacement = "b" * 64
