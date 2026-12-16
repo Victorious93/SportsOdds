@@ -17,8 +17,8 @@ android/             Android source preview — on hold, not compiled, not in CI
 docs/                one document per subsystem or provider
 ```
 
-Three requirement sets: `requirements-mobile-api.txt` (FastAPI surface),
-`requirements-mobile-api-test.txt`, `requirements-validation.txt` (Pandera, `--require-hashes`).
+Three requirement sets, all exact pins installed with `--require-hashes`: `requirements-mobile-api.txt` (FastAPI surface),
+`requirements-mobile-api-test.txt`, `requirements-validation.txt` (Pandera).
 The core package itself has no third-party dependency.
 
 ## 2. Layers of the core
