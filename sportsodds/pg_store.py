@@ -69,10 +69,29 @@ _LOCK_KEY = 0x50_4F_44_44  # arbitrary constant for the schema advisory lock
 
 
 def _translate(sql: str) -> tuple[str, int]:
-    """Replace ``?`` outside quotes with ``:pN``. Returns (sql, placeholder count)."""
+    """Replace ``?`` outside quotes and comments with ``:pN``. Returns (sql, placeholder count).
+
+    SQLite treats ``-- ...`` and ``/* ... */`` as whitespace, so a ``?`` or ``:``
+    there is not a placeholder; comments are copied through unchanged. PostgreSQL
+    nests block comments and SQLite does not, so a nested or unterminated block
+    comment is refused rather than guessed at.
+    """
     out, count, i, n = [], 0, 0, len(sql)
     while i < n:
         ch = sql[i]
+        if sql.startswith("--", i):
+            end = sql.find("\n", i)
+            end = n if end < 0 else end
+            out.append(sql[i:end])
+            i = end
+            continue
+        if sql.startswith("/*", i):
+            end = sql.find("*/", i + 2)
+            if end < 0 or "/*" in sql[i + 2:end]:
+                raise sqlite3.ProgrammingError("unsupported block comment in store SQL")
+            out.append(sql[i:end + 2])
+            i = end + 2
+            continue
         if ch in ("'", '"'):
             end = i + 1
             while end < n:

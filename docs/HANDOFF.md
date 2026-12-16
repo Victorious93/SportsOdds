@@ -182,3 +182,10 @@ The [mobile evidence API](MOBILE_RESEARCH_API.md) can read the same approved man
 - Both files now pin the full dependency closure (14 API packages, 3 test-only) with SHA-256 for CPython 3.12 on Linux x86_64, the versions CI resolved on 2026-12-16. The `mobile-api-tests` job installs with `--require-hashes`.
 - Other platforms need their own `pydantic-core` wheel hash; add it next to the existing one when needed.
 - Paths owned by this PR: `requirements-mobile-api.txt`, `requirements-mobile-api-test.txt`, the `mobile-api-tests` install line in `ci.yml`, the requirement-set lines in `ARCHITECTURE.md`, `README.md` and `docs/MOBILE_READINESS.md`, this section.
+
+## Update — Claude Code, comments in PostgreSQL store SQL (2026-12-16)
+
+- Bug-test finding: `pg_store._translate` read `?` and `:` inside `--` and `/* */` comments as SQL, so a comment with a `?` changed the placeholder count and a comment with a `:` was refused. No current store statement has such a comment; this closes the gap before one does.
+- Comments are now copied through unchanged. Nested or unterminated block comments are refused, because PostgreSQL nests them and SQLite does not.
+- Tests: four new cases in `tests/test_pg_store_sql.py` (base CI, 549 tests there now).
+- Paths owned by this PR: `_translate` in `sportsodds/pg_store.py`, `tests/test_pg_store_sql.py`, this section.
