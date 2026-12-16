@@ -182,6 +182,9 @@ internal object ScheduleClient {
         val verified = verifiedProvenance(provenance, cutoff)
         val lineReference = verified.lineFetchId
         val lineAge = verified.lineFreshnessAt?.let { Duration.between(it, cutoff) }
+        if (line != null && lineAge != null && lineAge > storedLineWindow) {
+            throw ScheduleFailure("This stored report includes a stale line value. Reload the report after the server is corrected.")
+        }
         // A rejected old line can retain its evidence without publishing a value or a score.
         if (line == null && lineReference != null) {
             require(lineAge != null && lineAge > storedLineWindow)
