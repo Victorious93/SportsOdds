@@ -22,7 +22,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install -r requirements-mobile-api-test.txt
+      - run: python -m pip install --require-hashes -r requirements-mobile-api-test.txt
       - run: python -m unittest discover -s api_tests -v
   validation-tests:
     runs-on: ubuntu-latest
