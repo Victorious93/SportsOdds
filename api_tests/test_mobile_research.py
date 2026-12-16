@@ -110,6 +110,27 @@ class MobileResearchTest(TestCase):
         self.assertNotIn("fixture:", r.text)
         self.assertEqual(self.db.read_bytes(), before)
 
+    def test_line_value_is_hidden_immediately_after_freshness_window(self):
+        boundary = self.cutoff + timedelta(minutes=20)  # fixture line recorded 10 minutes before original cutoff
+        self.now = lambda: boundary + timedelta(minutes=1)
+        self.client = self.app()
+        for delta, line, timing in (
+            (timedelta(), "5.0", "within_window"),
+            (timedelta(microseconds=1), None, "outside_window"),
+        ):
+            with self.subTest(delta=delta):
+                stamp = (boundary + delta).isoformat()
+                self.report.update(cutoff=stamp, verified_at=stamp)
+                self.publish()
+                reply = self.response()
+                self.assertEqual(reply.status_code, 200, reply.text)
+                report = reply.json()
+                self.assertEqual(report["line"], line)
+                self.assertEqual(report["evidence_freshness"]["line"], timing)
+                self.assertIn(report["provenance"]["line_fetch_id"],
+                              report["provenance"]["line_and_stat_fetch_ids"])
+                self.assertEqual(report["qualification"]["hits"], 13 if line is not None else None)
+
     def test_noncanonical_game_times_cannot_pass_strict_snapshot(self):
         self.publish_through_admission()
         self.select_archive()
