@@ -398,6 +398,26 @@ class RegisteredComparisonReviewTests(Fixture):
         self.assertIsNone(result.comparison)
         self.assertIn("approval", " ".join(result.reasons))
 
+    @unittest.skipUnless(os.name == "posix", "local approval uses POSIX ownership")
+    def test_local_approval_release_orders_repeated_hour_by_utc_instant(self):
+        from zoneinfo import ZoneInfo
+        from sportsodds.registered_comparison import finish_locally_approved_review
+
+        zone = ZoneInfo("America/New_York")
+        first = datetime(2027, 11, 7, 5, 59, 59, tzinfo=timezone.utc)
+        second = first + timedelta(seconds=1)
+        self.write_approval(reviewed_at=first - timedelta(minutes=10))
+        for before, after, allowed in ((first, second, True), (second, first, False)):
+            with self.subTest(allowed=allowed):
+                frames = iter(instant.astimezone(zone) for instant in (before, after))
+                result = finish_locally_approved_review(
+                    self.store_path, self.catalog_path, self.archive_path, ("gA", "gC"),
+                    approval_dir=self.catalog_path.parent, clock=lambda: next(frames),
+                )
+                self.assertEqual(allowed, result.comparison is not None)
+                if not allowed:
+                    self.assertIn("approval", " ".join(result.reasons))
+
     def test_operator_preview_cli_is_read_only_and_outputs_no_comparison(self):
         from contextlib import redirect_stderr, redirect_stdout
         import io

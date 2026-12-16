@@ -158,6 +158,8 @@ def finish_locally_approved_review(db: str | Path, catalog: Path, archive_path: 
     if result.comparison is None:
         return result
     release_at = clock()
-    if _local_approval(approval_dir, release_at) != approval or release_at < now:
+    # A ZoneInfo clock can repeat the same local hour on a fall-back day.
+    if (_local_approval(approval_dir, release_at) != approval
+            or release_at.astimezone(timezone.utc) < now.astimezone(timezone.utc)):
         return denied
     return result
