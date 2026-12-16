@@ -7,6 +7,12 @@ from pathlib import Path
 from .mobile_research import GAME_ID, ResearchNotFound, ResearchUnavailable, read_research
 
 
+class _RedactedArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        # argparse can include unrecognized arguments and positional values.
+        super().error("invalid arguments; see --help")
+
+
 def _check(db: Path, catalog: Path, archive: Path, game_id: str, now: datetime) -> tuple[int, dict]:
     try:
         report = read_research(db, catalog, game_id, now, archive_path=archive)
@@ -28,7 +34,9 @@ def _check(db: Path, catalog: Path, archive: Path, game_id: str, now: datetime) 
 
 
 def main(argv=None, *, clock=lambda: datetime.now(timezone.utc)) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = _RedactedArgumentParser(
+        prog="python -m sportsodds.stored_research_preflight", description=__doc__,
+    )
     parser.add_argument("--db", type=Path, required=True, help="Read-only statistics snapshot")
     parser.add_argument("--catalog", type=Path, required=True, help="Operator's selector-only catalog")
     parser.add_argument("--archive", type=Path, required=True, help="Read-only coverage archive")
