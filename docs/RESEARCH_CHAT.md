@@ -133,7 +133,9 @@ compiled or tested on a device.
 
 After Android build approval, verify the screen with a saved schedule, a saved report,
 an empty snapshot, a disabled route, malformed/missing citations, token rotation, and
-clearing the session while a request is pending. Live providers and cloud models remain
+clearing the session while a request is pending. Verify that valid non-ASCII text is preserved
+and that a response containing malformed UTF-8 displays an error without rendering any
+partial answer or citation. Live providers and cloud models remain
 separate and off until authorized.
 
 ---

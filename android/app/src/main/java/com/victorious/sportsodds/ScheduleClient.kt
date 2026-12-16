@@ -4,6 +4,9 @@ import android.net.Uri
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.URI
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 import java.time.Duration
 import java.time.LocalDate
 import java.time.OffsetDateTime
@@ -420,7 +423,15 @@ internal object ScheduleClient {
                     if (n > MAX_BODY - output.size()) throw ScheduleFailure("The stored response is too large.")
                     output.write(buffer, 0, n)
                 }
-                output.toString(Charsets.UTF_8.name())
+                try {
+                    Charsets.UTF_8.newDecoder()
+                        .onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT)
+                        .decode(ByteBuffer.wrap(output.toByteArray()))
+                        .toString()
+                } catch (_: CharacterCodingException) {
+                    throw ScheduleFailure("The stored response was not valid UTF-8.")
+                }
             }
             return body
         } finally {
