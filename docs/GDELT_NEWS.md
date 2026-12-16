@@ -65,8 +65,7 @@ canonical player IDs to short operator-authored review notes. Use
 offset; fractional seconds, if supplied, must have one to six digits.
 Timestamps are refused rather than rounded into an approved window. No headlines,
 links or external publisher material are permitted in this input. The search
-itself must not be substituted for independent review. Publication requires the grant and operator session to remain active at the write. A prior admission audit records permission to inspect the bytes, not permission to publish after consent is withdrawn. The publication time
-controls visibility; the earlier review time controls freshness. A stored
+itself must not be substituted for independent review. Publication requires the grant and operator session to remain active at the write. A prior admission audit records permission to inspect the bytes, not permission to publish after consent is withdrawn. The publisher rereads the matching allowed admission audit in the write transaction and requires request time ≤ byte admission time ≤ publication time < grant expiry (compared in UTC, including a repeated local hour). Publication time controls visibility; the earlier review time controls freshness. A stored
 operator review without its explicit review timestamp is rejected rather than
 treated as fresh at publication. An identical payload cannot be recorded again under a different grant. Mobile replay shows
 only the selected numeric check reference and time, never the review notes.
