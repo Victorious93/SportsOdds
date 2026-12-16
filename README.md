@@ -54,7 +54,7 @@ Kotlin and Jetpack Compose Android client; Python and FastAPI backend; SQLite to
 
 ```sh
 python -m unittest discover -s tests -v
-# After installing requirements-mobile-api-test.txt:
+# After python -m pip install --require-hashes -r requirements-mobile-api-test.txt:
 python -m unittest discover -s api_tests -v
 ```
 
