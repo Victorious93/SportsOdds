@@ -18,11 +18,18 @@ from starlette.requests import ClientDisconnect
 from .history import Sport
 from .mobile_research import GAME_ID, ResearchNotFound, ResearchUnavailable, list_registered_research, read_research
 from .mobile_schedule import ScheduleUnavailable, read_schedule
-from .research_chat import MAX_QUESTION_CHARS, ChatSources, ResearchChat, ToolGateway
+from .research_chat import MAX_QUESTION_CHARS, ChatSources, ResearchChat, ToolCall, ToolGateway
 
 _TOKEN = re.compile(r"[a-zA-Z0-9_-]{43,128}")
 _ZONE = re.compile(r"[a-zA-Z0-9_+/-]{1,80}")
 _SCHEDULE_FILTERS = frozenset(("day", "zone", "sport", "limit"))
+_HIT_RATE_FILTERS = frozenset(("game_id", "player_id", "metric", "direction"))
+# Refusals from the stored_hit_rates tool, as HTTP status and a fixed message.
+_HIT_RATE_ERRORS = {
+    "invalid_request": (400, "Invalid hit-rate query"),
+    "not_found": (404, "No stored game"),
+    "started": (409, "Hit rates are pre-game only"),
+}
 _CHAT_BODY_BYTES = 4096
 
 
@@ -168,6 +175,29 @@ def create_app(db: str | Path, token: str | None = None, *,
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         return report
+
+    # Same validation, snapshot and freshness rules as the chat's stored_hit_rates
+    # tool: the route only maps the tool's result onto HTTP.
+    hit_rate_tool = ToolGateway(ChatSources(db, catalog, archive, clock=now))
+
+    @app.get("/v1/hit-rates", dependencies=[Depends(authorize)])
+    def stored_hit_rates(request: Request, response: Response):
+        pairs = request.query_params.multi_items()
+        args = dict(pairs)
+        if len(pairs) != len(args) or set(args) != _HIT_RATE_FILTERS:
+            raise HTTPException(400, "Invalid hit-rate query", headers=no_store)
+        try:
+            result = hit_rate_tool.call(ToolCall("stored_hit_rates", args))
+        finally:
+            if token_file is not None:
+                authorize(request)
+        if not result.ok:
+            status, detail = _HIT_RATE_ERRORS.get(result.payload.get("error"),
+                                                  (503, "Stored hit rates unavailable"))
+            raise HTTPException(status, detail, headers=no_store)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return result.payload
 
     if research_chat_enabled is True:
         # No extension point for model or provider calls on this HTTP surface.
