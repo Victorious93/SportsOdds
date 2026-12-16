@@ -38,6 +38,11 @@ class ScheduleUnavailable(RuntimeError):
     """Snapshot cannot be opened or its schedule has invalid data."""
 
 
+def _stored_label(value: object, max_length: int) -> bool:
+    return (isinstance(value, str) and 1 <= len(value) <= max_length
+            and bool(value.strip()) and value.isprintable())
+
+
 def read_schedule(path: str | Path, day: date, timezone_name: str, *,
                   sport: Sport | None = None, limit: int = 100) -> ScheduleDay:
     """Read a local calendar day, with inclusive start and exclusive end."""
@@ -78,8 +83,10 @@ def read_schedule(path: str | Path, day: date, timezone_name: str, *,
         # Lexical SQLite bounds and order depend on the store's exact UTC format.
         # Validate selected rows, including the lookahead, before returning a page.
         for game_id, raw_sport, season, starts_at, home, away in rows:
-            if home is None or away is None:
-                raise ValueError("missing stored team")
+            if not all(_stored_label(value, limit) for value, limit in (
+                (game_id, 128), (season, 128), (home, 200), (away, 200),
+            )):
+                raise ValueError("invalid stored schedule label")
             start = datetime.fromisoformat(starts_at)
             if (start.utcoffset() is None or starts_at != _ts(start)
                     or start.astimezone(zone).date() != day):

@@ -76,6 +76,40 @@ class MobileApiTest(unittest.TestCase):
         self.assertNotIn("0000001", slate.text)
         self.assertEqual(self.path.read_bytes(), before)
 
+    def test_invalid_selected_schedule_labels_fail_closed(self):
+        for table, column, key, entry, value in (
+            ("teams", "name", "team_id", "A", b"\xff"),
+            ("teams", "name", "team_id", "A", " "),
+            ("teams", "name", "team_id", "A", "fixture\nlabel"),
+            ("teams", "name", "team_id", "A", "x" * 201),
+            ("games", "season", "game_id", "g1", " "),
+        ):
+            with self.subTest(table=table, value=value):
+                with closing(sqlite3.connect(self.path)) as db, db:
+                    original, = db.execute(
+                        f"SELECT {column} FROM {table} WHERE {key} = ?", (entry,)
+                    ).fetchone()
+                    db.execute(f"UPDATE {table} SET {column} = ? WHERE {key} = ?", (value, entry))
+                before = self.path.read_bytes()
+                try:
+                    response = self.client.get("/v1/games", headers=self.headers)
+                    self.assertEqual(response.status_code, 503, response.text)
+                    self.assertEqual(response.headers["Cache-Control"], "no-store")
+                    self.assertEqual(response.json(), {"detail": "Stored schedule unavailable"})
+                    self.assertEqual(self.path.read_bytes(), before)
+                finally:
+                    with closing(sqlite3.connect(self.path)) as db, db:
+                        db.execute(f"UPDATE {table} SET {column} = ? WHERE {key} = ?",
+                                   (original, entry))
+
+    def test_schedule_preserves_printable_international_team_name(self):
+        name = "São Paulo 東京"
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("UPDATE teams SET name = ? WHERE team_id = ?", (name, "A"))
+        response = self.client.get("/v1/games", headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["games"][0]["away_team"], name)
+
     def test_no_hidden_demo_or_path_leak(self):
         r = self.client.get("/v1/games?sport=MLB", headers=self.headers)
         self.assertEqual(r.status_code, 200)
