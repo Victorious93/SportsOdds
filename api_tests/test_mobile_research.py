@@ -610,6 +610,45 @@ class MobileResearchTest(TestCase):
                 self.assertEqual(result.json(), {"detail": "Stored research unavailable"})
                 self.assertEqual(self.db.read_bytes(), before)
 
+    def test_invalid_selected_line_value_is_redacted_without_fallback(self):
+        self.publish_through_admission()
+        self.select_archive()
+        valid = self.response()
+        self.assertEqual(valid.status_code, 200, valid.text)
+        self.assertEqual(valid.json()["qualification"]["hits"], 13)
+
+        # Only the already-selected saved value is corrupt. Do not reuse the
+        # older valid snapshot or expose a raw Decimal error to the client.
+        app = create_app(self.db, "a" * 43, clock=self.now, research_catalog=self.catalog,
+                         research_archive=self.archive, research_chat_enabled=True)
+        for index, line in enumerate(("not a number", "NaN", "Infinity")):
+            with self.subTest(line=line):
+                at = (self.cutoff - timedelta(seconds=3-index)).isoformat(timespec="microseconds")
+                with contextlib.closing(Store(self.db)) as store, store._tx():
+                    fetch_id = store.db.execute(
+                        "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
+                        ("fixture", "fixture:malformed-line", at),
+                    ).lastrowid
+                    store.db.execute(
+                        "INSERT INTO line_snapshots "
+                        "(player_id, game_id, metric, line, fetch_id, observed_at) VALUES (?, ?, ?, ?, ?, ?)",
+                        ("p", "target", "metric", line, fetch_id, at),
+                    )
+                before = self.db.read_bytes()
+                with TestClient(app) as client:
+                    response = client.get(self.url, headers=self.headers)
+                    chat = client.post("/v1/research-chat", headers=self.headers,
+                                       json={"question": "report for target"})
+                self.assertEqual(response.status_code, 503, response.text)
+                self.assertEqual(response.json(), {"detail": "Stored research unavailable"})
+                self.assertEqual(response.headers["Cache-Control"], "no-store")
+                self.assertEqual(chat.status_code, 200, chat.text)
+                self.assertEqual(chat.headers["Cache-Control"], "no-store")
+                self.assertFalse(chat.json()["grounded"])
+                self.assertEqual(chat.json()["citations"], [])
+                self.assertNotIn("fixture:malformed-line", chat.text)
+                self.assertEqual(self.db.read_bytes(), before)
+
     def test_wrong_team_matchup_evidence_cannot_qualify_or_fall_back(self):
         self.publish_through_admission()
         self.select_archive()
