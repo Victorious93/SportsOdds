@@ -110,6 +110,21 @@ class MobileApiTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["games"][0]["away_team"], name)
 
+    def test_schedule_wire_types_and_unicode_label_at_character_limit(self):
+        # Printable supplementary characters count once even though Android
+        # represents each of them as a pair of UTF-16 code units.
+        team = "𠀀" * 200
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("UPDATE teams SET name = ? WHERE team_id = 'A'", (team,))
+        response = self.client.get("/v1/games", headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertIs(result["truncated"], False)
+        game = result["games"][0]
+        for key in ("game_id", "sport", "starts_at", "home_team", "away_team"):
+            self.assertIsInstance(game[key], str)
+        self.assertEqual(game["away_team"], team)
+
     def test_no_hidden_demo_or_path_leak(self):
         r = self.client.get("/v1/games?sport=MLB", headers=self.headers)
         self.assertEqual(r.status_code, 200)
