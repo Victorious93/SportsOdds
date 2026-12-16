@@ -152,3 +152,35 @@ class CoveredResearchTests(unittest.TestCase):
         events=(replace(m.events[0],status=Eligibility.UNKNOWN,
                         reason="unknown role"),)+m.events[1:]
         self.assertIsNone(self.run_case(replace(m,events=events),Scope.STARTS).qualification)
+
+    def test_mlb_uses_only_the_selected_pitching_role_for_the_fifteen_game_window(self):
+        for scope, excluded_role in ((Scope.STARTS, "relief"), (Scope.RELIEF, "starter")):
+            with self.subTest(scope=scope):
+                manifest = self.setup_case(Sport.MLB, low=(16, 17), scope=scope)
+                # These two appearances have usable metric values, but not in this role.
+                events = tuple(
+                    replace(event, status=Eligibility.EXCLUDED,
+                            reason=f"confirmed {excluded_role} appearance in independent fixture")
+                    if event.game_id in {"g01", "g02"} else event
+                    for event in manifest.events
+                )
+                report = self.run_case(replace(manifest, events=events), scope)
+                self.assertEqual(report.coverage.expected_game_ids,
+                                 tuple(f"g{i:02}" for i in range(3, 18)))
+                self.assertTrue(report.qualification.qualified)
+                self.assertEqual(report.windows[15].above, 13)
+
+    def test_mlb_missing_recent_role_metric_is_not_filled_by_other_role(self):
+        manifest = self.setup_case(Sport.MLB, missing=3, scope=Scope.RELIEF)
+        events = tuple(
+            replace(event, status=Eligibility.EXCLUDED, reason="confirmed starter in independent fixture")
+            if event.game_id in {"g01", "g02"} else event
+            for event in manifest.events
+        )
+        report = self.run_case(replace(manifest, events=events), Scope.RELIEF)
+        self.assertEqual(report.coverage.missing_game_ids, ("g03",))
+        self.assertFalse(report.coverage.complete)
+        self.assertNotIn("g01", report.coverage.expected_game_ids)
+        self.assertNotIn("g02", report.coverage.expected_game_ids)
+        self.assertIsNone(report.qualification)
+        self.assertIsNone(report.windows)
