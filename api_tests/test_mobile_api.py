@@ -4,6 +4,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from sportsodds.history import Sport
@@ -279,6 +280,52 @@ class MobileApiTest(unittest.TestCase):
             self.assertEqual(response.status_code, 401)
             self.assertEqual(response.headers["Cache-Control"], "no-store")
             self.assertNotIn(self.token_file().name, response.text)
+
+    def test_inflight_success_is_withheld_if_file_token_is_rotated_or_removed(self):
+        sentinel = "PRIVATE-SYNTHETIC-RESULT"
+        replacement = "b" * 64
+
+        class Answer:
+            refused = None
+
+            def to_dict(self):
+                return {"text": sentinel}
+
+        cases = (
+            ("GET", "/v1/games", "read_schedule", {"data": sentinel}),
+            ("GET", "/v1/research", "list_registered_research", {"data": sentinel}),
+            ("GET", "/v1/research/g1", "read_research", {"data": sentinel}),
+            ("POST", "/v1/research-chat", "ResearchChat.ask", Answer()),
+        )
+        with TestClient(create_app(self.path, token_file=self.token_file(), clock=self.clock,
+                                   research_chat_enabled=True)) as client:
+            for method, route, target, result in cases:
+                for rotate in (False, True):
+                    with self.subTest(route=route, rotate=rotate):
+                        self.set_file_token(self.token)
+                        payload = {"json": {"question": "games today"}} if method == "POST" else {}
+
+                        def change_token(*_args, **_kwargs):
+                            if rotate:
+                                self.set_file_token(replacement)
+                            else:
+                                self.token_file().unlink()
+                            return result
+
+                        with patch("sportsodds.mobile_api." + target, side_effect=change_token) as read:
+                            denied = client.request(method, route, headers=self.headers, **payload)
+                        read.assert_called_once()
+                        self.assertEqual(denied.status_code, 401)
+                        self.assertEqual(denied.headers["Cache-Control"], "no-store")
+                        self.assertEqual(denied.headers["WWW-Authenticate"], "Bearer")
+                        self.assertNotIn(sentinel, denied.text)
+
+                        self.set_file_token(replacement)
+                        with patch("sportsodds.mobile_api." + target, return_value=result):
+                            allowed = client.request(method, route, **payload,
+                                                     headers={"Authorization": f"Bearer {replacement}"})
+                        self.assertEqual(allowed.status_code, 200)
+                        self.assertIn(sentinel, allowed.text)
 
     def test_token_file_invalid_or_unprivate_state_is_not_accepted(self):
         client = TestClient(create_app(self.path, token_file=self.token_file(), clock=self.clock))
