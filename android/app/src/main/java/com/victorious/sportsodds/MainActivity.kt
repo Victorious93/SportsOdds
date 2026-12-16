@@ -233,12 +233,24 @@ private fun ScheduleScreen() {
                 }
                 if (registration != null) {
                     item { Text(registration.sport, style = MaterialTheme.typography.labelLarge) }
-                    item { Text("Game ${registration.id}", style = MaterialTheme.typography.headlineMedium) }
+                    item {
+                        Text(
+                            "Game ${registration.id}",
+                            modifier = Modifier.semantics { heading() },
+                            style = MaterialTheme.typography.headlineMedium,
+                        )
+                    }
                     item { Text("Registered cutoff: ${registration.cutoff.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)}") }
                     item { Text("The registration does not verify coverage or qualification.") }
                 } else if (game != null) {
                     item { Text(game.sport, style = MaterialTheme.typography.labelLarge) }
-                    item { Text("${game.away} at ${game.home}", style = MaterialTheme.typography.headlineMedium) }
+                    item {
+                        Text(
+                            "${game.away} at ${game.home}",
+                            modifier = Modifier.semantics { heading() },
+                            style = MaterialTheme.typography.headlineMedium,
+                        )
+                    }
                     item {
                         Text(if (slate?.demo == true) "Example game only. This is not a live matchup."
                             else "Stored game. Schedule freshness has not been verified.")
@@ -283,13 +295,15 @@ private fun ScheduleScreen() {
                             modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            if (evidenceBusy) {
-                                LinearProgressIndicator(Modifier.fillMaxWidth())
-                                Text("Loading stored research…")
-                            } else {
-                                evidenceError?.let { message ->
-                                    Text(message, color = MaterialTheme.colorScheme.error)
+                            val loadError = evidenceError
+                            when {
+                                evidenceBusy -> {
+                                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                                    Text("Loading stored research…")
                                 }
+                                loadError != null -> Text(loadError, color = MaterialTheme.colorScheme.error)
+                                report != null -> Text("Stored research loaded. Review the report below.")
+                                else -> Unit
                             }
                         }
                     }
