@@ -637,6 +637,31 @@ class MobileResearchTest(TestCase):
         self.assertEqual(result.json(), {"detail": "Stored research unavailable"})
         self.assertEqual(self.db.read_bytes(), before)
 
+    def test_selected_matchup_time_cannot_be_normalized_after_ranking(self):
+        self.publish_through_admission()
+        self.select_archive()
+        valid = self.response()
+        self.assertEqual(valid.status_code, 200, valid.text)
+        self.assertEqual(valid.json()["status"], "qualified_at_cutoff")
+
+        for stamp in ("2026-12-05T11:59:00.000000+00:01", "2026-12-05T11:59:00.0000009+00:00"):
+            with self.subTest(stamp=stamp), contextlib.closing(Store(self.db)) as store:
+                with store._tx():
+                    fetch_id = store.db.execute(
+                        "INSERT INTO fetches (provider_id, source_ref, retrieved_at) VALUES (?, ?, ?)",
+                        ("fixture", "fixture:malformed-matchup-time", stamp),
+                    ).lastrowid
+                    store.db.execute("INSERT INTO participations VALUES (?, ?, ?, ?)",
+                                     ("p", "target", "a", fetch_id))
+                before = self.db.read_bytes()
+                result = self.response()
+                self.assertEqual(result.status_code, 503, result.text)
+                self.assertEqual(result.json(), {"detail": "Stored research unavailable"})
+                self.assertEqual(self.db.read_bytes(), before)
+
+    def test_selected_availability_time_cannot_be_rounded_after_ranking(self):
+        self.assert_bad_saved_availability_refused("2026-12-05T11:59:00.0000009+00:00", None)
+
     def test_malformed_exact_availability_reason_cannot_qualify_or_fall_back(self):
         retrieved = (self.cutoff - timedelta(minutes=1)).isoformat(timespec="microseconds")
         self.assert_bad_saved_availability_refused(retrieved, "synthetic\nsecond line")

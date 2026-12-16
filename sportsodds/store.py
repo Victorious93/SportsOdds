@@ -729,7 +729,7 @@ class Store:
         # Validate after selection. A malformed correction must not revive an
         # older availability report that happens to qualify.
         if (status not in self.AVAILABILITY_STATUSES or not _valid_availability_reason(reason)
-                or known.utcoffset() is None or known > as_of):
+                or known.utcoffset() is None or known > as_of or retrieved != _ts(known)):
             raise ValueError("invalid stored availability evidence")
         return status, reason, known, fetch_id
 
@@ -906,12 +906,15 @@ class Store:
         if row is None:
             return None
         team, home, away, retrieved, fetch_id, player_sport, game_sport, team_sport = row
+        if not isinstance(retrieved, str):
+            raise ValueError("invalid stored matchup evidence")
         known = datetime.fromisoformat(retrieved)
         # Validate the selected row after ranking it. Filtering malformed rows in
         # SQL would silently revive older matchup evidence.
         if (not isinstance(team, str) or not isinstance(home, str) or not isinstance(away, str)
                 or game_sport is None or player_sport != game_sport or team_sport != game_sport
-                or team not in (home, away) or known.utcoffset() is None or known > as_of):
+                or team not in (home, away) or known.utcoffset() is None or known > as_of
+                or retrieved != _ts(known)):
             raise ValueError("invalid stored matchup evidence")
         return team, home, away, known, fetch_id
 
