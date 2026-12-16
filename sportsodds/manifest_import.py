@@ -1,7 +1,7 @@
 """Offline format preview and server-only publication of coverage evidence."""
 import argparse
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from hashlib import sha256
 import json
 import os
@@ -154,7 +154,19 @@ class ManifestPublisher:
                 raise ValueError("evidence falls outside the source attestation")
             def publication_time() -> datetime:
                 known_at = self._admission.clock()
-                if not requested_at <= known_at < grant.expires_at:
+                if not isinstance(known_at, datetime) or known_at.utcoffset() is None:
+                    raise ValueError("invalid publication clock")
+                # The consent writer lock covers both the audit lookup and publication.
+                audit = store.db.execute("""
+                    SELECT attempted_at FROM artifact_admission_audit
+                    WHERE audit_id = ? AND tenant_id = ? AND session_id = ?
+                      AND grant_id = ? AND purpose = ? AND outcome = 'allowed'
+                """, (result.audit_id, self._tenant, session_id, grant.grant_id, PURPOSE)).fetchone()
+                requested_utc = requested_at.astimezone(timezone.utc)
+                published_utc = known_at.astimezone(timezone.utc)
+                if (audit is None or not requested_utc
+                        <= _timestamp(audit[0]).astimezone(timezone.utc)
+                        <= published_utc < grant.expires_at):
                     raise ValueError("publication time outside admission window")
                 return known_at
 

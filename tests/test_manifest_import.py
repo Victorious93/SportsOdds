@@ -68,6 +68,62 @@ class ManifestImportTests(unittest.TestCase):
         self.admission.approve(g)
         return body
 
+    def test_manifest_cannot_be_published_before_its_byte_admission_audit(self):
+        body = self.approve()
+        attempted = self.now + timedelta(seconds=2)
+        before_audit = self.now + timedelta(seconds=1)
+        with patch.object(self.admission, "clock", side_effect=[self.now, attempted, before_audit]):
+            with self.assertRaises(PublicationDenied):
+                self.publisher.publish("authorized", "grant", body)
+        self.assertIsNone(self.archive.manifest_at("player", "2026", CUTOFF))
+        self.assertEqual(self.store.db.execute(
+            "SELECT attempted_at, outcome FROM artifact_admission_audit",
+        ).fetchall(), [(attempted.isoformat(timespec="microseconds"), "allowed")])
+        self.now = attempted
+        receipt = self.publisher.publish("authorized", "grant", body)
+        self.assertEqual(receipt.known_at, attempted)
+
+    def _approve_repeat_hour_manifest(self):
+        self.now = datetime(2026, 11, 1, 4, 30, tzinfo=timezone.utc)
+        cutoff = self.now + timedelta(hours=3)
+        start = self.now - timedelta(days=1)
+        event = self.events[0] | {
+            "scheduled_at": start.isoformat(),
+            "known_at": (start + timedelta(hours=4)).isoformat(),
+        }
+        payload = self.payload | {"cutoff": cutoff.isoformat(),
+                                  "verified_at": self.now.isoformat(), "events": [event]}
+        body = self.approve(payload, acquired_at=self.now,
+                            coverage_start=start - timedelta(hours=1),
+                            coverage_end=start + timedelta(hours=1),
+                            expires_at=cutoff + timedelta(hours=1))
+        return body, cutoff
+
+    def test_manifest_publication_allows_forward_utc_in_the_repeated_hour(self):
+        from zoneinfo import ZoneInfo
+
+        body, cutoff = self._approve_repeat_hour_manifest()
+        ny = ZoneInfo("America/New_York")
+        requested = datetime(2026, 11, 1, 1, 50, tzinfo=ny, fold=0)
+        published = datetime(2026, 11, 1, 1, 5, tzinfo=ny, fold=1)
+        with patch.object(self.admission, "clock", side_effect=[requested, requested, published]):
+            receipt = self.publisher.publish("authorized", "grant", body)
+        self.assertIsNone(self.archive.read_revision("player", "2026", cutoff, known_by=requested))
+        view = self.archive.read_revision("player", "2026", cutoff, known_by=published)
+        self.assertEqual(view.revision_id, receipt.revision_id)
+
+    def test_manifest_publication_rejects_backdating_across_the_repeated_hour(self):
+        from zoneinfo import ZoneInfo
+
+        body, cutoff = self._approve_repeat_hour_manifest()
+        ny = ZoneInfo("America/New_York")
+        requested = datetime(2026, 11, 1, 1, 10, tzinfo=ny, fold=1)
+        earlier = datetime(2026, 11, 1, 1, 20, tzinfo=ny, fold=0)
+        with patch.object(self.admission, "clock", side_effect=[requested, requested, earlier]):
+            with self.assertRaises(PublicationDenied):
+                self.publisher.publish("authorized", "grant", body)
+        self.assertIsNone(self.archive.manifest_at("player", "2026", cutoff))
+
     def test_preview_fingerprints_exact_bytes_without_verifying_eligibility(self):
         body = json.dumps(self.payload).encode()
         value = checker.preview_coverage_manifest(body)
