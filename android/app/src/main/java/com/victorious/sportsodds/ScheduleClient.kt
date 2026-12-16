@@ -439,12 +439,29 @@ internal object ScheduleClient {
         }
     }
 
+    // Match printable stored labels, counting Unicode code points rather than UTF-16 units.
+    private val nonPrintableScheduleLabel = Regex("[\\p{C}\\p{Z}]")
+
+    private fun scheduleText(row: JSONObject, key: String): String =
+        row.opt(key) as? String ?: throw ScheduleFailure("The stored schedule had an invalid field.")
+
+    private fun scheduleLabel(row: JSONObject, key: String, maxLength: Int): String {
+        val label = scheduleText(row, key)
+        if (label.length !in 1..(maxLength * 2) ||
+            Character.codePointCount(label, 0, label.length) > maxLength ||
+            label.isBlank() || nonPrintableScheduleLabel.containsMatchIn(label.replace(" ", ""))
+        ) {
+            throw ScheduleFailure("The stored schedule had an invalid game or team label.")
+        }
+        return label
+    }
+
     private fun decode(body: String, sport: String?, requestedZone: String, requestedDay: LocalDate): Slate {
         val result = JSONObject(body)
         if (result.opt("source") != "stored" || result.opt("freshness_verified") != false) {
             throw ScheduleFailure("The server did not return a stored, non-live schedule.")
         }
-        val day = LocalDate.parse(result.getString("date"))
+        val day = LocalDate.parse(scheduleText(result, "date"))
         if (day != requestedDay) {
             throw ScheduleFailure("The stored schedule did not match the requested date.")
         }
@@ -456,14 +473,16 @@ internal object ScheduleClient {
         require(games.length() in 0..200)
         val rows = List(games.length()) { i ->
             val row = games.getJSONObject(i)
-            val league = row.getString("sport")
-            val starts = OffsetDateTime.parse(row.getString("starts_at"))
+            val league = scheduleText(row, "sport")
+            val starts = OffsetDateTime.parse(scheduleText(row, "starts_at"))
             require(league in supportedSports && (sport == null || sport == league))
             require(starts.atZoneSameInstant(zone).toLocalDate() == day)
-            ScheduleGame(row.getString("game_id"), league, row.getString("home_team"),
-                row.getString("away_team"), starts)
+            ScheduleGame(scheduleLabel(row, "game_id", 128), league, scheduleLabel(row, "home_team", 200),
+                scheduleLabel(row, "away_team", 200), starts)
         }
         require(rows.map(ScheduleGame::id).distinct().size == rows.size)
-        return Slate(day, zone.id, rows, truncated = result.getBoolean("truncated"))
+        val truncated = result.opt("truncated") as? Boolean
+            ?: throw ScheduleFailure("The stored schedule had an invalid truncation flag.")
+        return Slate(day, zone.id, rows, truncated = truncated)
     }
 }
