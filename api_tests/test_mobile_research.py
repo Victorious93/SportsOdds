@@ -1039,6 +1039,30 @@ class MobileResearchTest(TestCase):
                               "--archive", str(self.archive), game], clock=self.now)
         return code, json.loads(output.getvalue())
 
+    def test_preflight_syntax_errors_never_echo_private_arguments(self):
+        def unavailable_clock():
+            raise AssertionError("invalid arguments must not look up a snapshot")
+
+        sentinel = "--synthetic-private-game"
+        valid = ["--db", str(self.db), "--catalog", str(self.catalog),
+                 "--archive", str(self.archive), "target"]
+        cases = (
+            [*valid, sentinel],
+            ["--db", str(self.db), "--catalog", sentinel, "--archive", str(self.archive), "target"],
+            ["--not-a-preflight-option", "synthetic-private-game", *valid],
+        )
+        for index, arguments in enumerate(cases):
+            with self.subTest(case=index):
+                out, err = io.StringIO(), io.StringIO()
+                with redirect_stdout(out), contextlib.redirect_stderr(err):
+                    with self.assertRaises(SystemExit) as exit_status:
+                        preflight(arguments, clock=unavailable_clock)
+                self.assertEqual(exit_status.exception.code, 2)
+                self.assertEqual(out.getvalue(), "")
+                self.assertIn("usage:", err.getvalue())
+                for private in ("synthetic-private-game", "target", str(self.db), str(self.catalog)):
+                    self.assertNotIn(private, err.getvalue())
+
     def test_preflight_checks_exact_admitted_snapshot_without_disclosing_or_writing(self):
         self.publish_through_admission()
         self.select_archive()
