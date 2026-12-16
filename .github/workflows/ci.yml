@@ -34,19 +34,9 @@ jobs:
       - run: python -m pip install --require-hashes -r requirements-validation.txt
       - run: python -m unittest discover -s validation_tests -v
   postgres-schema:
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: sportsodds-ci-only
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+    # ubuntu-24.04 ships PostgreSQL 16. Use that disposable runner-local instance
+    # instead of depending on Docker Hub's anonymous pull quota.
+    runs-on: ubuntu-24.04
     env:
       PGHOST: localhost
       PGPORT: '5432'
@@ -58,7 +48,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: psql --version
+      - name: Start the runner's PostgreSQL 16 fixture
+        run: |
+          set -euo pipefail
+          sudo systemctl start postgresql.service
+          sudo -u postgres psql -X -v ON_ERROR_STOP=1 -c "ALTER USER postgres WITH PASSWORD 'sportsodds-ci-only';"
+          version="$(psql -XAt -v ON_ERROR_STOP=1 -c 'SHOW server_version_num')"
+          if [[ ! "$version" =~ ^16[0-9]{4}$ ]]; then
+            echo "::error::Expected a PostgreSQL 16 server, got (server_version_num) $version"
+            exit 1
+          fi
       - run: python -m pip install --require-hashes -r requirements-postgres.txt
       - run: python -m compileall -q sportsodds pg_tests
       - run: python -m unittest discover -s pg_tests -v
