@@ -1,0 +1,24 @@
+name: Odds API key check
+# Manual only. Calls The Odds API events list once, which the provider
+# documents as using no quota, to confirm the owner's free key works.
+# The key comes from the ODDS_API_KEY repository secret and is never printed.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  events-list:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Zero-cost events list
+        env:
+          SPORTSODDS_SECRET_ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+        run: >-
+          python -m sportsodds.odds_live events
+          --db "$RUNNER_TEMP/research.sqlite"
+          --pacing-db "$RUNNER_TEMP/pacing.sqlite"
