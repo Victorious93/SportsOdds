@@ -131,10 +131,30 @@ No request runs unless all five pass. There is no fallback to another account.
 
 **Recording:** lines are recorded by `record_event_odds` at the retrieval time. A response for a different event, or one the importer refuses, records nothing. Its reserved units stay spent.
 
+**Operator command (`sportsodds/odds_live.py`).** It provisions the free-tier pilot the same way every time and then runs one step. Provisioning is idempotent and keeps units already reserved this month, so re-running never refills the quota.
+
+| Item | Value |
+|---|---|
+| Profile / session | `odds-api-free` / `odds-api-pilot`, tenant `owner`, free tier, both operations |
+| Credential | `SPORTSODDS_SECRET_ODDS_API_KEY`, sent as `x-api-key`; never printed, logged or stored |
+| Quota | 500 units per UTC calendar month (`--monthly-limit` may lower it, never raise it) |
+| Pacing | 10 requests a minute, our own conservative limit |
+| Markets | the six from the 2026-12-15 decision |
+
+```sh
+python -m sportsodds.odds_live check  [--db PATH]          # no network: key set? budget
+python -m sportsodds.odds_live events --db PATH --pacing-db PATH
+python -m sportsodds.odds_live props  --db PATH --pacing-db PATH --event ID --yes
+```
+
+`events` costs no provider credits (one local unit) and lists matched event IDs. Events match only games already imported from nflverse. `props` reserves six units per event and refuses without `--yes`. The local month may not line up with the provider's billing reset, so the provider's own count can run out first; that shows as an `http_status` outcome and records nothing.
+
+**Key check from GitHub.** The manual workflow `Odds API key check` (`.github/workflows/odds-live-check.yml`) runs `events` on an empty store with the `ODDS_API_KEY` repository secret. It proves the key and endpoint work without the key leaving GitHub, costs no provider credits, and matches no games.
+
 **Live use still needs:**
-- an operator-provisioned profile, binding, quota scope and pacing scope;
-- the owner's market choice (see the budget table);
-- the API key, saved by the owner in the environment's secure credential form.
+- the owner's free key, added by the owner as the `ODDS_API_KEY` repository secret and/or as `SPORTSODDS_SECRET_ODDS_API_KEY` on the machine that runs the research store;
+- an nflverse schedule and rosters in that store, so events and players can match;
+- a schedule for `props` calls close to kickoff. None is enabled.
 
 ## Offline qualification pilot
 

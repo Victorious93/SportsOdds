@@ -197,3 +197,10 @@ The [mobile evidence API](MOBILE_RESEARCH_API.md) can read the same approved man
 - Tests: `api_tests/test_mobile_hit_rates.py` (`mobile-api-tests` CI job), synthetic stores only. Not checked against licensed data.
 - Paths owned by this PR: the hit-rate route and its two constants in `sportsodds/mobile_api.py`, `api_tests/test_mobile_hit_rates.py`, the Stored hit rates section of `docs/MOBILE_RESEARCH_API.md`, one line in the hit-rate section of `docs/RESEARCH_ANALYTICS.md`, this section.
 
+## Update — Claude Code, Odds API operator command (2026-12-18)
+
+- Adds `sportsodds/odds_live.py`: idempotent free-tier provisioning of the #101 pilot (profile, session, credential binding, quota, pacing) and a command line with `check`, `events` and `props`. Before this, the live fetch helpers existed but nothing provisioned them, so no live call could pass the dispatch gate.
+- Adds the manual `Odds API key check` workflow, which runs the zero-cost events list with the `ODDS_API_KEY` repository secret.
+- No default, schedule or Android change. No live call has been made; the owner has not added a key yet.
+- Tests: `tests/test_odds_live.py` (base CI), with a fake transport and synthetic stores only.
+- Paths owned by this PR: `sportsodds/odds_live.py`, `tests/test_odds_live.py`, `.github/workflows/odds-live-check.yml`, the operator-command part of the Live fetch section in `docs/ODDS_API_NFL.md`, the `odds_live` mention in `ARCHITECTURE.md`, this section.
