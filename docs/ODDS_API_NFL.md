@@ -153,7 +153,7 @@ python -m sportsodds.odds_live props  --db PATH --pacing-db PATH --event ID --ye
 
 **Live use still needs:**
 - the owner's free key, added by the owner as the `ODDS_API_KEY` repository secret and/or as `SPORTSODDS_SECRET_ODDS_API_KEY` on the machine that runs the research store;
-- an nflverse schedule and rosters in that store, so events and players can match;
+- an nflverse schedule and rosters in that store, so events and players can match. `python -m sportsodds.nflverse_refresh --db PATH` downloads and imports both (see [NFLVERSE_SCHEDULE.md](NFLVERSE_SCHEDULE.md#operator-refresh)); run it before `events`, and again before `props` so rosters are fresh;
 - a schedule for `props` calls close to kickoff. None is enabled.
 
 ## Offline qualification pilot
