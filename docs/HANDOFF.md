@@ -204,3 +204,11 @@ The [mobile evidence API](MOBILE_RESEARCH_API.md) can read the same approved man
 - No default, schedule or Android change. No live call has been made; the owner has not added a key yet.
 - Tests: `tests/test_odds_live.py` (base CI), with a fake transport and synthetic stores only.
 - Paths owned by this PR: `sportsodds/odds_live.py`, `tests/test_odds_live.py`, `.github/workflows/odds-live-check.yml`, the operator-command part of the Live fetch section in `docs/ODDS_API_NFL.md`, the `odds_live` mention in `ARCHITECTURE.md`, this section.
+
+## Update — Claude Code, nflverse refresh command (2026-12-19)
+
+- Adds `sportsodds/nflverse_refresh.py`: downloads the owner-approved nflverse schedule and weekly roster assets (decision #82), approves each snapshot by SHA-256, admits and imports them with the existing importers. Live Odds API events and players match only stored games and rosters, so this is the step before `odds_live events`.
+- Real-data check on 2026-12-19 (outside the repo, nothing committed): 7,289 games, 1,584 pre-game roster rows; re-run unchanged.
+- No key, no paid call, no schedule or Android change.
+- Tests: `tests/test_nflverse_refresh.py` (base CI), fake downloads and synthetic rows.
+- Paths owned by this PR: `sportsodds/nflverse_refresh.py`, `tests/test_nflverse_refresh.py`, the Operator refresh section of `docs/NFLVERSE_SCHEDULE.md`, the nflverse bullet under Live use in `docs/ODDS_API_NFL.md`, the `nflverse_refresh` mention in `ARCHITECTURE.md`, this section.
