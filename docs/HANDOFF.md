@@ -220,3 +220,9 @@ The [mobile evidence API](MOBILE_RESEARCH_API.md) can read the same approved man
 - No live call has been made; the owner has not added a key yet.
 - Tests: `WindowTests` in `tests/test_odds_live.py` (base CI), fake transport and synthetic stores.
 - Paths owned by this PR: the `window` parts of `sportsodds/odds_live.py`, `tests/test_odds_live.py`, `deploy/systemd/`, the window and timer paragraphs in `docs/ODDS_API_NFL.md`, this section.
+
+## Update — Claude Code, one-step timer install (2026-12-21)
+
+- `deploy/systemd/install.sh` now asks for the Odds API key in a terminal without echoing it, saves it only to the mode-600 env file, keeps an existing key on Enter, and runs one nflverse refresh right after enabling the timers. Owner request: no pasting into files.
+- Tests: `tests/test_systemd_install.py` (base CI) runs the script with a stub `systemctl` and a temporary home. Units also pass `systemd-analyze verify` locally.
+- Paths owned by this PR: `deploy/systemd/install.sh`, `tests/test_systemd_install.py`, the install sentence in `docs/ODDS_API_NFL.md`, this section.
