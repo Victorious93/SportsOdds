@@ -145,7 +145,10 @@ No request runs unless all five pass. There is no fallback to another account.
 python -m sportsodds.odds_live check  [--db PATH]          # no network: key set? budget
 python -m sportsodds.odds_live events --db PATH --pacing-db PATH
 python -m sportsodds.odds_live props  --db PATH --pacing-db PATH --event ID --yes
+python -m sportsodds.odds_live window --db PATH --pacing-db PATH [--minutes 30] --yes
 ```
+
+`window` is one timer tick. It reads stored kickoffs first and makes no call unless an NFL game starts within `--minutes` (default 30, the line-age gate). Then it calls the events list once, fetches props for each in-window game, and records nothing twice: an event with a recorded props snapshot in the last `--minutes` is skipped, and when every in-window game already has one, the events list is not called either. Budget: one events unit per kickoff slot plus six per game, about 450 units for a 71-game month.
 
 `events` costs no provider credits (one local unit) and lists matched event IDs. Events match only games already imported from nflverse. `props` reserves six units per event and refuses without `--yes`. The local month may not line up with the provider's billing reset, so the provider's own count can run out first; that shows as an `http_status` outcome and records nothing.
 
@@ -154,7 +157,7 @@ python -m sportsodds.odds_live props  --db PATH --pacing-db PATH --event ID --ye
 **Live use still needs:**
 - the owner's free key, added by the owner as the `ODDS_API_KEY` repository secret and/or as `SPORTSODDS_SECRET_ODDS_API_KEY` on the machine that runs the research store;
 - an nflverse schedule and rosters in that store, so events and players can match. `python -m sportsodds.nflverse_refresh --db PATH` downloads and imports both (see [NFLVERSE_SCHEDULE.md](NFLVERSE_SCHEDULE.md#operator-refresh)); run it before `events`, and again before `props` so rosters are fresh;
-- a schedule for `props` calls close to kickoff. None is enabled.
+- the timers switched on by the owner on the machine that runs the store. `deploy/systemd/install.sh` installs two systemd user timers: `window` every 10 minutes and `nflverse_refresh` at 07:00 and 11:00 local time. It creates `~/.config/sportsodds/odds.env` (mode 600) without a key; until the owner adds the key there, each tick refuses and calls nothing. A kickoff moved after the schedule was stored (flex scheduling) is refused by the schedule import, so `window` keeps the old time until that conflict is resolved.
 
 ## Offline qualification pilot
 

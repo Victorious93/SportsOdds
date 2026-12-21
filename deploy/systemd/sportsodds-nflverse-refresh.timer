@@ -1,0 +1,9 @@
+[Unit]
+Description=SportsOdds: refresh NFL schedule and rosters twice a day
+
+[Timer]
+OnCalendar=*-*-* 07,11:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

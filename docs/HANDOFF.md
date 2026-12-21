@@ -212,3 +212,11 @@ The [mobile evidence API](MOBILE_RESEARCH_API.md) can read the same approved man
 - No key, no paid call, no schedule or Android change.
 - Tests: `tests/test_nflverse_refresh.py` (base CI), fake downloads and synthetic rows.
 - Paths owned by this PR: `sportsodds/nflverse_refresh.py`, `tests/test_nflverse_refresh.py`, the Operator refresh section of `docs/NFLVERSE_SCHEDULE.md`, the nflverse bullet under Live use in `docs/ODDS_API_NFL.md`, the `nflverse_refresh` mention in `ARCHITECTURE.md`, this section.
+
+## Update — Claude Code, pre-kickoff timer for live odds (2026-12-21)
+
+- Adds `odds_live window`: one timer tick that fetches player props only for stored NFL games starting within 30 minutes, once per game, and calls nothing when no game is near.
+- Adds `deploy/systemd/`: user units and timers for `window` (every 10 minutes) and `nflverse_refresh` (07:00 and 11:00), plus `install.sh`, which writes a mode-600 env file without a key. The owner runs it; nothing is installed by CI.
+- No live call has been made; the owner has not added a key yet.
+- Tests: `WindowTests` in `tests/test_odds_live.py` (base CI), fake transport and synthetic stores.
+- Paths owned by this PR: the `window` parts of `sportsodds/odds_live.py`, `tests/test_odds_live.py`, `deploy/systemd/`, the window and timer paragraphs in `docs/ODDS_API_NFL.md`, this section.

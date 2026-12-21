@@ -1,0 +1,9 @@
+# Victorious Framework: SportsOdds pre-kickoff Odds API tick (user unit).
+[Unit]
+Description=SportsOdds: player-prop lines for NFL games starting soon
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/sportsodds/odds.env
+ExecStart=/bin/sh -c 'cd "$SPORTSODDS_REPO" && exec python3 -m sportsodds.odds_live window --db "$SPORTSODDS_DB" --pacing-db "$SPORTSODDS_PACING_DB" --yes'
