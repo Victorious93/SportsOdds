@@ -226,3 +226,10 @@ The [mobile evidence API](MOBILE_RESEARCH_API.md) can read the same approved man
 - `deploy/systemd/install.sh` now asks for the Odds API key in a terminal without echoing it, saves it only to the mode-600 env file, keeps an existing key on Enter, and runs one nflverse refresh right after enabling the timers. Owner request: no pasting into files.
 - Tests: `tests/test_systemd_install.py` (base CI) runs the script with a stub `systemctl` and a temporary home. Units also pass `systemd-analyze verify` locally.
 - Paths owned by this PR: `deploy/systemd/install.sh`, `tests/test_systemd_install.py`, the install sentence in `docs/ODDS_API_NFL.md`, this section.
+
+## Update — Claude Code, mobile stored-lines route (2026-12-22)
+
+- Adds the owner-only `GET /v1/lines?game_id=` route and `sportsodds/mobile_lines.py`: the latest stored line per player and metric for one upcoming game, with provider time and a fresh flag for the 30-minute gate. This is how the app can show what `odds_live window` records; `/v1/hit-rates` needs a player and metric the app could not list before.
+- Read-only database open, no provider calls, no Android change yet.
+- Tests: `tests/test_mobile_lines.py` (base CI) and `api_tests/test_mobile_lines.py` (`mobile-api-tests`), synthetic stores only.
+- Paths owned by this PR: `sportsodds/mobile_lines.py`, the lines route in `sportsodds/mobile_api.py`, `tests/test_mobile_lines.py`, `api_tests/test_mobile_lines.py`, the Stored lines section of `docs/MOBILE_RESEARCH_API.md`, this section.

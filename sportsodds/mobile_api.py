@@ -16,6 +16,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
 from .history import Sport
+from .mobile_lines import LinesNotFound, LinesStarted, LinesUnavailable, read_lines
 from .mobile_research import GAME_ID, ResearchNotFound, ResearchUnavailable, list_registered_research, read_research
 from .mobile_schedule import ScheduleUnavailable, read_schedule
 from .research_chat import MAX_QUESTION_CHARS, ChatSources, ResearchChat, ToolCall, ToolGateway
@@ -198,6 +199,26 @@ def create_app(db: str | Path, token: str | None = None, *,
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         return result.payload
+
+    @app.get("/v1/lines", dependencies=[Depends(authorize)])
+    def stored_lines(request: Request, response: Response):
+        pairs = request.query_params.multi_items()
+        if len(pairs) != 1 or pairs[0][0] != "game_id" or not GAME_ID.fullmatch(pairs[0][1]):
+            raise HTTPException(400, "Invalid lines query", headers=no_store)
+        try:
+            encoded = jsonable_encoder(read_lines(db, pairs[0][1], now()))
+        except LinesNotFound:
+            raise HTTPException(404, "No stored game", headers=no_store) from None
+        except LinesStarted:
+            raise HTTPException(409, "Lines are pre-game only", headers=no_store) from None
+        except (LinesUnavailable, ValueError):
+            raise HTTPException(503, "Stored lines unavailable", headers=no_store) from None
+        finally:
+            if token_file is not None:
+                authorize(request)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return encoded
 
     if research_chat_enabled is True:
         # No extension point for model or provider calls on this HTTP surface.

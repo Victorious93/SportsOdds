@@ -75,3 +75,9 @@ A nonregular input is unavailable; the service does not wait for a pipe writer.
 An access token is entered for the selected HTTPS origin only. Editing the origin clears the token and the previous origin's schedule, notebook, marked reports, and saved chat. Editing the token clears the same loaded data, but keeps the origin. These edits invalidate in-flight UI results; they do not revoke a server token or undo a request that already started.
 
 After the owner authorizes a build, use synthetic local servers with different origins and harmless test tokens. On the first server, load a schedule and notebook and ask a saved question. Edit the origin and confirm the password field, loaded data and answers clear, and load/ask controls remain disabled until a new token is entered. Check that no request to the second origin uses the first token; repeat with an in-flight response followed by Clear this session. Do not use production tokens or live providers for this check.
+
+## Stored lines
+
+`GET /v1/lines?game_id=<id>` (owner token, `Cache-Control: no-store`) lists the most recent stored player-prop line for each player and metric of one upcoming game, as known at request time (`sportsodds/mobile_lines.py`). Each row has `player_id`, `player_name`, `metric`, the exact `line` text, the provider's `observed_at`, the acquisition time `known_at`, and `fresh` (observed within the 30-minute gate). An Odds API capture without a market time is left out.
+
+The database is opened read-only and nothing is fetched; lines exist only after `odds_live` recorded them. Refusals: 400 for any other query, 404 unknown game, 409 game started (pre-game only), 503 unavailable. At most 500 rows, with `truncated` set when more exist.
