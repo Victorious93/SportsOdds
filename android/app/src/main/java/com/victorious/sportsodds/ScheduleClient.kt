@@ -63,6 +63,15 @@ internal data class ResearchChatAnswer(
     val text: String, val citation: String?, val grounded: Boolean, val refused: Boolean,
 )
 
+internal data class StoredLine(
+    val playerName: String, val metric: String, val line: String,
+    val observedAt: OffsetDateTime, val fresh: Boolean,
+)
+
+internal data class GameLines(
+    val gameId: String, val asOf: OffsetDateTime, val lines: List<StoredLine>, val truncated: Boolean,
+)
+
 internal class ScheduleFailure(message: String) : Exception(message)
 internal class MobileTokenRejected : Exception()
 
@@ -91,6 +100,49 @@ internal object ScheduleClient {
             appendQueryParameter("day", requestedDay.toString())
         }.build().encodedQuery
         return decode(request(origin, token, "/v1/games", query), sport, zone, requestedDay)
+    }
+
+    private val lineMetric = Regex("[a-z][a-z0-9_]{0,63}")
+    private val lineValue = Regex("-?[0-9]{1,6}(\\.[0-9]{1,4})?")
+
+    /** Latest stored player-prop line per player and metric for one upcoming stored game. */
+    fun lines(origin: String, token: String, game: ScheduleGame): GameLines {
+        if (!game.id.matches(researchGameId)) {
+            throw ScheduleFailure("This game ID is not supported by the lines service.")
+        }
+        val query = Uri.Builder().appendQueryParameter("game_id", game.id).build().encodedQuery
+        val result = JSONObject(request(origin, token, "/v1/lines", query))
+        if (result.opt("source") != "stored" || result.opt("game_id") != game.id) {
+            throw ScheduleFailure("The server did not return stored lines for this game.")
+        }
+        if (result.opt("max_line_age_minutes") != 30) {
+            throw ScheduleFailure("The server uses a different line-age rule.")
+        }
+        val startsAt = OffsetDateTime.parse(result.getString("starts_at"))
+        if (game.startsAt != null && !startsAt.isEqual(game.startsAt)) {
+            throw ScheduleFailure("The stored lines are for a different kickoff. Reload the schedule.")
+        }
+        val asOf = OffsetDateTime.parse(result.getString("as_of"))
+        if (!asOf.isBefore(startsAt)) throw ScheduleFailure("Lines are pre-game only; this game has started.")
+        val rows = result.getJSONArray("lines")
+        require(rows.length() in 0..500)
+        val lines = List(rows.length()) { i ->
+            val row = rows.getJSONObject(i)
+            val metric = row.getString("metric")
+            val value = row.getString("line")
+            val observed = OffsetDateTime.parse(row.getString("observed_at"))
+            val known = OffsetDateTime.parse(row.getString("known_at"))
+            val fresh = row.opt("fresh") as? Boolean
+                ?: throw ScheduleFailure("The stored lines had an invalid freshness flag.")
+            require(metric.matches(lineMetric) && value.matches(lineValue))
+            require(!observed.isAfter(known) && !known.isAfter(asOf))
+            // The server's flag must agree with the 30-minute window measured here.
+            require(fresh == (Duration.between(observed, asOf) <= storedLineWindow))
+            StoredLine(scheduleLabel(row, "player_name", 200), metric, value, observed, fresh)
+        }
+        val truncated = result.opt("truncated") as? Boolean
+            ?: throw ScheduleFailure("The stored lines had an invalid truncation flag.")
+        return GameLines(game.id, asOf, lines, truncated)
     }
 
     fun notebook(origin: String, token: String): List<RegisteredReport> {
@@ -411,6 +463,7 @@ internal object ScheduleClient {
                 401 -> throw MobileTokenRejected()
                 404 -> throw ScheduleFailure(if (jsonBody == null) "No stored record is registered."
                     else "Stored research chat is not enabled on this server.")
+                409 -> throw ScheduleFailure("This game has started. Stored lines are pre-game only.")
                 503 -> throw ScheduleFailure("Stored data is unavailable on this server.")
                 else -> throw ScheduleFailure("The server did not return usable stored data.")
             }

@@ -110,6 +110,11 @@ private fun ScheduleScreen() {
     var evidenceBusy by remember { mutableStateOf(false) }
     var reportRevision by remember { mutableIntStateOf(0) }
     var reportJob by remember { mutableStateOf<Job?>(null) }
+    var gameLines by remember { mutableStateOf<GameLines?>(null) }
+    var linesError by remember { mutableStateOf<String?>(null) }
+    var linesBusy by remember { mutableStateOf(false) }
+    var linesRevision by remember { mutableIntStateOf(0) }
+    var linesJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
 
     fun closeReport() {
@@ -119,6 +124,12 @@ private fun ScheduleScreen() {
         evidenceError = null
         evidenceBusy = false
         report = null
+        linesRevision += 1
+        linesJob?.cancel()
+        linesJob = null
+        gameLines = null
+        linesError = null
+        linesBusy = false
         selected = null
         registered = null
     }
@@ -304,6 +315,54 @@ private fun ScheduleScreen() {
                                 loadError != null -> Text(loadError, color = MaterialTheme.colorScheme.error)
                                 report != null -> Text("Stored research loaded. Review the report below.")
                                 else -> Unit
+                            }
+                        }
+                    }
+                    if (game != null && registration == null) {
+                        item {
+                            OutlinedButton(enabled = !linesBusy, onClick = {
+                                val server = origin
+                                val secret = token
+                                linesError = null; gameLines = null; linesBusy = true
+                                val revision = ++linesRevision
+                                linesJob = scope.launch {
+                                    try {
+                                        val received = withContext(Dispatchers.IO) {
+                                            ScheduleClient.lines(server, secret, game)
+                                        }
+                                        if (linesRevision == revision) gameLines = received
+                                    } catch (cancel: CancellationException) {
+                                        throw cancel
+                                    } catch (_: MobileTokenRejected) {
+                                        if (linesRevision == revision) discardRejectedSession()
+                                    } catch (failure: ScheduleFailure) {
+                                        if (linesRevision == revision) linesError = failure.message
+                                    } catch (_: Exception) {
+                                        if (linesRevision == revision) linesError = "Could not read valid stored lines."
+                                    } finally {
+                                        if (linesRevision == revision) linesBusy = false
+                                    }
+                                }
+                            }) { Text("Load stored lines") }
+                        }
+                        item {
+                            Column(
+                                modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                val loaded = gameLines
+                                val failure = linesError
+                                when {
+                                    linesBusy -> {
+                                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                                        Text("Loading stored lines…")
+                                    }
+                                    failure != null -> Text(failure, color = MaterialTheme.colorScheme.error)
+                                    loaded != null && loaded.lines.isEmpty() ->
+                                        Text("No stored lines for this game yet.")
+                                    loaded != null -> StoredLines(loaded)
+                                    else -> Unit
+                                }
                             }
                         }
                     }
@@ -634,6 +693,25 @@ private fun ScheduleScreen() {
             }
         }
     }
+}
+
+@Composable
+private fun StoredLines(loaded: GameLines) {
+    val zone = ZoneId.systemDefault()
+    val time = DateTimeFormatter.ofPattern("EEE h:mm a")
+    Text("Stored lines", modifier = Modifier.semantics { heading() },
+        style = MaterialTheme.typography.titleMedium)
+    Text("Consensus lines saved before kickoff. Not a live quote; fresh means posted within 30 minutes.")
+    loaded.lines.forEach { row ->
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("${row.playerName} · ${row.metric.replace('_', ' ')} · ${row.line}",
+                style = MaterialTheme.typography.bodyLarge)
+            Text((if (row.fresh) "Fresh" else "Older than 30 minutes") +
+                ", posted ${row.observedAt.atZoneSameInstant(zone).format(time)}",
+                style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    if (loaded.truncated) Text("Only the first 500 lines are shown.")
 }
 
 @Composable

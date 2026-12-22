@@ -233,3 +233,8 @@ The [mobile evidence API](MOBILE_RESEARCH_API.md) can read the same approved man
 - Read-only database open, no provider calls, no Android change yet.
 - Tests: `tests/test_mobile_lines.py` (base CI) and `api_tests/test_mobile_lines.py` (`mobile-api-tests`), synthetic stores only.
 - Paths owned by this PR: `sportsodds/mobile_lines.py`, the lines route in `sportsodds/mobile_api.py`, `tests/test_mobile_lines.py`, `api_tests/test_mobile_lines.py`, the Stored lines section of `docs/MOBILE_RESEARCH_API.md`, this section.
+
+## Update — Claude Code, Android stored-lines view (2026-12-22)
+
+- Adds `ScheduleClient.lines` and a **Load stored lines** section on the stored game screen, reading `GET /v1/lines` (#267). Owner asked to keep working on everything; the Android build hold stands, so this is source only: not compiled, installed or tested on a device.
+- Paths owned by this PR: the lines types, `lines()` and the 409 mapping in `ScheduleClient.kt`, the lines state, section and `StoredLines` in `MainActivity.kt`, the Stored lines paragraph in `android/README.md`, this section.
