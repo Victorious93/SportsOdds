@@ -26,7 +26,7 @@ Translation rules:
 Print the DDL with ``python -m sportsodds.pg_schema`` and apply it with
 ``psql --set ON_ERROR_STOP=1 -1 -f``. Applying it twice is safe.
 """
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 # Tables whose rows may never change or disappear once written.
 APPEND_ONLY = (
@@ -207,18 +207,20 @@ CREATE TABLE IF NOT EXISTS schema_meta (
 """
 
 # Tables that store modules create on first use in SQLite (reference,
-# artifacts, checkpoints). PostgreSQL creates them up front; see
+# artifacts, checkpoints, nflverse_schedule). PostgreSQL creates them up front; see
 # pg_store for how the modules' own CREATE statements are handled.
-# Version 2 added these; reapplying the DDL to a version 1 database adds them.
+# Version 2 added these and version 3 added nflverse_reschedules; reapplying
+# the DDL to an older database adds them.
 MODULE_TABLES = (
     "bdl_reference_records", "artifact_grants", "artifact_admission_audit",
-    "reference_checkpoints", "reference_checkpoint_pages",
+    "reference_checkpoints", "reference_checkpoint_pages", "nflverse_reschedules",
 )
 
 # Module tables that refuse UPDATE and DELETE, with the message SQLite raises.
 MODULE_IMMUTABLE = {
     "bdl_reference_records": "reference evidence is immutable",
     "artifact_admission_audit": "artifact audit is append-only",
+    "nflverse_reschedules": "reschedule history is append-only",
 }
 
 _MODULE_TABLES = """
@@ -267,6 +269,14 @@ CREATE TABLE IF NOT EXISTS reference_checkpoint_pages (
     fetch_id BIGINT NOT NULL UNIQUE REFERENCES fetches(fetch_id),
     row_count BIGINT NOT NULL CHECK (row_count >= 0),
     PRIMARY KEY (run_id, page_number)
+);
+CREATE TABLE IF NOT EXISTS nflverse_reschedules (
+    game_id TEXT COLLATE "C" NOT NULL REFERENCES games(game_id),
+    old_scheduled_at TEXT COLLATE "C" NOT NULL,
+    new_scheduled_at TEXT COLLATE "C" NOT NULL,
+    known_at TEXT COLLATE "C" NOT NULL,
+    grant_id TEXT COLLATE "C" NOT NULL,
+    PRIMARY KEY (game_id, known_at)
 );
 """
 

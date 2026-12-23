@@ -60,11 +60,12 @@ allowed; a missing or duplicated required column rejects the file.
 - **How the import behaves:**
   - It is all or nothing.
   - A re-import with identical details is reported as `unchanged`.
-  - A stored game with a different season, kickoff or teams refuses the whole import; nothing is overwritten.
+  - A stored game with a different season or teams refuses the whole import; nothing is overwritten.
+  - A changed kickoff (owner decision 2026-12-22): for a game that had not started by the snapshot's acquisition time and whose new kickoff is still after it, the stored kickoff is updated and the old time, new time, acquisition time and grant are appended to `nflverse_reschedules` (append-only). Any other kickoff change, including one for a game already started, refuses the whole import.
   - Games with an unknown kickoff are skipped and listed.
   - Scores are not stored.
 - **Identity:** these IDs are not merged with BALLDONTLIE IDs until a verified crosswalk exists. Relocated franchises keep their historical codes (`OAK` and `LV` stay distinct).
-- **Limitation:** the Store's games table is not revisioned, so a later reschedule is refused as a conflict rather than recorded as a new version.
+- **Limitation:** the games table holds the current kickoff only; earlier kickoffs of a moved game are in `nflverse_reschedules`.
 
 ## Operator refresh
 
@@ -72,7 +73,7 @@ allowed; a missing or duplicated required column rejects the file.
 
 - No credentials are sent. The release URL must answer with one redirect to `release-assets.githubusercontent.com` (or `objects.githubusercontent.com`) over HTTPS; that URL is fetched with the bounded transport. Any other answer is refused.
 - Each run is a new snapshot at a new acquisition time. Rosters are known only from that time.
-- A schedule that disagrees with stored games (for example a flexed kickoff) is refused as a whole, as before; the command reports it and still imports rosters against the stored games. Exit code 1 means a part was refused.
+- A flexed kickoff for a game not yet played is applied and counted as `kickoffs moved`. Any other disagreement with stored games is refused as a whole; the command reports it and still imports rosters against the stored games. Exit code 1 means a part was refused.
 - Real-data check on 2026-12-19: 7,289 games stored; 1,584 pre-game active roster rows recorded; a second run found every game unchanged.
 
 ## Not done

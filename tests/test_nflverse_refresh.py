@@ -59,9 +59,19 @@ class RefreshTests(unittest.TestCase):
         self.assertIn("0 added, 2 unchanged", text)
         self.assertIn("4 pre-game rows, 0 new players", text)
 
-    def test_changed_kickoff_refuses_schedule_but_keeps_rosters(self):
+    def test_flexed_kickoff_is_applied(self):
         self.assertEqual(self.run_cli()[0], 0)
         self.assets["games.csv.gz"] = gzip.compress(RENAMED)
+        code, text = self.run_cli(clock=lambda: NOW + timedelta(hours=1))
+        self.assertEqual(code, 0, text)
+        self.assertIn("0 added, 1 unchanged, 1 kickoffs moved", text)
+        self.assertIn("rosters 2026: ok; 4 pre-game rows", text)
+
+    def test_conflicting_schedule_refused_but_keeps_rosters(self):
+        self.assertEqual(self.run_cli()[0], 0)
+        # The played game moving its kickoff is still a conflict.
+        played = SCHEDULE.replace(b"2026-12-03,Thursday,20:15", b"2026-12-03,Thursday,21:15")
+        self.assets["games.csv.gz"] = gzip.compress(played)
         code, text = self.run_cli(clock=lambda: NOW + timedelta(hours=1))
         self.assertEqual(code, 1)
         self.assertIn("schedule: refused", text)

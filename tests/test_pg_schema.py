@@ -12,7 +12,7 @@ from sportsodds.pg_schema import (APPEND_ONLY, MODULE_IMMUTABLE, MODULE_TABLES, 
 from sportsodds.store import Store
 
 # Store modules that create their own tables on first use.
-_MODULES = ("reference", "artifacts", "checkpoints")
+_MODULES = ("reference", "artifacts", "checkpoints", "nflverse_schedule")
 _PACKAGE = Path(__file__).resolve().parents[1] / "sportsodds"
 
 

@@ -115,9 +115,10 @@ Three modules create their own tables on first use, inside the store's database:
 | `reference` | `bdl_reference_records` | rows never change ("reference evidence is immutable") |
 | `artifacts` | `artifact_grants`, `artifact_admission_audit` | the audit is append-only ("artifact audit is append-only") |
 | `checkpoints` | `reference_checkpoints`, `reference_checkpoint_pages` | |
+| `nflverse_schedule` | `nflverse_reschedules` | append-only ("reschedule history is append-only"); added in schema version 3 |
 
 `pg_schema` now creates these up front, translated by the same rules, and records schema
-version 2. Applying it to a version 1 database adds the tables and raises the version; nothing is
+version 3. Applying it to an older database adds the missing tables and raises the version; nothing is
 dropped. The immutability triggers raise the same messages as SQLite and also refuse TRUNCATE.
 
 The modules still issue their SQLite `CREATE TABLE IF NOT EXISTS` and `CREATE TRIGGER IF NOT

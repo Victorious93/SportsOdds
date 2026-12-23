@@ -20,6 +20,7 @@ from datetime import date, datetime, time, timezone
 from zoneinfo import ZoneInfo
 
 from .artifacts import ArtifactAdmission
+from .store import _ts
 
 SOURCE_ID = "nflverse-schedules"
 PURPOSE = "nfl-schedule"
@@ -202,13 +203,36 @@ class StoreImport:
     added: tuple[str, ...]                 # scoped game IDs inserted
     unchanged: tuple[str, ...]             # already present with identical details
     skipped_unknown_kickoff: tuple[str, ...]
+    rescheduled: tuple[str, ...] = ()      # future games whose kickoff moved (owner decision 2026-12-22)
+
+
+_RESCHEDULE_TABLE = """CREATE TABLE IF NOT EXISTS nflverse_reschedules (
+    game_id TEXT NOT NULL REFERENCES games(game_id),
+    old_scheduled_at TEXT NOT NULL,
+    new_scheduled_at TEXT NOT NULL,
+    known_at TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    PRIMARY KEY (game_id, known_at)
+)"""
+
+
+def reschedules(store, game_id: str) -> list[tuple[datetime, datetime, datetime]]:
+    """(old kickoff, new kickoff, known at) for one game, oldest first."""
+    store.db.execute(_RESCHEDULE_TABLE)
+    return [tuple(datetime.fromisoformat(v) for v in row) for row in store.db.execute(
+        "SELECT old_scheduled_at, new_scheduled_at, known_at FROM nflverse_reschedules "
+        "WHERE game_id = ? ORDER BY known_at", (game_id,))]
 
 
 def store_schedule(store, schedule: AdmittedSchedule) -> StoreImport:
     """Write admitted games into the Store under source-scoped IDs (owner decision #82).
 
-    All or nothing. A game already stored with different details (season,
-    kickoff or teams) refuses the whole import: nothing is overwritten. Games
+    All or nothing. A game already stored with a different season or teams
+    refuses the whole import, and so does a changed kickoff for a game that
+    had started by the snapshot's acquisition time. A changed kickoff for a
+    game that had not started, moving to a time still after acquisition (for
+    example NFL flex scheduling), updates the stored kickoff and appends the
+    old and new times to ``nflverse_reschedules`` (owner decision 2026-12-22). Games
     with an unknown kickoff are skipped and listed, never given a guessed
     time. Teams are created on first use with their source code as the name.
     Scores are not stored here; player stats are a separate import.
@@ -219,9 +243,15 @@ def store_schedule(store, schedule: AdmittedSchedule) -> StoreImport:
     from .history import Sport
     if not isinstance(schedule, AdmittedSchedule):
         raise ValueError("an AdmittedSchedule from import_schedule is required")
-    added, unchanged, skipped = [], [], []
+    added, unchanged, skipped, moved = [], [], [], []
+    acquired = _ts(schedule.acquired_at)
     with store._tx():
         db = store.db
+        db.execute(_RESCHEDULE_TABLE)
+        for action in ("UPDATE", "DELETE"):
+            db.execute(f"""CREATE TRIGGER IF NOT EXISTS nflverse_reschedules_no_{action.lower()}
+                BEFORE {action} ON nflverse_reschedules BEGIN
+                SELECT RAISE(ABORT,'reschedule history is append-only'); END""")
         for g in schedule.games:
             if g.kickoff is None:
                 skipped.append(game_id(g.game_id))
@@ -241,6 +271,13 @@ def store_schedule(store, schedule: AdmittedSchedule) -> StoreImport:
                 added.append(gid)
             elif (row[0], row[1], datetime.fromisoformat(row[2]), row[3], row[4]) == want:
                 unchanged.append(gid)
+            elif ((row[0], row[1], row[3], row[4]) == (want[0], want[1], want[3], want[4])
+                  and row[2] > acquired and _ts(g.kickoff) > acquired):
+                db.execute("INSERT INTO nflverse_reschedules VALUES (?, ?, ?, ?, ?)",
+                           (gid, row[2], _ts(g.kickoff), acquired, schedule.grant_id))
+                db.execute("UPDATE games SET scheduled_at = ? WHERE game_id = ?",
+                           (_ts(g.kickoff), gid))
+                moved.append(gid)
             else:
                 raise ScheduleRejected(f"{gid}: conflicts with the stored game")
-    return StoreImport(tuple(added), tuple(unchanged), tuple(skipped))
+    return StoreImport(tuple(added), tuple(unchanged), tuple(skipped), tuple(moved))
