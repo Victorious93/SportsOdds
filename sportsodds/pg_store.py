@@ -17,7 +17,7 @@ small adapter that accepts the same calls:
 * with ``row_factory`` set, rows also read by column name, like ``sqlite3.Row``;
 * an ``INSERT`` into a table with an identity row ID gets ``RETURNING`` so
   ``lastrowid`` works as it does in SQLite;
-* the reference, artifacts and checkpoints modules create their tables and
+* the reference, artifacts, checkpoints and nflverse_schedule modules create their tables and
   SQLite triggers on first use; ``pg_schema`` creates them up front, so those
   statements become no-ops, and any other ``CREATE ... IF NOT EXISTS`` fails;
 * PostgreSQL errors are raised as the matching ``sqlite3`` exception classes
@@ -59,6 +59,8 @@ _MODULE_TRIGGERS = {
     "bdl_reference_no_delete": "bdl_reference_records",
     "artifact_audit_no_update": "artifact_admission_audit",
     "artifact_audit_no_delete": "artifact_admission_audit",
+    "nflverse_reschedules_no_update": "nflverse_reschedules",
+    "nflverse_reschedules_no_delete": "nflverse_reschedules",
 }
 assert set(_MODULE_TRIGGERS.values()) == set(MODULE_IMMUTABLE)
 _CREATE = re.compile(r"\s*CREATE\s+(TABLE|TRIGGER)\s+IF\s+NOT\s+EXISTS\s+(\w+)", re.I)

@@ -8,7 +8,7 @@ from sportsodds import nflverse_schedule as ns
 from sportsodds.artifacts import ArtifactAdmission, ArtifactGrant
 from sportsodds.history import Sport
 from sportsodds.nflverse_schedule import (PURPOSE, SOURCE_ID, ScheduleRejected, import_schedule,
-                                          parse_schedule, store_schedule, team_id)
+                                          parse_schedule, reschedules, store_schedule, team_id)
 from sportsodds.session_policy import Session
 from sportsodds.store import Store
 
@@ -176,6 +176,34 @@ class StoreImportTests(unittest.TestCase):
         self.assertEqual(self.s.db.execute("SELECT count(*) FROM games").fetchone(), before)
         self.assertEqual(self.s.game("nflverse:nfl:game:2026_01_DAL_PHI")[2],
                          datetime(2026, 9, 11, 0, 20, tzinfo=timezone.utc))
+
+    def test_future_kickoff_move_is_applied_and_recorded(self):
+        store_schedule(self.s, self.admitted(ROWS[:3]))
+        gid = "nflverse:nfl:game:2026_18_TB_NO"
+        flexed = ROWS[2].replace(",13:00,", ",20:20,")
+        r = store_schedule(self.s, self.admitted([ROWS[0], ROWS[1], flexed], "g2"))
+        self.assertEqual((r.rescheduled, len(r.unchanged), r.added), ((gid,), 2, ()))
+        new = datetime(2027, 1, 11, 1, 20, tzinfo=timezone.utc)
+        self.assertEqual(self.s.game(gid)[2], new)
+        self.assertEqual(reschedules(self.s, gid),
+                         [(datetime(2027, 1, 10, 18, 0, tzinfo=timezone.utc), new,
+                           NOW - timedelta(hours=2))])
+        again = store_schedule(self.s, self.admitted([flexed], "g3"))
+        self.assertEqual((again.unchanged, again.rescheduled), ((gid,), ()))
+        with self.assertRaises(Exception):   # history is append-only
+            self.s.db.execute("DELETE FROM nflverse_reschedules")
+
+    def test_moves_that_stay_refused(self):
+        store_schedule(self.s, self.admitted(ROWS[:3]))
+        before = self.s.game("nflverse:nfl:game:2026_18_TB_NO")
+        # A future game moved to a kickoff before the acquisition time is still a conflict
+        # (an already-played game moving is covered by the re-import test above).
+        early = ROWS[2].replace("2027-01-10", "2026-12-01")
+        admitted = self.admitted([early], "bad")
+        with self.assertRaises(ScheduleRejected):
+            store_schedule(self.s, admitted)
+        self.assertEqual(self.s.game("nflverse:nfl:game:2026_18_TB_NO"), before)
+        self.assertEqual(reschedules(self.s, "nflverse:nfl:game:2026_18_TB_NO"), [])
 
     def test_requires_admitted_schedule(self):
         with self.assertRaises(ValueError):

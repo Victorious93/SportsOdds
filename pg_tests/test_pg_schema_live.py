@@ -155,11 +155,14 @@ class LivePostgresSchemaTests(unittest.TestCase):
             VALUES (900, 'balldontlie', 'ref', 't');
             INSERT INTO bdl_reference_records VALUES (900, 'teams', 'T1', NULL);
             INSERT INTO artifact_admission_audit (grant_id, tenant_id, session_id, purpose,
-                attempted_at, outcome, reason) VALUES ('g', 't', 's', 'p', 'a', 'allowed', '');""")
+                attempted_at, outcome, reason) VALUES ('g', 't', 's', 'p', 'a', 'allowed', '');
+            INSERT INTO nflverse_reschedules VALUES ('g1', 'a', 'b', 'c', 'g');""")
+        updates = {"bdl_reference_records": "status_state = 'x'",
+                   "artifact_admission_audit": "tenant_id = tenant_id",
+                   "nflverse_reschedules": "grant_id = grant_id"}
+        self.assertEqual(set(updates), set(MODULE_IMMUTABLE))
         for table, message in MODULE_IMMUTABLE.items():
-            self.refused(f"UPDATE {table} SET tenant_id = tenant_id;"
-                         if table == "artifact_admission_audit"
-                         else f"UPDATE {table} SET status_state = 'x';", message)
+            self.refused(f"UPDATE {table} SET {updates[table]};", message)
             self.refused(f"DELETE FROM {table};", message)
             self.refused(f"TRUNCATE {table};", message)
         self.refused("INSERT INTO reference_checkpoints VALUES ('r', 'b', NULL, NULL, 'paused');",

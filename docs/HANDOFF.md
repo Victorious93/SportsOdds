@@ -238,3 +238,10 @@ The [mobile evidence API](MOBILE_RESEARCH_API.md) can read the same approved man
 
 - Adds `ScheduleClient.lines` and a **Load stored lines** section on the stored game screen, reading `GET /v1/lines` (#267). Owner asked to keep working on everything; the Android build hold stands, so this is source only: not compiled, installed or tested on a device.
 - Paths owned by this PR: the lines types, `lines()` and the 409 mapping in `ScheduleClient.kt`, the lines state, section and `StoredLines` in `MainActivity.kt`, the Stored lines paragraph in `android/README.md`, this section.
+
+## Update — Claude Code, flexed NFL kickoffs (2026-12-22)
+
+- Owner decision 2026-12-22 ("Accept moved kickoffs"): `store_schedule` now updates the kickoff of a stored game that had not started by the snapshot's acquisition time, when the new kickoff is also after it, and appends old time, new time, acquisition time and grant to the new append-only `nflverse_reschedules` table. Season or team changes, moves of started games, and moves into the past still refuse the whole import.
+- `nflverse_refresh` reports `kickoffs moved`. PostgreSQL: `nflverse_reschedules` is a module table with an immutability trigger; schema version 3.
+- Tests: new cases in `tests/test_nflverse_schedule.py` and `tests/test_nflverse_refresh.py`; parity test reads the new module DDL; live PostgreSQL test covers the new trigger.
+- Paths owned by this PR: `store_schedule`, `StoreImport` and `reschedules` in `sportsodds/nflverse_schedule.py`, the refresh counters in `sportsodds/nflverse_refresh.py`, the module table, version and trigger lines in `sportsodds/pg_schema.py` and `sportsodds/pg_store.py`, the matching tests, the reschedule lines in `docs/NFLVERSE_SCHEDULE.md`, `docs/ODDS_API_NFL.md` and `docs/POSTGRES.md`, this section.

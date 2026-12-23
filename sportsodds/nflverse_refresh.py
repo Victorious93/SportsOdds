@@ -10,9 +10,10 @@ each snapshot by its SHA-256 as the operator, admits it through the normal
 
 No key is needed and nothing is paid. Each run is a new snapshot at a new
 acquisition time, so rosters become known only from the time they were
-downloaded. A schedule that disagrees with stored games (for example a
-flexed kickoff) is refused as a whole by ``store_schedule``; the command
-reports that and still imports rosters against the games already stored.
+downloaded. A moved kickoff for a game not yet played (NFL flex scheduling)
+updates the stored game and is recorded in ``nflverse_reschedules``. Any other
+disagreement with stored games is refused as a whole by ``store_schedule``;
+the command reports that and still imports rosters against the stored games.
 """
 import argparse
 import gzip
@@ -112,6 +113,7 @@ def gunzip(body: bytes, max_bytes: int) -> bytes:
 class RefreshResult:
     schedule_added: int
     schedule_unchanged: int
+    schedule_rescheduled: int
     schedule_error: str | None
     rosters_recorded: int
     rosters_players_added: int
@@ -141,7 +143,7 @@ def refresh(store: Store, season: int, *, download: Download = download,
     store.save_session(Session(SESSION_ID, TENANT_ID, frozenset(), True))
     admission = ArtifactAdmission(store, clock=lambda: now)
 
-    added = unchanged = 0
+    added = unchanged = moved = 0
     schedule_error = None
     try:
         grant = _approve(admission, ns.SOURCE_ID, ns.PURPOSE, SCHEDULE[1], schedule_body, now,
@@ -149,6 +151,7 @@ def refresh(store: Store, season: int, *, download: Download = download,
         imported = ns.store_schedule(store, ns.import_schedule(
             admission, TENANT_ID, SESSION_ID, grant, schedule_body, as_of=now))
         added, unchanged = len(imported.added), len(imported.unchanged)
+        moved = len(imported.rescheduled)
     except ValueError as exc:   # ScheduleRejected and grant refusals
         schedule_error = str(exc)
 
@@ -162,7 +165,8 @@ def refresh(store: Store, season: int, *, download: Download = download,
         recorded, players, late = imp.recorded, imp.players_added, imp.after_kickoff
     except ValueError as exc:   # RostersRejected and grant refusals
         rosters_error = str(exc)
-    return RefreshResult(added, unchanged, schedule_error, recorded, players, late, rosters_error)
+    return RefreshResult(added, unchanged, moved, schedule_error, recorded, players, late,
+                         rosters_error)
 
 
 def main(argv: list[str] | None = None, *, download: Download = download,
@@ -186,7 +190,8 @@ def main(argv: list[str] | None = None, *, download: Download = download,
     finally:
         store.close()
     print(f"schedule: {r.schedule_error and 'refused: ' + r.schedule_error or 'ok'}; "
-          f"{r.schedule_added} added, {r.schedule_unchanged} unchanged", file=out)
+          f"{r.schedule_added} added, {r.schedule_unchanged} unchanged, "
+          f"{r.schedule_rescheduled} kickoffs moved", file=out)
     print(f"rosters {season}: {r.rosters_error and 'refused: ' + r.rosters_error or 'ok'}; "
           f"{r.rosters_recorded} pre-game rows, {r.rosters_players_added} new players, "
           f"{r.rosters_after_kickoff} for games already started", file=out)
