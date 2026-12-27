@@ -42,6 +42,7 @@ from .mobile_research import (GAME_ID, ReadSnapshot, ResearchNotFound, ResearchU
 from .precision import Direction
 from .mobile_schedule import ScheduleUnavailable, read_schedule
 from .providers import CATALOG, Kind
+from . import tracing
 
 MAX_QUESTION_CHARS = 500
 MAX_ANSWER_CHARS = 4000
@@ -311,6 +312,17 @@ class ToolGateway:
 
     def call(self, call: ToolCall) -> ToolResult:
         """Run one tool. Refusals and unavailable data are results, not exceptions."""
+        if not tracing.enabled():
+            return self._call(call)
+        with tracing.tool_span(call.name, call.arguments) as span:
+            result = self._call(call)
+            span.set("sportsodds.tool_ok", bool(result.ok))
+            span.set(tracing.OUTPUT_VALUE, tracing.content(result.payload))
+            if not result.ok:
+                span.error()
+            return result
+
+    def _call(self, call: ToolCall) -> ToolResult:
         name = call.name if isinstance(call.name, str) and call.name in TOOLS else "unknown"
         try:
             args = self._args(call)
@@ -456,6 +468,19 @@ class ResearchChat:
         return ChatAnswer(text, (), self._responder, calls, False, refused=reason)
 
     def ask(self, question: Any) -> ChatAnswer:
+        if not tracing.enabled():
+            return self._ask(question)
+        with tracing.chat_span(self._responder) as span:
+            span.set(tracing.INPUT_VALUE, tracing.content(question if isinstance(question, str)
+                                                          else None))
+            answer = self._ask(question)
+            span.set(tracing.OUTPUT_VALUE, tracing.content(answer.text))
+            span.set("sportsodds.tool_calls", answer.tool_calls)
+            span.set("sportsodds.grounded", answer.grounded)
+            span.set("sportsodds.refused", answer.refused)
+            return answer
+
+    def _ask(self, question: Any) -> ChatAnswer:
         clean = _clean(question, MAX_QUESTION_CHARS + 1)
         if clean is None or len(clean) > MAX_QUESTION_CHARS:
             return self._refuse("invalid_question",
@@ -469,7 +494,16 @@ class ResearchChat:
         calls = 0
         for _ in range(self._max_rounds):
             try:
-                turn = self._adapter.turn(tuple(messages), TOOLS)
+                if tracing.enabled():
+                    with tracing.model_span(self._responder, len(messages)) as span:
+                        span.set(tracing.INPUT_VALUE, tracing.content(
+                            [{"role": m.role, "content": m.content} for m in messages]))
+                        turn = self._adapter.turn(tuple(messages), TOOLS)
+                        if isinstance(turn, ModelTurn):
+                            span.set("sportsodds.requested_tool_calls", len(turn.tool_calls))
+                            span.set(tracing.OUTPUT_VALUE, tracing.content(turn.text))
+                else:
+                    turn = self._adapter.turn(tuple(messages), TOOLS)
             except Exception:  # an adapter failure must never leak partial output
                 return self._refuse("responder_unavailable",
                                     "The research assistant is unavailable right now.", calls)
