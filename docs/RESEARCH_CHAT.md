@@ -138,5 +138,11 @@ and that a response containing malformed UTF-8 displays an error without renderi
 partial answer or citation. Live providers and cloud models remain
 separate and off until authorized.
 
+## Local tracing (opt-in)
+
+Set `SPORTSODDS_TRACING=1` to append one local trace span per question, responder turn
+and tool call to a JSON Lines file. Content is hidden unless `SPORTSODDS_TRACE_CONTENT=1`.
+See [TRACING.md](TRACING.md).
+
 ---
 _Victorious Framework · SportsOddsAIPlus_

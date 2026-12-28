@@ -245,3 +245,10 @@ The [mobile evidence API](MOBILE_RESEARCH_API.md) can read the same approved man
 - `nflverse_refresh` reports `kickoffs moved`. PostgreSQL: `nflverse_reschedules` is a module table with an immutability trigger; schema version 3.
 - Tests: new cases in `tests/test_nflverse_schedule.py` and `tests/test_nflverse_refresh.py`; parity test reads the new module DDL; live PostgreSQL test covers the new trigger.
 - Paths owned by this PR: `store_schedule`, `StoreImport` and `reschedules` in `sportsodds/nflverse_schedule.py`, the refresh counters in `sportsodds/nflverse_refresh.py`, the module table, version and trigger lines in `sportsodds/pg_schema.py` and `sportsodds/pg_store.py`, the matching tests, the reschedule lines in `docs/NFLVERSE_SCHEDULE.md`, `docs/ODDS_API_NFL.md` and `docs/POSTGRES.md`, this section.
+
+## Update — GitHub bot, opt-in local research chat tracing (2026-12-27)
+
+- Owner-approved follow-up to the Future AGI review. Adds `sportsodds/tracing.py`: off unless `SPORTSODDS_TRACING=1`; writes question, responder-turn and tool-call spans to a local JSON Lines file only; content redacted unless `SPORTSODDS_TRACE_CONTENT=1`.
+- Uses plain OpenTelemetry, not traceAI: `fi-instrumentation-otel` 1.5.2 needs `opentelemetry-api<1.46` (repo pins 1.46.1), and traceAI exports to `api.futureagi.com` and records content by default. Optional SDK pins in `requirements-tracing.txt`; without the SDK a standard-library recorder writes the same records.
+- Tests: `tests/test_tracing.py` (base CI), synthetic fixtures. Checked locally with the SDK, with `opentelemetry-api` only, and with neither.
+- Paths owned by this PR: `sportsodds/tracing.py`, the tracing hooks in `sportsodds/research_chat.py`, `tests/test_tracing.py`, `requirements-tracing.txt`, `docs/TRACING.md`, the tracing section of `docs/RESEARCH_CHAT.md`, `sportsodds-traces.jsonl` in `.gitignore`, this section.
